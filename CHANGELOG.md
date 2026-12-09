@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-12-09
 
 - Timeline import: Ctrl+I opens OpenTimelineIO (`.otio`) and CMX 3600 EDL (`.edl`) files as new sequences.
 - Animated GIF and numbered image-sequence output (`name_%04d.png`) from Export.
@@ -25,8 +25,10 @@
 - Windows setup program written in Rust (`crates/installer`): per-user install with progress, Start menu
   and Settings → Apps entries, an uninstaller, and silent modes. GitHub Actions builds it and tests a real
   install / uninstall on every packaging run (`.github/workflows/package.yml`); CI uses FFmpeg 9.1.
-- Packaging scripts for macOS (`scripts/package-macos.sh`) and Linux (`scripts/package-linux.sh`), not yet
-  run on those systems.
+- Linux packages: portable tar.gz, AppImage, .deb, .rpm, Arch package and Flatpak, each installed and
+  started in CI. A terminal installer, `yarumi-install`, for Windows and Linux (per-user, no root).
+- App icon: the violet Y logo, embedded in the Windows programs and used for the window and menus.
+- macOS packaging script (`scripts/package-macos.sh`), not yet run on macOS.
 
 - FFmpeg media backend: probe, frame-accurate video decode, resampled audio decode; import with
   thumbnails and offline detection; linked video + audio placement.

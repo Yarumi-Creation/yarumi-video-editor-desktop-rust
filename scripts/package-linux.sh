@@ -1,96 +1,134 @@
 #!/usr/bin/env bash
-# Builds Yarumi in release mode and assembles a portable folder plus a .tar.gz in dist/ for testing on
-# Linux machines without a development setup.
+# Builds Yarumi for Linux and packages it in dist/:
+#   yarumi-<v>-linux-x86_64.tar.gz    portable folder with the terminal installer (bin/yarumi-install)
+#   yarumi-<v>-x86_64.AppImage        when appimagetool is on PATH (or APPIMAGETOOL names it)
+#   yarumi_<v>_amd64.deb              when dpkg-deb is available
+#   yarumi-<v>-1.x86_64.rpm           when rpmbuild is available
+# The Arch package (packaging/arch/PKGBUILD) and the Flatpak (packaging/flatpak) are built from the
+# tar.gz by their own tools; see .github/workflows/package.yml.
 #
-# FFmpeg: with FFMPEG_DIR set to a shared FFmpeg build, its lib/*.so* are bundled in lib/ and the
-# `yarumi` launcher puts them first on LD_LIBRARY_PATH. Without FFMPEG_DIR the bundle uses the system's
-# FFmpeg libraries (libavcodec etc. of the version Yarumi was built against must be installed).
-# Other libraries (fontconfig, xkbcommon, wayland or X11, ALSA, GTK for file dialogs) come from the system.
-#
-# Not verified on Linux by the author of this script; run it there and check the `--version` step passes.
-# Not a release: the licences for distribution are not settled (THIRD_PARTY_NOTICES.md).
+# FFmpeg: FFMPEG_DIR must point at a shared FFmpeg build (the release uses BtbN's linux64-gpl-shared
+# build); its lib*.so* go into lib/ and the binaries find them through an $ORIGIN/../lib rpath.
+# Other libraries (glibc, fontconfig, freetype, xkbcommon, Wayland/X11, ALSA, Vulkan) come from the system.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n1)"
-arch="$(uname -m)"
-name="yarumi-$version-linux-$arch"
-out="$root/dist/$name"
+id=io.github.Yarumi_Creation.Yarumi
+name="yarumi-$version-linux-x86_64"
+dist="$root/dist"
+out="$dist/$name"
+[ -n "${FFMPEG_DIR:-}" ] || { echo "Set FFMPEG_DIR to a shared FFmpeg build" >&2; exit 1; }
+[ "$(uname -m)" = x86_64 ] || { echo "Only x86_64 is packaged" >&2; exit 1; }
 
-cargo build -p yarumi --release --manifest-path "$root/Cargo.toml"
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,\$ORIGIN/../lib"
+cargo build --release --locked --manifest-path "$root/Cargo.toml" -p yarumi -p yarumi-installer \
+    --bin yarumi --bin yarumi-install --bin yarumi-uninstall
 
+# --- portable folder -------------------------------------------------------------------------------
 rm -rf "$out"
-mkdir -p "$out/bin" "$out/lib" "$out/licenses" "$out/share/applications" "$out/share/icons/hicolor/256x256/apps"
-cp "$root/target/release/yarumi" "$out/bin/yarumi"
-if [ -n "${FFMPEG_DIR:-}" ]; then
-    shopt -s nullglob
-    libs=("$FFMPEG_DIR"/lib/lib{avcodec,avformat,avutil,avfilter,avdevice,swscale,swresample,postproc}.so*)
-    [ ${#libs[@]} -gt 0 ] || { echo "No FFmpeg .so files in $FFMPEG_DIR/lib" >&2; exit 1; }
-    cp -a "${libs[@]}" "$out/lib/"
-    [ -f "$FFMPEG_DIR/LICENSE" ] && cp "$FFMPEG_DIR/LICENSE" "$out/licenses/FFmpeg-LICENSE.txt"
-    ffmpeg_note="bundled from $FFMPEG_DIR"
-else
-    ffmpeg_note="the system's FFmpeg libraries"
+mkdir -p "$out/bin" "$out/lib" "$out/share/applications" "$out/share/metainfo" "$out/share/doc/yarumi/licenses"
+for b in yarumi yarumi-install yarumi-uninstall; do
+    install -m755 "$root/target/release/$b" "$out/bin/$b"
+    strip "$out/bin/$b"
+done
+shopt -s nullglob
+libs=("$FFMPEG_DIR"/lib/lib{avcodec,avformat,avutil,avfilter,avdevice,swscale,swresample,postproc}.so*)
+[ ${#libs[@]} -gt 0 ] || { echo "No FFmpeg .so files in $FFMPEG_DIR/lib" >&2; exit 1; }
+cp -a "${libs[@]}" "$out/lib/"
+for f in LICENSE LICENSE.txt COPYING.GPLv3; do
+    [ -f "$FFMPEG_DIR/$f" ] && cp "$FFMPEG_DIR/$f" "$out/share/doc/yarumi/licenses/FFmpeg-$f"
+done
+cp "$root"/{README.md,CHANGELOG.md,THIRD_PARTY_NOTICES.md} "$out/share/doc/yarumi/"
+cp "$root/packaging/linux/$id.desktop" "$out/share/applications/"
+cp "$root/packaging/linux/$id.metainfo.xml" "$out/share/metainfo/"
+install -Dm644 "$root/assets/icons/yarumi.png" "$out/share/icons/hicolor/256x256/apps/$id.png"
+install -Dm644 "$root/assets/icons/yarumi-512.png" "$out/share/icons/hicolor/512x512/apps/$id.png"
+cat > "$out/README-LINUX.txt" <<EOF
+Yarumi $version for Linux (x86_64)
+
+Run it from here:            ./bin/yarumi
+Install it for your user:    ./bin/yarumi-install          (--help for options; no root needed)
+Remove that install:         yarumi-install --uninstall   (or ~/.local/opt/yarumi/bin/yarumi-uninstall)
+
+Needs a Vulkan driver (Mesa or your GPU vendor's) for the GPU compositor.
+Manim Studio needs Python; Yarumi can set up its own Manim environment.
+Licences: see share/doc/yarumi/THIRD_PARTY_NOTICES.md. The bundled FFmpeg is a GPL build.
+EOF
+
+# The bundle must start with its own libraries.
+env -u LD_LIBRARY_PATH "$out/bin/yarumi" --version
+"$out/bin/yarumi-install" --version
+
+tar -C "$dist" -czf "$out.tar.gz" "$name"
+echo "Wrote $out.tar.gz"
+
+# --- system layout shared by the .deb and .rpm: /opt/yarumi plus /usr/bin and /usr/share ------------
+sys="$dist/sysroot"
+rm -rf "$sys"
+mkdir -p "$sys/opt/yarumi" "$sys/usr/bin" "$sys/usr/share"
+cp -a "$out/bin" "$out/lib" "$sys/opt/yarumi/"
+# The per-user installer belongs to the portable folder, not to a system package.
+rm "$sys/opt/yarumi/bin/yarumi-install" "$sys/opt/yarumi/bin/yarumi-uninstall"
+ln -s /opt/yarumi/bin/yarumi "$sys/usr/bin/yarumi"
+cp -a "$out/share/." "$sys/usr/share/"
+
+# --- .deb ------------------------------------------------------------------------------------------
+if command -v dpkg-deb >/dev/null; then
+    deb="$dist/debroot"
+    rm -rf "$deb"
+    cp -a "$sys" "$deb"
+    mkdir -p "$deb/DEBIAN"
+    cat > "$deb/DEBIAN/control" <<EOF
+Package: yarumi
+Version: $version
+Architecture: amd64
+Maintainer: Yarumi Creation <noreply@github.com>
+Installed-Size: $(du -sk "$sys" | cut -f1)
+Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libfreetype6, libxkbcommon0, libasound2t64 | libasound2
+Recommends: libvulkan1, mesa-vulkan-drivers, libwayland-client0, libx11-6
+Suggests: python3
+Section: video
+Priority: optional
+Homepage: https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust
+Description: native non-linear video editor
+ Multi-track timeline, GPU compositor, colour tools, masks, titles, multicam,
+ audio mixer, subtitles with local transcription, Manim animations and FFmpeg export.
+EOF
+    dpkg-deb --root-owner-group --build "$deb" "$dist/yarumi_${version}_amd64.deb"
+    rm -rf "$deb"
 fi
-cp "$root"/{README.md,CHANGELOG.md,THIRD_PARTY_NOTICES.md} "$out/"
-cp "$root/assets/icons/yarumi.png" "$out/share/icons/hicolor/256x256/apps/yarumi.png"
-echo "$version" > "$out/version.txt"
 
-cat > "$out/yarumi" <<'EOF'
+# --- .rpm ------------------------------------------------------------------------------------------
+if command -v rpmbuild >/dev/null; then
+    top="$dist/rpmbuild"
+    rm -rf "$top"
+    mkdir -p "$top/SPECS"
+    sed -e "s|@VERSION@|$version|" -e "s|@ROOT@|$sys|" "$root/packaging/rpm/yarumi.spec" > "$top/SPECS/yarumi.spec"
+    rpmbuild -bb --define "_topdir $top" "$top/SPECS/yarumi.spec"
+    cp "$top"/RPMS/x86_64/*.rpm "$dist/"
+    rm -rf "$top"
+fi
+
+# --- AppImage --------------------------------------------------------------------------------------
+tool="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
+if [ -n "$tool" ]; then
+    app="$dist/Yarumi.AppDir"
+    rm -rf "$app"
+    mkdir -p "$app/usr"
+    cp -a "$out/bin" "$out/lib" "$out/share" "$app/usr/"
+    rm "$app/usr/bin/yarumi-install" "$app/usr/bin/yarumi-uninstall"
+    cp "$out/share/applications/$id.desktop" "$app/"
+    cp "$root/assets/icons/yarumi.png" "$app/$id.png"
+    cat > "$app/AppRun" <<'EOF'
 #!/bin/sh
-# Starts Yarumi with the bundled libraries first.
 here="$(dirname "$(readlink -f "$0")")"
-LD_LIBRARY_PATH="$here/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$here/bin/yarumi" "$@"
+exec "$here/usr/bin/yarumi" "$@"
 EOF
-chmod +x "$out/yarumi" "$out/bin/yarumi"
+    chmod +x "$app/AppRun"
+    ARCH=x86_64 "$tool" --no-appstream "$app" "$dist/yarumi-$version-x86_64.AppImage"
+    rm -rf "$app"
+fi
 
-cat > "$out/share/applications/yarumi.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Yarumi
-Comment=Native non-linear video editor
-Exec=yarumi %F
-Icon=yarumi
-Categories=AudioVideo;Video;AudioVideoEditing;
-Terminal=false
-EOF
-
-cat > "$out/install.sh" <<'EOF'
-#!/bin/sh
-# Per-user install: copies this folder to ~/.local/opt/yarumi, links ~/.local/bin/yarumi and adds the menu entry.
-set -e
-here="$(dirname "$(readlink -f "$0")")"
-dest="$HOME/.local/opt/yarumi"
-mkdir -p "$dest" "$HOME/.local/bin" "${XDG_DATA_HOME:-$HOME/.local/share}/applications" \
-    "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
-cp -a "$here"/. "$dest"/
-ln -sf "$dest/yarumi" "$HOME/.local/bin/yarumi"
-cp "$here/share/applications/yarumi.desktop" "${XDG_DATA_HOME:-$HOME/.local/share}/applications/"
-cp "$here/share/icons/hicolor/256x256/apps/yarumi.png" "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps/"
-echo "Installed to $dest; run 'yarumi' (with ~/.local/bin on PATH) or use the application menu."
-EOF
-cat > "$out/uninstall.sh" <<'EOF'
-#!/bin/sh
-# Removes what install.sh added. Projects, settings and renders in your own folders are left alone.
-set -e
-data="${XDG_DATA_HOME:-$HOME/.local/share}"
-rm -rf "$HOME/.local/opt/yarumi"
-rm -f "$HOME/.local/bin/yarumi" "$data/applications/yarumi.desktop" "$data/icons/hicolor/256x256/apps/yarumi.png"
-echo "Yarumi removed."
-EOF
-chmod +x "$out/install.sh" "$out/uninstall.sh"
-
-cat > "$out/BUILD-NOTE.txt" <<EOF
-Yarumi $version - portable test build, NOT a release.
-Run ./yarumi from here, or install it for your user with ./install.sh.
-Licences for redistribution are not settled; see THIRD_PARTY_NOTICES.md.
-FFmpeg: $ffmpeg_note.
-Manim Studio needs Python with Manim (pick the interpreter in Manim Studio, or let it set up its own).
-EOF
-
-# The bundle must start with its own libraries: check --version through the launcher.
-"$out/yarumi" --version
-
-tar -C "$root/dist" -czf "$out.tar.gz" "$name"
-echo "Wrote $out and $out.tar.gz"
-echo "Portable test build only: licences for redistribution are not settled (THIRD_PARTY_NOTICES.md)." >&2
+rm -rf "$sys" "$out"
+ls -l "$dist"

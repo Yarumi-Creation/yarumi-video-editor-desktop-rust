@@ -1,27 +1,68 @@
-//! Per-user install of Yarumi: unpack the embedded package into a folder, register it with Windows
-//! (Start menu shortcut, Settings → Apps entry) and take it away again. Nothing here needs administrator
-//! rights, and projects and settings (%APPDATA%\Yarumi) are never touched.
+//! Per-user install of Yarumi: put the package into a folder (unpacked from the setup program, or copied
+//! from the portable folder the CLI installer sits in), register it with the desktop (Windows: Start menu
+//! shortcut and Settings → Apps entry; Linux: desktop entry, icon and ~/.local/bin/yarumi) and take it
+//! away again. Nothing here needs administrator rights, and projects and settings are never touched.
 
 use std::cell::Cell;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+/// Desktop integration with the same functions on every system: `integrate`, `unregister`,
+/// `running_from` (and `describe`, saying what `integrate` adds).
 #[cfg(windows)]
 pub mod shell;
+#[cfg(target_os = "linux")]
+#[path = "xdg.rs"]
+pub mod shell;
+#[cfg(not(any(windows, target_os = "linux")))]
+pub mod shell {
+    use std::path::{Path, PathBuf};
+    pub const DESCRIBE: &str = "nothing (no desktop integration on this system)";
+    pub fn integrate(_: &Path, _: u64) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn unregister(_: &Path) {}
+    pub fn running_from(_: &Path) -> Option<PathBuf> {
+        None
+    }
+}
 
 /// Written into every install; only folders that have it (or are empty) are ever replaced or removed.
 pub const MARKER: &str = "yarumi-install.txt";
+#[cfg(windows)]
 pub const APP_EXE: &str = "yarumi.exe";
+#[cfg(not(windows))]
+pub const APP_EXE: &str = "bin/yarumi";
+#[cfg(windows)]
 pub const UNINSTALL_EXE: &str = "yarumi-uninstall.exe";
+#[cfg(not(windows))]
+pub const UNINSTALL_EXE: &str = "bin/yarumi-uninstall";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Reverse-DNS id used for the Linux desktop entry, icon, AppStream and Flatpak.
+pub const APP_ID: &str = "io.github.Yarumi_Creation.Yarumi";
 
-/// %LOCALAPPDATA%\Programs\Yarumi, where Windows keeps per-user programs.
+/// Where a per-user install goes: %LOCALAPPDATA%\Programs\Yarumi on Windows, ~/.local/opt/yarumi elsewhere.
 pub fn default_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Programs")
-        .join("Yarumi")
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Programs")
+            .join("Yarumi")
+    } else {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(".local/opt/yarumi")
+    }
+}
+
+/// The root of the Yarumi folder a program of the package runs from (the folder holding APP_EXE).
+pub fn package_root(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .skip(1)
+        .find(|d| d.join(APP_EXE).is_file())
+        .map(Path::to_path_buf)
 }
 
 fn refuse(msg: String) -> io::Error {
@@ -70,21 +111,7 @@ pub fn install(payload: &[u8], dir: &Path, mut progress: impl FnMut(f32)) -> io:
             "this setup was built without Yarumi inside it (no YARUMI_SETUP_PAYLOAD)".into(),
         ));
     }
-    check_target(dir)?;
-    if dir.exists() {
-        discard(dir).map_err(|e| {
-            refuse(format!(
-                "could not replace the earlier install in {} ({e}); close Yarumi and try again",
-                dir.display()
-            ))
-        })?;
-    }
-    std::fs::create_dir_all(dir)?;
-    // The marker goes first, so a failed or interrupted install can be retried or removed.
-    std::fs::write(
-        dir.join(MARKER),
-        format!("Yarumi {VERSION} installed by yarumi-setup\n"),
-    )?;
+    prepare(dir, "yarumi-setup")?;
     let pos = Cell::new(0);
     let reader = Counting {
         data: payload,
@@ -99,7 +126,83 @@ pub fn install(payload: &[u8], dir: &Path, mut progress: impl FnMut(f32)) -> io:
         }
         progress(pos.get() as f32 / payload.len() as f32);
     }
-    if files == 0 || !dir.join(APP_EXE).is_file() {
+    let _ = files;
+    finish(dir, progress)
+}
+
+/// Copies the portable Yarumi folder `src` into `dir`, replacing an earlier install there.
+/// `progress` gets 0..=1. Returns the installed size in KiB.
+pub fn install_from(src: &Path, dir: &Path, mut progress: impl FnMut(f32)) -> io::Result<u64> {
+    if !src.join(APP_EXE).is_file() {
+        return Err(refuse(format!("{} has no {APP_EXE}", src.display())));
+    }
+    let (s, d) = (std::fs::canonicalize(src)?, dir.to_path_buf());
+    if std::fs::canonicalize(&d).is_ok_and(|d| d == s || d.starts_with(&s) || s.starts_with(&d)) {
+        return Err(refuse(format!("{} is the folder being installed", dir.display())));
+    }
+    let files = list(&s);
+    prepare(dir, "yarumi-install")?;
+    for (i, rel) in files.iter().enumerate() {
+        let (from, to) = (s.join(rel), dir.join(rel));
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        copy_entry(&from, &to)?;
+        progress((i + 1) as f32 / files.len().max(1) as f32);
+    }
+    finish(dir, progress)
+}
+
+/// Relative paths of the files (and links) under `root`, without an install marker.
+fn list(root: &Path) -> Vec<PathBuf> {
+    fn walk(root: &Path, p: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+            let path = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => walk(root, &path, out),
+                Ok(_) => out.extend(path.strip_prefix(root).ok().map(Path::to_path_buf)),
+                Err(_) => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.retain(|p| p != Path::new(MARKER));
+    out
+}
+
+#[cfg(unix)]
+fn copy_entry(from: &Path, to: &Path) -> io::Result<()> {
+    // Library symlinks (libfoo.so.1 -> libfoo.so.1.2) stay links.
+    if std::fs::symlink_metadata(from)?.file_type().is_symlink() {
+        return std::os::unix::fs::symlink(std::fs::read_link(from)?, to);
+    }
+    std::fs::copy(from, to).map(|_| ())
+}
+
+#[cfg(not(unix))]
+fn copy_entry(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::copy(from, to).map(|_| ())
+}
+
+/// Checks the target, clears an earlier install and writes the marker (first, so a failed or
+/// interrupted install can be retried or removed).
+fn prepare(dir: &Path, by: &str) -> io::Result<()> {
+    check_target(dir)?;
+    if dir.exists() {
+        discard(dir).map_err(|e| {
+            refuse(format!(
+                "could not replace the earlier install in {} ({e}); close Yarumi and try again",
+                dir.display()
+            ))
+        })?;
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(MARKER), format!("Yarumi {VERSION} installed by {by}\n"))
+}
+
+fn finish(dir: &Path, mut progress: impl FnMut(f32)) -> io::Result<u64> {
+    if !dir.join(APP_EXE).is_file() {
         return Err(refuse(format!("the package has no {APP_EXE}")));
     }
     progress(1.0);
@@ -132,17 +235,11 @@ pub fn remove(dir: &Path) -> io::Result<()> {
     discard(dir)
 }
 
-/// A program running from `dir` (Yarumi itself). Windows still lets its folder be renamed, so this is
-/// checked before anything is deleted. Processes are asked, not files: opening files to test them makes
-/// virus scanners lock them in turn.
-#[cfg(windows)]
+/// A program running from `dir` (Yarumi itself). Windows still lets its folder be renamed, and Linux
+/// would delete it from under the running program, so this is checked before anything is deleted.
+/// Processes are asked, not files: opening files to test them makes virus scanners lock them in turn.
 fn in_use(dir: &Path) -> Option<PathBuf> {
     shell::running_from(dir)
-}
-
-#[cfg(not(windows))]
-fn in_use(_: &Path) -> Option<PathBuf> {
-    None
 }
 
 /// Deletes a folder, but only when nothing in it is in use, so an install is never left half removed.
@@ -183,7 +280,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("yarumi-installer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("Yarumi");
-        let pkg = package(&[("yarumi.exe", b"exe"), ("licenses/a.txt", b"lic")]);
+        let pkg = package(&[(APP_EXE, b"exe"), ("licenses/a.txt", b"lic")]);
 
         let mut seen = Vec::new();
         install(&pkg, &dir, |p| seen.push(p)).unwrap();
@@ -210,14 +307,19 @@ mod tests {
         assert!(install(&[], &root.join("y"), |_| {}).is_err());
         assert!(install(&pkg, Path::new("relative"), |_| {}).is_err());
 
-        // While a program runs from the install (here a copy of ping standing in for Yarumi) nothing
-        // is deleted and the install stays whole.
-        #[cfg(windows)]
+        // While a program runs from the install (here a copy of ping or sleep standing in for Yarumi)
+        // nothing is deleted and the install stays whole.
+        #[cfg(any(windows, target_os = "linux"))]
         {
-            let exe = dir.join("yarumi.exe");
-            std::fs::copy(r"C:\Windows\System32\PING.EXE", &exe).unwrap();
+            let exe = dir.join(APP_EXE);
+            let (stand_in, args) = if cfg!(windows) {
+                (r"C:\Windows\System32\PING.EXE", &["-n", "30", "127.0.0.1"][..])
+            } else {
+                ("/bin/sleep", &["30"][..])
+            };
+            std::fs::copy(stand_in, &exe).unwrap();
             let mut running = std::process::Command::new(&exe)
-                .args(["-n", "30", "127.0.0.1"])
+                .args(args)
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
@@ -228,6 +330,23 @@ mod tests {
             running.kill().unwrap();
             running.wait().unwrap();
         }
+
+        // The CLI installer's path: copy a portable folder, refusing to copy it onto itself.
+        let portable = root.join("portable");
+        std::fs::create_dir_all(portable.join("licenses")).unwrap();
+        std::fs::create_dir_all(portable.join(APP_EXE).parent().unwrap()).unwrap();
+        std::fs::write(portable.join(APP_EXE), b"exe2").unwrap();
+        std::fs::write(portable.join("licenses/b.txt"), b"lic2").unwrap();
+        assert_eq!(
+            package_root(&portable.join(APP_EXE)).as_deref(),
+            Some(portable.as_path())
+        );
+        install_from(&portable, &dir, |_| {}).unwrap();
+        assert_eq!(std::fs::read(dir.join(APP_EXE)).unwrap(), b"exe2");
+        assert!(dir.join("licenses/b.txt").is_file() && !dir.join("licenses/a.txt").exists());
+        assert!(install_from(&portable, &portable, |_| {}).is_err());
+        assert!(install_from(&root.join("Documents"), &root.join("z"), |_| {}).is_err());
+        std::fs::remove_dir_all(&portable).unwrap();
 
         remove(&dir).unwrap();
         assert!(!dir.exists());

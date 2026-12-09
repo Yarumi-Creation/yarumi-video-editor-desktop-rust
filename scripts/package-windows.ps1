@@ -1,7 +1,8 @@
 # Builds Yarumi in release mode and assembles a portable folder (and a .zip of it) in dist\ for testing
 # on Windows machines without a development setup. Needs the build environment from BUILDING.md
 # (FFMPEG_DIR, LIBCLANG_PATH). The FFmpeg DLLs are copied from FFMPEG_DIR\bin. The folder carries
-# install.ps1 / uninstall.ps1 for a per-user install (Start menu shortcut, Settings -> Apps entry).
+# yarumi-install.exe, the terminal installer (per-user install with Start menu shortcut and Settings -> Apps
+# entry; run it with --help), and yarumi-uninstall.exe.
 # It also builds dist\yarumi-<version>-windows-x64-setup.exe: the same folder inside a Rust setup program
 # (crates/installer) with the same per-user install and an uninstaller. -NoSetup skips it.
 #
@@ -28,7 +29,7 @@ if (-not $FfmpegDir -or -not (Test-Path (Join-Path $FfmpegDir 'bin'))) {
 $root = Split-Path $PSScriptRoot -Parent
 $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 
-cargo build --release --manifest-path (Join-Path $root 'Cargo.toml') -p yarumi -p yarumi-installer --bin yarumi --bin yarumi-uninstall
+cargo build --release --manifest-path (Join-Path $root 'Cargo.toml') -p yarumi -p yarumi-installer --bin yarumi --bin yarumi-install --bin yarumi-uninstall
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 
 $name = "yarumi-$version-windows-x64"
@@ -38,12 +39,12 @@ New-Item -ItemType Directory -Force (Join-Path $out 'licenses') | Out-Null
 
 Copy-Item (Join-Path $root 'target\release\yarumi.exe') $out
 Copy-Item (Join-Path $root 'target\release\yarumi-uninstall.exe') $out
+Copy-Item (Join-Path $root 'target\release\yarumi-install.exe') $out
 $dlls = Get-ChildItem (Join-Path $FfmpegDir 'bin') -Filter '*.dll'
 if (-not $dlls) { throw "No DLLs in $FfmpegDir\bin" }
 $dlls | Copy-Item -Destination $out
 Copy-Item (Join-Path $FfmpegDir 'LICENSE') (Join-Path $out 'licenses\FFmpeg-LICENSE.txt')
 foreach ($f in 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md') { Copy-Item (Join-Path $root $f) $out }
-Copy-Item (Join-Path $root 'scripts\installer\*.ps1') $out
 $version | Set-Content -Encoding ascii (Join-Path $out 'version.txt')
 
 if ($SignCert) {
@@ -65,22 +66,14 @@ if ($SignCert) {
         & $signtool.FullName verify /pa $path
         if ($LASTEXITCODE -ne 0) { throw 'signtool verify failed: is the certificate trusted on this machine?' }
     }
-    foreach ($exe in 'yarumi.exe', 'yarumi-uninstall.exe') { Sign-Exe (Join-Path $out $exe) }
-    foreach ($ps in Get-ChildItem $out -Filter '*.ps1') {
-        $sig = if ($TimestampUrl) {
-            Set-AuthenticodeSignature $ps.FullName -Certificate $cert -HashAlgorithm SHA256 -TimestampServer $TimestampUrl
-        } else {
-            Set-AuthenticodeSignature $ps.FullName -Certificate $cert -HashAlgorithm SHA256
-        }
-        if ($sig.Status -ne 'Valid') { throw "Signing $($ps.Name) failed: $($sig.StatusMessage)" }
-    }
-    Write-Host "Signed yarumi.exe, yarumi-uninstall.exe and the install scripts with $($cert.Subject)"
+    foreach ($exe in 'yarumi.exe', 'yarumi-install.exe', 'yarumi-uninstall.exe') { Sign-Exe (Join-Path $out $exe) }
+    Write-Host "Signed yarumi.exe, yarumi-install.exe and yarumi-uninstall.exe with $($cert.Subject)"
 } else {
     Write-Warning 'Unsigned build: no code-signing certificate given (-SignCert / YARUMI_SIGN_CERT_THUMBPRINT).'
 }
 @"
 Yarumi $version - portable test build, NOT a release.
-Run it from here, or install it for your user: powershell -ExecutionPolicy Bypass -File install.ps1
+Run it from here, or install it for your user from a terminal: .\yarumi-install.exe  (--help for options)
 Licences for redistribution are not settled; see THIRD_PARTY_NOTICES.md.
 FFmpeg DLLs come from: $(Split-Path $FfmpegDir -Leaf)
 Manim Studio needs Python with Manim installed separately (YARUMI_PYTHON or python on PATH).
@@ -107,9 +100,9 @@ if (-not $NoZip) {
 Write-Host "Wrote $out"
 
 if (-not $NoSetup) {
-    # The setup carries the folder as a .tar.gz (the .ps1 installers are for the portable zip only).
+    # The setup carries the same folder as a .tar.gz.
     $payload = Join-Path $root "target\$name-payload.tar.gz"
-    tar -czf $payload --exclude install.ps1 --exclude uninstall.ps1 -C $out .
+    tar -czf $payload -C $out .
     if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
     $env:YARUMI_SETUP_PAYLOAD = $payload
     try {

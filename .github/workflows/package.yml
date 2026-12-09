@@ -1,9 +1,10 @@
-name: Package (Windows)
+name: Package
 
-# Builds the portable folder and yarumi-<version>-windows-x64-setup.exe with scripts/package-windows.ps1,
-# installs and uninstalls the setup on the runner, and uploads both as workflow artifacts. A v* tag also
-# makes a DRAFT release with them: licences for redistribution are not settled yet (THIRD_PARTY_NOTICES.md),
-# so nothing is published until someone reviews and publishes the draft by hand.
+# Builds every package and checks each one installs and starts (`yarumi --version`):
+#   Windows: setup.exe and portable .zip (with yarumi-install.exe, the terminal installer)
+#   Linux:   portable .tar.gz (with bin/yarumi-install), AppImage, .deb, .rpm, Arch .pkg.tar.zst, Flatpak
+# A v* tag also makes a DRAFT release with all of them plus SHA256SUMS. Licences for redistribution are
+# not settled yet (THIRD_PARTY_NOTICES.md), so nothing is published until someone reviews the draft.
 
 on:
   workflow_dispatch:
@@ -72,6 +73,19 @@ jobs:
           if (Test-Path $lnk) { throw 'Start menu shortcut still there after uninstall' }
           Write-Host 'Install, launch and uninstall OK'
 
+      - name: Terminal installer from the portable zip
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem dist -Filter "*.zip").FullName
+          Expand-Archive $zip (Join-Path $env:RUNNER_TEMP portable)
+          $cli = (Get-ChildItem (Join-Path $env:RUNNER_TEMP portable) -Recurse -Filter yarumi-install.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP "Yarumi CLI"
+          & $cli --dir $dir -y; if ($LASTEXITCODE) { throw "install failed" }
+          & (Join-Path $dir 'yarumi.exe') --version | Out-Host; if ($LASTEXITCODE) { throw "--version failed" }
+          & $cli --uninstall --dir $dir -y; if ($LASTEXITCODE) { throw "uninstall failed" }
+          if (Test-Path $dir) { throw 'folder still there' }
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Yarumi') { throw 'Apps entry left' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: yarumi-windows-x64
@@ -80,12 +94,155 @@ jobs:
             dist/*.zip
           if-no-files-found: error
 
-      - name: Draft release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+  linux:
+    # 22.04 keeps the glibc requirement low (2.35), so the AppImage and tar.gz run on most distributions.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build dependencies, FFmpeg 9.1 shared build, appimagetool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libasound2-dev clang pkg-config rpm
+          curl -fsSL -o ffmpeg.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-shared-9.1.tar.xz
+          tar -xf ffmpeg.tar.xz -C "$RUNNER_TEMP"
+          echo "FFMPEG_DIR=$(echo "$RUNNER_TEMP"/ffmpeg-n9.1-*)" >> "$GITHUB_ENV"
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+          # No FUSE on the runner: AppImages unpack themselves instead.
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+
+      - name: Build packages
+        run: ./scripts/package-linux.sh
+
+      - name: Terminal installer from the tar.gz
+        run: |
+          mkdir "$RUNNER_TEMP/portable"
+          tar -xzf dist/*-linux-x86_64.tar.gz -C "$RUNNER_TEMP/portable"
+          cli=$(echo "$RUNNER_TEMP"/portable/*/bin/yarumi-install)
+          "$cli" -y
+          dir="$HOME/.local/opt/yarumi"
+          data="$HOME/.local/share"
+          test -f "$dir/yarumi-install.txt"
+          test -f "$data/applications/io.github.Yarumi_Creation.Yarumi.desktop"
+          test -f "$data/icons/hicolor/256x256/apps/io.github.Yarumi_Creation.Yarumi.png"
+          "$HOME/.local/bin/yarumi" --version
+          "$cli" --uninstall -y
+          test ! -e "$dir" && test ! -e "$HOME/.local/bin/yarumi"
+          test ! -e "$data/applications/io.github.Yarumi_Creation.Yarumi.desktop"
+          echo "CLI install, launch and uninstall OK"
+
+      - name: AppImage and .deb
+        run: |
+          ./dist/*.AppImage --version
+          sudo apt-get install -y ./dist/*.deb
+          yarumi --version
+          sudo apt-get remove -y yarumi
+          test ! -e /opt/yarumi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yarumi-linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
+  fedora:
+    needs: linux
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: yarumi-linux-x86_64
+      - name: Install the .rpm and start it
+        run: |
+          dnf install -y ./*.rpm
+          yarumi --version
+          dnf remove -y yarumi
+          test ! -e /opt/yarumi
+
+  arch:
+    needs: linux
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: yarumi-linux-x86_64
+          path: dist
+      - name: Build the package with makepkg, install and start it
+        run: |
+          pacman -Syu --noconfirm --needed base-devel
+          useradd -m builder
+          mkdir /build && cp packaging/arch/PKGBUILD dist/*-linux-x86_64.tar.gz /build/
+          sum=$(sha256sum dist/*-linux-x86_64.tar.gz | cut -d' ' -f1)
+          sed -i "s/^sha256sums=.*/sha256sums=('$sum')/" /build/PKGBUILD
+          chown -R builder /build
+          su builder -c "cd /build && makepkg --noconfirm"
+          pacman -U --noconfirm /build/*.pkg.tar.zst
+          yarumi --version
+          pacman -R --noconfirm yarumi-bin
+          test ! -e /opt/yarumi
+          mkdir -p out && cp /build/*.pkg.tar.zst /build/PKGBUILD out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yarumi-arch
+          path: out/*
+          if-no-files-found: error
+
+  flatpak:
+    needs: linux
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: yarumi-linux-x86_64
+          path: dist
+      - run: cp dist/*-linux-x86_64.tar.gz packaging/flatpak/yarumi-linux.tar.gz
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: yarumi-x86_64.flatpak
+          manifest-path: packaging/flatpak/io.github.Yarumi_Creation.Yarumi.yml
+          cache: false
+          upload-artifact: false
+      - name: Install the bundle and start it
+        run: |
+          flatpak install --user -y --noninteractive yarumi-x86_64.flatpak
+          flatpak run io.github.Yarumi_Creation.Yarumi --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yarumi-flatpak
+          path: yarumi-x86_64.flatpak
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux, fedora, arch, flatpak]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" --draft --title "Yarumi $env:GITHUB_REF_NAME" `
-            --notes "Draft: licences for redistribution are not settled yet (see THIRD_PARTY_NOTICES.md)." `
-            (Get-ChildItem dist -Filter "*-setup.exe").FullName (Get-ChildItem dist -Filter "*.zip").FullName
+          cd assets
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          notes="../docs/releases/$GITHUB_REF_NAME.md"
+          gh release create "$GITHUB_REF_NAME" --draft --title "Yarumi $GITHUB_REF_NAME" --notes-file "$notes" -- *

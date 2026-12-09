@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Yarumi
+GenericName=Video Editor
+Comment=Native non-linear video editor
+Exec=yarumi %F
+Icon=io.github.Yarumi_Creation.Yarumi
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=video;editor;timeline;nle;
+StartupWMClass=yarumi

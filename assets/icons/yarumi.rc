@@ -1,0 +1,2 @@
+// Windows resource: the application icon (made by scripts/make_icon.py), embedded by build.rs.
+1 ICON "yarumi.ico"

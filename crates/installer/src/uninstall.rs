@@ -1,10 +1,10 @@
-//! yarumi-uninstall.exe, installed next to yarumi.exe and run from Settings → Apps. It removes the
-//! install folder it sits in, then the Start menu shortcut and Apps entry if they point at that folder.
-//! Projects and settings (%APPDATA%\Yarumi) are kept.
+//! yarumi-uninstall, installed with Yarumi (run from Settings → Apps on Windows). It removes the install
+//! folder it belongs to, then the desktop integration (Start menu shortcut and Apps entry; Linux menu
+//! entry, icon and ~/.local/bin link) if it points at that folder. Projects and settings are kept.
 //!   yarumi-uninstall [--silent]
 //!
-//! A running program cannot delete its own file on Windows, so it copies itself to %TEMP% and lets
-//! that copy (`--remove <dir>`) do the work once this one has exited.
+//! A running program cannot delete its own file on Windows, so there it copies itself to %TEMP% and
+//! lets that copy (`--remove <dir>`) do the work once this one has exited.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
@@ -38,7 +38,6 @@ fn remove(dir: &Path, silent: bool) -> ExitCode {
     };
     match result {
         Ok(()) => {
-            #[cfg(windows)]
             inst::shell::unregister(dir);
             tell(
                 silent,
@@ -71,7 +70,7 @@ fn main() -> ExitCode {
     let Ok(exe) = std::env::current_exe() else {
         return ExitCode::FAILURE;
     };
-    let Some(dir) = exe.parent().map(Path::to_path_buf) else {
+    let Some(dir) = inst::package_root(&exe) else {
         return ExitCode::FAILURE;
     };
     if !dir.join(inst::MARKER).is_file() {
@@ -98,7 +97,6 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
-    #[cfg(windows)]
     if let Some(p) = inst::shell::running_from(&dir) {
         tell(
             silent,
@@ -106,6 +104,9 @@ fn main() -> ExitCode {
             &format!("{} is running. Close Yarumi, then uninstall again.", p.display()),
         );
         return ExitCode::FAILURE;
+    }
+    if !cfg!(windows) {
+        return remove(&dir, silent);
     }
     // shortcut: the %TEMP% copy (about 1 MB) is left behind; Windows' temp cleanup removes it.
     let copy: PathBuf = std::env::temp_dir().join(format!("yarumi-uninstall-{}.exe", std::process::id()));

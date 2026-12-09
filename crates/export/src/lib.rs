@@ -273,7 +273,13 @@ fn two_pass(
         finish_stats(&stats)?;
         run(project, seq, s, Some((2, &stats)), &mut |p| both(p, 1))
     });
-    let _ = std::fs::remove_dir_all(&dir);
+    // Virus scanners on Windows hold just-written files for a moment; retry briefly before giving up.
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     result.map(|r| Report {
         elapsed_s: t0.elapsed().as_secs_f64(),
         ..r

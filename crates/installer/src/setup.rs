@@ -15,6 +15,7 @@ slint::slint! {
     import { Button, LineEdit, Palette } from "std-widgets.slint";
     export component SetupWindow inherits Window {
         title: "Yarumi Setup";
+        icon: @image-url("../../assets/icons/yarumi.png");
         width: 520px;
         height: 250px;
         background: #000;
@@ -100,18 +101,12 @@ fn run(dir: &Path, shell: bool, progress: impl FnMut(f32)) -> Result<String, Str
     if !shell {
         return Ok(format!("Installed to {}", dir.display()));
     }
-    #[cfg(windows)]
-    {
-        let reg = inst::shell::register(dir, size);
-        let lnk = inst::shell::create_shortcut(dir);
-        if let Err(e) = reg.and(lnk) {
-            return Ok(format!(
-                "Installed to {}, but the Start menu / Apps entry could not be added: {e}",
-                dir.display()
-            ));
-        }
+    if let Err(e) = inst::shell::integrate(dir, size) {
+        return Ok(format!(
+            "Installed to {}, but the Start menu / Apps entry could not be added: {e}",
+            dir.display()
+        ));
     }
-    let _ = size;
     Ok(format!(
         "Installed to {}. Yarumi is in the Start menu; remove it from Settings → Apps.",
         dir.display()

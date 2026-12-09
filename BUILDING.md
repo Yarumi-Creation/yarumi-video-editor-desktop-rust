@@ -51,7 +51,10 @@ workspace lists every candidate with the reason it cannot be used.
 
 ## Regenerating the icon
 
-`python scripts/make_icon.py assets/icons` (standard library only).
+`python scripts/make_icon.py` draws the logo (violet Y on black) into `assets/icons/yarumi.png`,
+`yarumi-512.png` and `yarumi.ico` with the standard library only. `--art <square image>` uses a picture
+instead (needs the ffmpeg CLI); use only art you have the rights to ship. `yarumi.ico` is embedded in the
+Windows `.exe` files through `assets/icons/yarumi.rc`.
 
 ## Portable Windows build (testing only)
 
@@ -75,43 +78,28 @@ setup says it is empty).
 - Installs for the current user into `%LOCALAPPDATA%\Programs\Yarumi` (Browse… picks another parent
   folder), with a progress bar, then offers to open Yarumi. No administrator rights.
 - Adds a Start menu shortcut and a Settings → Apps entry whose Uninstall runs `yarumi-uninstall.exe`.
-- The same safety rules as `install.ps1`: it replaces only an earlier Yarumi install or an empty folder,
+- It replaces only an earlier Yarumi install or an empty folder,
   and an install folder still in use (Yarumi running) is refused before anything is deleted.
 - `yarumi-setup.exe --silent [--dir <folder>] [--no-shell-integration]` installs without a window;
   `yarumi-uninstall.exe --silent` removes without asking. Uninstalling keeps projects and settings.
 
-### GitHub Actions
+### Terminal installer
 
-`.github/workflows/ci.yml` runs fmt, clippy, tests and a release build on Windows, Linux and macOS for
-pushes to main and pull requests. `.github/workflows/package.yml` (run by hand, or by a `v*` tag) runs
-the packaging script on Windows, installs the setup silently on the runner, starts the installed
-`yarumi.exe --version` with only its own DLLs, uninstalls it and checks that the folder, the shortcut and
-the Apps entry are gone, then uploads the setup and the zip as artifacts. A tag also makes a **draft**
-release; publishing it is left to a person because the licences are not settled. Both workflows use the
-FFmpeg 9.1 shared build from gyan.dev that development uses.
-
-### Per-user install with PowerShell
-
-The folder also carries `install.ps1` and `uninstall.ps1`:
+The portable folder (and the zip) carries `yarumi-install.exe`, the same installer for a terminal:
 
 ```
-powershell -ExecutionPolicy Bypass -File install.ps1
+.\yarumi-install.exe                       # install into %LOCALAPPDATA%\Programs\Yarumi
+.\yarumi-install.exe --dir D:\Apps\Yarumi -y --no-shell-integration
+yarumi-install.exe --uninstall [--dir <folder>] [-y]
 ```
 
-This copies the folder to `%LOCALAPPDATA%\Programs\Yarumi`. It adds a Start menu shortcut and an entry
-under Settings → Apps whose Uninstall runs `uninstall.ps1`. No administrator rights are needed.
-
-- `-InstallDir <folder>` installs elsewhere.
-- `-NoShellIntegration` skips the shortcut and the Apps entry.
-- Reinstalling replaces only an earlier Yarumi install (marked by `yarumi-install.txt`) or an empty
-  folder, never unknown data.
-- Uninstalling keeps your projects and settings (`%APPDATA%\Yarumi`).
+It asks before installing or removing unless `-y` is given (and without a terminal it never assumes yes).
 
 ### Code signing
 
 Pass the SHA-1 thumbprint of a code-signing certificate from your certificate store to sign Yarumi's own
-files: `yarumi.exe`, `yarumi-uninstall.exe` and the setup with `signtool` from the Windows SDK, and the `.ps1` scripts with
-`Set-AuthenticodeSignature`.
+files: `yarumi.exe`, `yarumi-install.exe`, `yarumi-uninstall.exe` and the setup, with `signtool` from the
+Windows SDK.
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -SignCert <thumbprint> -TimestampUrl <your CA's RFC 3161 URL>
@@ -125,17 +113,56 @@ This is not a release. The licences for redistribution are not settled (see THIR
 do not publish the output. There is no MSI. Signing has not been exercised: this project has no
 code-signing certificate.
 
-## macOS and Linux test builds
+## Linux packages
+
+```
+FFMPEG_DIR=<shared FFmpeg build> APPIMAGETOOL=<appimagetool> scripts/package-linux.sh
+```
+
+builds the binaries with an `$ORIGIN/../lib` rpath and writes to `dist/`:
+
+| File | What it is |
+|---|---|
+| `yarumi-<v>-linux-x86_64.tar.gz` | portable folder: `bin/yarumi`, the FFmpeg `.so` files in `lib/`, desktop entry, icons, AppStream data, and `bin/yarumi-install` |
+| `yarumi-<v>-x86_64.AppImage` | single file, when appimagetool is given |
+| `yarumi_<v>_amd64.deb` | Debian / Ubuntu, into `/opt/yarumi` with `/usr/bin/yarumi` (needs `dpkg-deb`) |
+| `yarumi-<v>-1.x86_64.rpm` | Fedora / openSUSE, same layout (needs `rpmbuild`; `packaging/rpm/yarumi.spec`) |
+
+Arch Linux and Flatpak are built from the tar.gz: `packaging/arch/PKGBUILD` (`makepkg -si`, a `-bin`
+package of the release tar.gz) and `packaging/flatpak/io.github.Yarumi_Creation.Yarumi.yml`
+(`flatpak-builder`, freedesktop 24.08 runtime; copy the tar.gz next to it as `yarumi-linux.tar.gz`).
+
+`bin/yarumi-install` installs the portable folder for your user, without root: into `~/.local/opt/yarumi`
+with a menu entry, icon and `~/.local/bin/yarumi`; `yarumi-install --uninstall` removes exactly that
+(menu entries pointing at other installs are left alone). Options as on Windows (`--help`).
+
+The release build uses BtbN's FFmpeg 9.1 `linux64-gpl-shared` build on Ubuntu 22.04, so the binaries need
+glibc 2.35 or newer. A Vulkan driver is needed for the GPU compositor.
+
+## Release workflow
+
+`.github/workflows/ci.yml` runs fmt, clippy, tests and a release build on Windows, Linux and macOS for
+pushes to main and pull requests. `.github/workflows/package.yml` (run by hand, or by a `v*` tag) builds
+every package and checks that each one installs and that the installed `yarumi --version` starts:
+
+- Windows: the setup installs silently with shell integration, runs with only its own DLLs and
+  uninstalls (folder, shortcut and Apps entry checked gone); the terminal installer does the same from the
+  zip.
+- Linux (Ubuntu 22.04): the terminal installer from the tar.gz, the AppImage, and the .deb through apt.
+- The .rpm in a Fedora container, the Arch package built with makepkg and installed with pacman in an
+  Arch container, and the Flatpak bundle built with flatpak-builder and run with `flatpak run`.
+
+A tag then makes a **draft** release with every file, `SHA256SUMS` and the notes in
+`docs/releases/<tag>.md`. Publishing is left to a person because the licences are not settled.
+
+## macOS test build
 
 ```
 scripts/package-macos.sh     # dist/Yarumi.app and a zip
-scripts/package-linux.sh     # dist/yarumi-<version>-linux-<arch>/ and a tar.gz
 ```
 
 The macOS script copies the FFmpeg dylibs the binary links, plus every non-system library they need, into
 `Contents/Frameworks` and rewrites the references to `@rpath`. It signs ad hoc unless
-`YARUMI_MAC_SIGN_IDENTITY` names a Developer ID identity. Notarizing is left to you. The Linux script
-bundles the FFmpeg `.so` files from `FFMPEG_DIR/lib` when it is set (otherwise the system's FFmpeg is
-used), adds a `yarumi` launcher, a `.desktop` entry and per-user `install.sh` / `uninstall.sh`. Both run
-`--version` from the finished bundle. **Neither script has been run on macOS or Linux yet**: they were
-written on Windows and only syntax-checked.
+`YARUMI_MAC_SIGN_IDENTITY` names a Developer ID identity. Notarizing is left to you. It runs `--version`
+from the finished bundle. **It has not been run on macOS yet**: it was written on Windows and only
+syntax-checked.

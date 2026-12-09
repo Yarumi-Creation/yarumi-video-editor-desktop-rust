@@ -1,6 +1,6 @@
 [package]
 name = "yarumi-installer"
-description = "Yarumi's Windows setup and uninstall programs (per-user, no administrator rights)"
+description = "Yarumi's installers: Windows setup window, terminal installer (Windows and Linux) and uninstaller"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,10 @@ rust-version.workspace = true
 [[bin]]
 name = "yarumi-setup"
 path = "src/setup.rs"
+
+[[bin]]
+name = "yarumi-install"
+path = "src/cli.rs"
 
 [[bin]]
 name = "yarumi-uninstall"
@@ -29,6 +33,9 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Registry",
     "Win32_UI_Shell",
 ] }
+
+[build-dependencies]
+embed-resource.workspace = true
 
 [lints]
 workspace = true

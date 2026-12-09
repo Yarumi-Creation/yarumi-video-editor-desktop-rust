@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata (software centres, Flatpak). No licence is declared: Yarumi's licence is not chosen yet. -->
+<component type="desktop-application">
+  <id>io.github.Yarumi_Creation.Yarumi</id>
+  <name>Yarumi</name>
+  <summary>Native non-linear video editor</summary>
+  <developer id="io.github.yarumi_creation">
+    <name>Yarumi Creation</name>
+  </developer>
+  <description>
+    <p>
+      Yarumi is a native video editor written in Rust: a multi-track timeline with ripple, roll, slip and
+      slide editing, a GPU compositor, colour wheels, curves and LUTs, masks, titles, multicam, an audio
+      mixer, subtitles with local speech-to-text, Manim animations and export through FFmpeg.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.Yarumi_Creation.Yarumi.desktop</launchable>
+  <url type="homepage">https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust</url>
+  <url type="bugtracker">https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust/issues</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-09">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

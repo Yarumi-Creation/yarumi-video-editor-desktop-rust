@@ -1,0 +1,29 @@
+# Flatpak of the prebuilt Linux bundle (dist/yarumi-<version>-linux-x86_64.tar.gz from
+# scripts/package-linux.sh). Build: flatpak-builder --user --install build-dir <this file>
+# The release workflow copies the tar.gz next to this file as yarumi-linux.tar.gz first.
+id: io.github.Yarumi_Creation.Yarumi
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: yarumi
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  # Media, projects and renders live anywhere in the home folder.
+  - --filesystem=home
+  # Manim Studio's own Python environment needs the network to install Manim.
+  - --share=network
+modules:
+  - name: yarumi
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/bin /app/lib /app/share
+      - install -m755 bin/yarumi /app/bin/yarumi
+      - cp -a lib/. /app/lib/
+      - cp -a share/. /app/share/
+    sources:
+      - type: archive
+        path: yarumi-linux.tar.gz

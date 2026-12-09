@@ -23,6 +23,16 @@ use windows::core::{HSTRING, Interface, PWSTR, Result};
 
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Yarumi";
 
+/// What `integrate` adds, for the CLI installer's summary.
+pub const DESCRIBE: &str = "a Start menu shortcut and a Settings → Apps entry";
+
+/// Start menu shortcut and Settings → Apps entry for the install in `dir`.
+pub fn integrate(dir: &Path, size_kib: u64) -> std::result::Result<(), String> {
+    register(dir, size_kib)
+        .and_then(|_| create_shortcut(dir))
+        .map_err(|e| e.to_string())
+}
+
 /// The current user's Start menu Programs folder.
 // shortcut: derived from %APPDATA% (where Windows keeps it unless redirected separately); use
 // SHGetKnownFolderPath(FOLDERID_Programs) if a redirected Start menu is reported.

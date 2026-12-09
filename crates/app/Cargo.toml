@@ -30,5 +30,8 @@ serde_json.workspace = true
 uuid.workspace = true
 directories = "6.0.0"
 
+[build-dependencies]
+embed-resource.workspace = true
+
 [lints]
 workspace = true
