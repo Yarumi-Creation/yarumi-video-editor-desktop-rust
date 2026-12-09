@@ -237,13 +237,13 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
-          path: assets
+          path: release-files
           merge-multiple: true
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd assets
+          cd release-files
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
           notes="../docs/releases/$GITHUB_REF_NAME.md"
