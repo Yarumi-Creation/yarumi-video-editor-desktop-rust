@@ -1,0 +1,228 @@
+//! Encoder capability registry. An encoder is listed as usable only after it actually opened with a small
+//! test configuration in this process, so hardware encoders are never claimed without a working driver.
+
+use ffmpeg_next::{codec, encoder, format};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Video,
+    Audio,
+}
+
+#[derive(Debug, Clone)]
+pub struct EncoderInfo {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub kind: Kind,
+    /// Uses a GPU/fixed-function backend (AMF, NVENC, Quick Sync, Media Foundation, VA-API, VideoToolbox).
+    pub hardware: bool,
+    /// Compiled into the linked FFmpeg.
+    pub compiled: bool,
+    /// Opened successfully with a test configuration.
+    pub usable: bool,
+    /// Why it is not usable, if it is not.
+    pub note: String,
+}
+
+const VIDEO: &[(&str, &str)] = &[
+    ("libx264", "H.264 (x264)"),
+    ("h264_amf", "H.264 (AMD AMF)"),
+    ("h264_nvenc", "H.264 (NVIDIA NVENC)"),
+    ("h264_qsv", "H.264 (Intel Quick Sync)"),
+    ("h264_mf", "H.264 (Windows Media Foundation, GPU or software)"),
+    ("h264_vaapi", "H.264 (VA-API)"),
+    ("h264_videotoolbox", "H.264 (VideoToolbox)"),
+    ("libx265", "HEVC (x265)"),
+    ("hevc_amf", "HEVC (AMD AMF)"),
+    ("hevc_nvenc", "HEVC (NVIDIA NVENC)"),
+    ("hevc_qsv", "HEVC (Intel Quick Sync)"),
+    ("hevc_videotoolbox", "HEVC (VideoToolbox)"),
+    ("libsvtav1", "AV1 (SVT-AV1)"),
+    ("libaom-av1", "AV1 (libaom)"),
+    ("av1_amf", "AV1 (AMD AMF)"),
+    ("av1_nvenc", "AV1 (NVIDIA NVENC)"),
+    ("av1_qsv", "AV1 (Intel Quick Sync)"),
+    ("libvpx-vp9", "VP9 (libvpx)"),
+    ("prores_ks", "Apple ProRes (prores_ks)"),
+    ("dnxhd", "Avid DNxHR"),
+    ("ffv1", "FFV1 (lossless)"),
+    ("mpeg4", "MPEG-4 Part 2"),
+    ("mjpeg", "Motion JPEG"),
+];
+
+const AUDIO: &[(&str, &str)] = &[
+    ("aac", "AAC"),
+    ("libopus", "Opus"),
+    ("libmp3lame", "MP3 (LAME)"),
+    ("flac", "FLAC"),
+    ("pcm_s16le", "PCM 16-bit"),
+    ("pcm_s24le", "PCM 24-bit"),
+];
+
+// `_mf` is excluded: Media Foundation may pick a software transform, so we cannot claim GPU use.
+const HW_SUFFIXES: &[&str] = &["_amf", "_nvenc", "_qsv", "_vaapi", "_videotoolbox"];
+
+pub(crate) fn is_hardware(name: &str) -> bool {
+    HW_SUFFIXES.iter().any(|s| name.ends_with(s))
+}
+
+/// Probes every candidate encoder. Takes up to a few seconds (hardware sessions are opened), so call it
+/// off the UI thread.
+pub fn encoders() -> Vec<EncoderInfo> {
+    use ffmpeg_next::util::log;
+    yarumi_media::init();
+    // Failed opens are expected here and reported through `note`; keep libav from printing them.
+    log::set_level(log::Level::Fatal);
+    let list = VIDEO
+        .iter()
+        .map(|&(n, l)| probe(n, l, Kind::Video))
+        .chain(AUDIO.iter().map(|&(n, l)| probe(n, l, Kind::Audio)))
+        .collect();
+    log::set_level(log::Level::Error);
+    list
+}
+
+fn probe(name: &'static str, label: &'static str, kind: Kind) -> EncoderInfo {
+    let hardware = is_hardware(name);
+    let mut info = EncoderInfo {
+        name,
+        label,
+        kind,
+        hardware,
+        compiled: false,
+        usable: false,
+        note: String::new(),
+    };
+    let Some(codec) = encoder::find_by_name(name) else {
+        info.note = "not compiled into the linked FFmpeg".into();
+        return info;
+    };
+    info.compiled = true;
+    let opened = match kind {
+        Kind::Video => open_video(codec, 256, 144, (1, 30), 1_000_000, false, None, None, None).map(|_| ()),
+        Kind::Audio => open_audio(codec, 48_000, 128_000, false).map(|_| ()),
+    };
+    match opened {
+        Ok(()) => info.usable = true,
+        Err(e) => info.note = format!("failed to open: {e}"),
+    }
+    info
+}
+
+/// Preferred pixel format for `codec`: yuv420p when supported (widest player compatibility).
+pub(crate) fn pixel_format(codec: ffmpeg_next::Codec) -> format::Pixel {
+    let list: Vec<format::Pixel> = codec
+        .video()
+        .ok()
+        .and_then(|v| v.formats().map(|f| f.collect()))
+        .unwrap_or_default();
+    [
+        format::Pixel::YUVJ420P, // only MJPEG lists it; it rejects limited-range yuv420p
+        format::Pixel::YUV420P,
+        format::Pixel::NV12,
+        format::Pixel::YUV422P, // DNxHR HQ
+        format::Pixel::YUV422P10LE,
+    ]
+    .into_iter()
+    .find(|p| list.contains(p))
+    .or_else(|| list.first().copied())
+    .unwrap_or(format::Pixel::YUV420P)
+}
+
+/// Sample format we can fill from f32 stereo, in order of preference.
+pub(crate) fn sample_format(codec: ffmpeg_next::Codec) -> Option<format::Sample> {
+    use format::sample::Type::{Packed, Planar};
+    let list: Vec<format::Sample> = codec.audio().ok()?.formats()?.collect();
+    [
+        format::Sample::F32(Planar),
+        format::Sample::F32(Packed),
+        format::Sample::I16(Packed),
+        format::Sample::I16(Planar),
+        format::Sample::I32(Packed),
+        format::Sample::I32(Planar),
+    ]
+    .into_iter()
+    .find(|s| list.contains(s))
+}
+
+/// Whether `encoder` can do two-pass rate control here: libx264, which takes the statistics file
+/// through FFmpeg's pass flags and its `stats` option.
+// shortcut: libx265 / libvpx / libaom two-pass need x265-params or stats_out buffers; add them when asked.
+pub fn supports_two_pass(encoder: &str) -> bool {
+    encoder == "libx264"
+}
+
+#[allow(clippy::too_many_arguments)] // plain encoder parameters, one call site each
+pub(crate) fn open_video(
+    codec: ffmpeg_next::Codec,
+    w: u32,
+    h: u32,
+    time_base: (i32, i32),
+    bit_rate: usize,
+    global_header: bool,
+    gop: Option<u32>,
+    pass: Option<(u8, &std::path::Path)>,
+    hdr: Option<(crate::Hdr, format::Pixel)>,
+) -> Result<encoder::Video, ffmpeg_next::Error> {
+    use ffmpeg_next::color;
+    let mut enc = codec::context::Context::new_with_codec(codec).encoder().video()?;
+    enc.set_width(w);
+    enc.set_height(h);
+    match hdr {
+        Some((kind, pix)) => {
+            enc.set_format(pix);
+            enc.set_color_primaries(color::Primaries::BT2020);
+            enc.set_colorspace(color::Space::BT2020NCL);
+            enc.set_color_range(color::Range::MPEG);
+            enc.set_color_transfer_characteristic(match kind {
+                crate::Hdr::Pq => color::TransferCharacteristic::SMPTE2084,
+                crate::Hdr::Hlg => color::TransferCharacteristic::ARIB_STD_B67,
+            });
+        }
+        None => enc.set_format(pixel_format(codec)),
+    }
+    enc.set_time_base(time_base);
+    enc.set_frame_rate(Some((time_base.1, time_base.0)));
+    enc.set_bit_rate(bit_rate);
+    // Default: a key frame every two seconds.
+    enc.set_gop(gop.unwrap_or(time_base.1.unsigned_abs() / time_base.0.unsigned_abs().max(1) * 2));
+    let mut flags = codec::Flags::empty();
+    if global_header {
+        flags |= codec::Flags::GLOBAL_HEADER;
+    }
+    let mut opts = ffmpeg_next::Dictionary::new();
+    // Two-pass rate control (libx264 only, see `supports_two_pass`): the encoder writes or reads its
+    // statistics file itself.
+    if let Some((n, stats)) = pass {
+        flags |= if n == 1 {
+            codec::Flags::PASS1
+        } else {
+            codec::Flags::PASS2
+        };
+        opts.set("stats", &stats.to_string_lossy());
+    }
+    enc.set_flags(flags);
+    if codec.name() == "dnxhd" {
+        opts.set("profile", "dnxhr_hq");
+    }
+    enc.open_as_with(codec, opts)
+}
+
+pub(crate) fn open_audio(
+    codec: ffmpeg_next::Codec,
+    rate: u32,
+    bit_rate: usize,
+    global_header: bool,
+) -> Result<encoder::Audio, ffmpeg_next::Error> {
+    let format = sample_format(codec).ok_or(ffmpeg_next::Error::InvalidData)?;
+    let mut enc = codec::context::Context::new_with_codec(codec).encoder().audio()?;
+    enc.set_rate(rate as i32);
+    enc.set_format(format);
+    enc.set_channel_layout(ffmpeg_next::ChannelLayout::STEREO);
+    enc.set_time_base((1, rate as i32));
+    enc.set_bit_rate(bit_rate);
+    if global_header {
+        enc.set_flags(codec::Flags::GLOBAL_HEADER);
+    }
+    enc.open_as(codec)
+}

@@ -1,0 +1,91 @@
+name: Package (Windows)
+
+# Builds the portable folder and yarumi-<version>-windows-x64-setup.exe with scripts/package-windows.ps1,
+# installs and uninstalls the setup on the runner, and uploads both as workflow artifacts. A v* tag also
+# makes a DRAFT release with them: licences for redistribution are not settled yet (THIRD_PARTY_NOTICES.md),
+# so nothing is published until someone reviews and publishes the draft by hand.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: FFmpeg 9.1 shared build
+        shell: pwsh
+        run: |
+          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-full_build-shared.7z"
+          Invoke-WebRequest $url -OutFile ffmpeg.7z
+          7z x ffmpeg.7z "-o$env:RUNNER_TEMP" | Out-Null
+          $dir = (Get-ChildItem $env:RUNNER_TEMP -Directory -Filter "ffmpeg-*").FullName
+          "FFMPEG_DIR=$dir" | Out-File -Append $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -Append $env:GITHUB_ENV
+
+      # Optional signing: store a code-signing certificate's thumbprint in the repository secrets and
+      # import the certificate in an earlier step; without it the build is unsigned.
+      - name: Build package and setup
+        shell: pwsh
+        env:
+          YARUMI_SIGN_CERT_THUMBPRINT: ${{ secrets.YARUMI_SIGN_CERT_THUMBPRINT }}
+          YARUMI_SIGN_TIMESTAMP_URL: ${{ secrets.YARUMI_SIGN_TIMESTAMP_URL }}
+        run: ./scripts/package-windows.ps1
+
+      - name: Install, run and uninstall the setup
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist -Filter "*-setup.exe").FullName
+          $dir = Join-Path $env:RUNNER_TEMP "Yarumi Test"
+          # Shell integration is exercised too: the runner is thrown away afterwards.
+          $p = Start-Process $setup -ArgumentList '--silent', '--dir', "`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup failed ($($p.ExitCode))" }
+          foreach ($f in 'yarumi.exe', 'yarumi-uninstall.exe', 'yarumi-install.txt', 'avcodec-63.dll') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "$f missing after install" }
+          }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Yarumi'
+          if ((Get-ItemProperty $key).InstallLocation -ne $dir) { throw 'Apps entry missing' }
+          $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Yarumi.lnk'
+          if (-not (Test-Path $lnk)) { throw 'Start menu shortcut missing' }
+          # The installed app starts with only its own DLLs.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $v = Start-Process (Join-Path $dir 'yarumi.exe') -ArgumentList '--version' -Wait -PassThru -NoNewWindow
+          if ($v.ExitCode -ne 0) { throw "installed yarumi.exe --version failed ($($v.ExitCode))" }
+          $u = Start-Process (Join-Path $dir 'yarumi-uninstall.exe') -ArgumentList '--silent' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstall failed ($($u.ExitCode))" }
+          # The real removal runs from a %TEMP% copy once the installed uninstaller has exited.
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path $dir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path $dir) { throw 'install folder still there after uninstall' }
+          if (Test-Path $key) { throw 'Apps entry still there after uninstall' }
+          if (Test-Path $lnk) { throw 'Start menu shortcut still there after uninstall' }
+          Write-Host 'Install, launch and uninstall OK'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yarumi-windows-x64
+          path: |
+            dist/*-setup.exe
+            dist/*.zip
+          if-no-files-found: error
+
+      - name: Draft release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" --draft --title "Yarumi $env:GITHUB_REF_NAME" `
+            --notes "Draft: licences for redistribution are not settled yet (see THIRD_PARTY_NOTICES.md)." `
+            (Get-ChildItem dist -Filter "*-setup.exe").FullName (Get-ChildItem dist -Filter "*.zip").FullName

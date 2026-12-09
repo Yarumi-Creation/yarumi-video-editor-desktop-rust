@@ -1,0 +1,208 @@
+import { Theme } from "theme.slint";
+import { TextButton, PanelHeader, Panel, Chip } from "widgets.slint";
+
+// A coloured run of script text, space-padded to its column (kind: 0 keyword, 1 string, 2 comment, 3 number, 4 def/class name).
+export struct ManimToken { text: string, line: int, col: int, kind: int }
+
+// Manim Studio; driven from Rust (crates/app/src/app/manim_studio.rs).
+export global ManimUi {
+    // Interpreter and Manim version, or why Manim cannot run.
+    in property <string> status;
+    in property <bool> available;
+    // Detection has finished (until then the status is neutral, not an error).
+    in property <bool> checked;
+    // Scene script; Rust loads it, the editor writes it back through `edited`.
+    in-out property <string> script;
+    in property <[string]> scenes;
+    in-out property <int> scene;
+    // 0 = draft (854×480, 15 fps), 1 = the sequence's size and rate.
+    in-out property <int> quality: 1;
+    in property <bool> rendering;
+    in property <string> log;
+    in property <string> output-dir;
+    callback edited(string);
+    // Syntax colouring of `script`, recomputed by Rust on every edit.
+    in property <[ManimToken]> tokens;
+    // Lines in `script` as the editor lays them out (a trailing newline starts one more).
+    in property <int> line-count: 1;
+    // Starter scripts by name; using one replaces the script (the previous one can be restored once).
+    in property <[string]> templates;
+    in property <bool> can-restore;
+    callback use-template(int);
+    callback restore();
+    callback render();
+    callback cancel();
+    // Pick the Python interpreter, or create Yarumi's own environment and install Manim from PyPI into it.
+    callback choose-interpreter();
+    callback set-up();
+    // Name of the bin asset a render re-points (empty: renders are imported as new assets).
+    in property <string> target;
+    callback detach();
+}
+
+export component ManimWorkspace inherits HorizontalLayout {
+    // Editing finished: hand keyboard focus back to the shortcuts.
+    callback done;
+    padding: 3px;
+    spacing: 3px;
+    Panel {
+        horizontal-stretch: 3;
+        VerticalLayout {
+            PanelHeader { title: "SCENE SCRIPT — Python, Manim Community (indent with spaces)"; }
+            Rectangle {
+                background: #000;
+                Flickable {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height - 16px;
+                    content-width: max(self.width, editor.preferred-width);
+                    content-height: max(self.height, editor.preferred-height);
+                    editor := TextInput {
+                        width: max(parent.width, self.preferred-width);
+                        height: max(parent.height, self.preferred-height);
+                        text <=> ManimUi.script;
+                        single-line: false;
+                        wrap: no-wrap;
+                        font-family: "Consolas";
+                        font-size: 13px;
+                        color: Theme.text;
+                        selection-background-color: Theme.accent-dim;
+                        accessible-label: "Manim scene script";
+                        edited => { ManimUi.edited(self.text); }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape { root.done(); return accept; }
+                            if e.text == Key.Tab { return accept; } // keep focus in the editor; indent with spaces
+                            reject
+                        }
+                    }
+                    // Colour drawn over the editor's own glyphs, so the caret, selection and screen-reader text
+                    // stay the TextInput's (Text takes no input). Rust pads each run with spaces up to its column,
+                    // so it is shaped exactly like the editor's line. A Text's line height differs from the
+                    // TextInput's line spacing, hence the editor's own height per line.
+                    // shortcut: assumes one cell per character (no tabs or wide glyphs); measure runs if those matter.
+                    for t in ManimUi.tokens: Text {
+                        x: 0;
+                        y: t.line * editor.preferred-height / max(1, ManimUi.line-count);
+                        text: t.text;
+                        font-family: editor.font-family;
+                        font-size: editor.font-size;
+                        accessible-role: none;
+                        color: t.kind == 0 ? Theme.accent : t.kind == 1 ? #8fd694 : t.kind == 2 ? Theme.text-faint : t.kind == 3 ? #f2b36b : #7cc7ff;
+                    }
+                }
+            }
+        }
+    }
+    Panel {
+        width: 340px;
+        VerticalLayout {
+            PanelHeader { title: "RENDER"; }
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: ManimUi.status;
+                    color: ManimUi.checked && !ManimUi.available ? #e5484d : Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    TextButton {
+                        text: "Interpreter…";
+                        enabled: !ManimUi.rendering;
+                        tip: "Pick the Python interpreter (python.exe) that has Manim Community installed";
+                        clicked => { ManimUi.choose-interpreter(); }
+                    }
+                    TextButton {
+                        text: "Set up Manim";
+                        primary: ManimUi.checked && !ManimUi.available;
+                        enabled: !ManimUi.rendering;
+                        tip: "Creates a Python environment in Yarumi's data folder with the system Python and installs Manim Community into it (downloads from PyPI)";
+                        clicked => { ManimUi.set-up(); }
+                    }
+                }
+                Text { text: "SCENE"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+                if ManimUi.scenes.length == 0: Text {
+                    text: "No class deriving from a Manim Scene in the script.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-small;
+                    wrap: word-wrap;
+                }
+                for s[i] in ManimUi.scenes: Chip {
+                    text: s;
+                    on: ManimUi.scene == i;
+                    clicked => { ManimUi.scene = i; }
+                }
+                Text { text: "OUTPUT"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Chip { text: "Sequence size & rate"; on: ManimUi.quality == 1; clicked => { ManimUi.quality = 1; } }
+                    Chip { text: "Draft 480p15"; on: ManimUi.quality == 0; clicked => { ManimUi.quality = 0; } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    TextButton {
+                        text: ManimUi.target == "" ? "Render & import" : "Render & update";
+                        primary: true;
+                        enabled: ManimUi.available && !ManimUi.rendering && ManimUi.scenes.length > 0;
+                        tip: ManimUi.target == "" ? "Renders the scene with Manim, then imports the video into the project bin" : "Renders the scene with Manim and points " + ManimUi.target + " at the new video";
+                        clicked => { ManimUi.render(); root.done(); }
+                    }
+                    if ManimUi.rendering: TextButton { text: "Cancel"; clicked => { ManimUi.cancel(); } }
+                }
+                if ManimUi.target != "": HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Editing " + ManimUi.target + ": a render updates every clip that uses it (it must be at least as long).";
+                        color: Theme.accent;
+                        font-size: Theme.fs-small;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                    TextButton { text: "Render as new"; tip: "Stop updating the asset; renders are imported as new assets"; clicked => { ManimUi.detach(); } }
+                }
+                Text { text: "START FROM A TEMPLATE"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for t[i] in ManimUi.templates: Chip { text: t; clicked => { ManimUi.use-template(i); } }
+                }
+                if ManimUi.can-restore: TextButton {
+                    text: "Restore my previous script";
+                    tip: "Puts back the script that the last template replaced";
+                    clicked => { ManimUi.restore(); }
+                }
+                Text {
+                    text: "Renders go to " + ManimUi.output-dir + "; each render is a new file. Clips change only when you render from a bin asset's Edit in Manim.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-small;
+                    wrap: word-wrap;
+                }
+            }
+            PanelHeader { title: "MANIM OUTPUT"; }
+            Rectangle {
+                vertical-stretch: 1;
+                background: #000;
+                clip: true;
+                Text {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height - 16px;
+                    text: ManimUi.log;
+                    color: Theme.text-dim;
+                    font-family: "Consolas";
+                    font-size: 11px;
+                    wrap: word-wrap;
+                    vertical-alignment: bottom;
+                }
+            }
+        }
+    }
+}

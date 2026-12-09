@@ -1,0 +1,138 @@
+import { Theme } from "theme.slint";
+import { TextButton, PanelHeader, Panel } from "widgets.slint";
+import { Field } from "motion.slint";
+
+export struct EffectItem {
+    // Non-empty on the first item of a group.
+    heading: string,
+    name: string,
+    detail: string,
+    // Button label; empty for items that have no action here.
+    action: string,
+    enabled: bool,
+    // Currently applied to the selection.
+    active: bool,
+}
+
+export struct PluginRow {
+    name: string,
+    detail: string,
+}
+
+export struct PluginParamRow {
+    label: string,
+    value: string,
+    range: string,
+}
+
+export struct AppliedPlugin {
+    name: string,
+    params: [PluginParamRow],
+}
+
+// Effects workspace browser; driven from Rust (crates/app/src/app/effects.rs).
+export global EffectsUi {
+    in property <[EffectItem]> items;
+    callback apply(int);
+    // Filter plugins: installed ones, those on the selected clip, and a note (folder, refused manifests).
+    in property <[PluginRow]> plugins;
+    in property <[AppliedPlugin]> applied;
+    in property <bool> can-add-plugin;
+    in property <string> plugin-note;
+    callback add-plugin(int);
+    callback remove-plugin(int);
+    callback set-plugin-param(int, int, string);
+    callback open-plugin-folder();
+    callback reload-plugins();
+}
+
+export component EffectsBrowser inherits Panel {
+    VerticalLayout {
+        PanelHeader { title: "EFFECTS & TRANSITIONS"; }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: parent.width;
+                padding: 8px;
+                spacing: 6px;
+                alignment: start;
+                Text { text: "PLUGINS — FFmpeg filter chains from JSON manifests, applied after decoding"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+                for p[i] in EffectsUi.plugins: HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text { text: p.name; color: Theme.text; font-size: Theme.fs; }
+                        Text { text: p.detail; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        TextButton {
+                            text: "Add";
+                            enabled: EffectsUi.can-add-plugin;
+                            tip: EffectsUi.can-add-plugin ? "Add to the selected clip (one undo step)" : "Select one video clip first";
+                            clicked => { EffectsUi.add-plugin(i); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    TextButton { text: "Open plugins folder"; tip: "Put plugin manifests (.json) here, then Reload"; clicked => { EffectsUi.open-plugin-folder(); } }
+                    TextButton { text: "Reload"; tip: "Read the plugins folder again"; clicked => { EffectsUi.reload-plugins(); } }
+                }
+                Text { text: EffectsUi.plugin-note; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+                if EffectsUi.applied.length > 0: Text { text: "ON THE SELECTED CLIP — in order, before the colour tools"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+                for e[ei] in EffectsUi.applied: VerticalLayout {
+                    spacing: 3px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "● " + e.name; color: Theme.accent; font-size: Theme.fs; horizontal-stretch: 1; vertical-alignment: center; }
+                        TextButton { text: "Remove"; tip: "Remove this plugin effect from the clip"; clicked => { EffectsUi.remove-plugin(ei); } }
+                    }
+                    for prm[pi] in e.params: HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: prm.label; color: Theme.text-dim; font-size: Theme.fs; width: 130px; vertical-alignment: center; }
+                        Field { width: 70px; value: prm.value; label: prm.label + " (" + prm.range + ")"; accepted(t) => { EffectsUi.set-plugin-param(ei, pi, t); } }
+                        Text { text: prm.range; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+                    }
+                }
+                for item[i] in EffectsUi.items: VerticalLayout {
+                    spacing: 4px;
+                    if item.heading != "": Text {
+                        text: item.heading;
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-small;
+                        font-weight: 700;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Text {
+                                text: (item.active ? "● " : "") + item.name;
+                                color: item.active ? Theme.accent : Theme.text;
+                                font-size: Theme.fs;
+                            }
+                            Text {
+                                text: item.detail;
+                                color: Theme.text-faint;
+                                font-size: Theme.fs-small;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if item.action != "": VerticalLayout {
+                            alignment: center;
+                            TextButton {
+                                text: item.action;
+                                enabled: item.enabled;
+                                clicked => { EffectsUi.apply(i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

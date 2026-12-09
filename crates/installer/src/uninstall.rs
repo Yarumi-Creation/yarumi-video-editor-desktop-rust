@@ -1,0 +1,128 @@
+//! yarumi-uninstall.exe, installed next to yarumi.exe and run from Settings → Apps. It removes the
+//! install folder it sits in, then the Start menu shortcut and Apps entry if they point at that folder.
+//! Projects and settings (%APPDATA%\Yarumi) are kept.
+//!   yarumi-uninstall [--silent]
+//!
+//! A running program cannot delete its own file on Windows, so it copies itself to %TEMP% and lets
+//! that copy (`--remove <dir>`) do the work once this one has exited.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+use yarumi_installer as inst;
+
+fn tell(silent: bool, level: MessageLevel, text: &str) {
+    if silent {
+        eprintln!("yarumi-uninstall: {text}");
+    } else {
+        MessageDialog::new()
+            .set_title("Uninstall Yarumi")
+            .set_level(level)
+            .set_description(text)
+            .show();
+    }
+}
+
+/// The second stage, run from %TEMP%: wait for the first to exit, then remove.
+fn remove(dir: &Path, silent: bool) -> ExitCode {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let result = loop {
+        match inst::remove(dir) {
+            Ok(()) => break Ok(()),
+            // Files stay locked for a moment after the first stage (or Yarumi itself) exits.
+            Err(_) if Instant::now() < deadline && dir.exists() => std::thread::sleep(Duration::from_millis(250)),
+            Err(e) => break Err(e),
+        }
+    };
+    match result {
+        Ok(()) => {
+            #[cfg(windows)]
+            inst::shell::unregister(dir);
+            tell(
+                silent,
+                MessageLevel::Info,
+                "Yarumi was removed. Your projects and settings were kept.",
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            tell(
+                silent,
+                MessageLevel::Error,
+                &format!("Could not remove {}: {e}. Close Yarumi and try again.", dir.display()),
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let silent = args.iter().any(|a| a == "--silent");
+    if let Some(i) = args.iter().position(|a| a == "--remove") {
+        return match args.get(i + 1) {
+            Some(d) => remove(Path::new(d), silent),
+            None => ExitCode::FAILURE,
+        };
+    }
+
+    let Ok(exe) = std::env::current_exe() else {
+        return ExitCode::FAILURE;
+    };
+    let Some(dir) = exe.parent().map(Path::to_path_buf) else {
+        return ExitCode::FAILURE;
+    };
+    if !dir.join(inst::MARKER).is_file() {
+        tell(
+            silent,
+            MessageLevel::Error,
+            &format!(
+                "{} is not an installed Yarumi folder; nothing was removed.",
+                dir.display()
+            ),
+        );
+        return ExitCode::FAILURE;
+    }
+    if !silent {
+        let answer = MessageDialog::new()
+            .set_title("Uninstall Yarumi")
+            .set_description(format!(
+                "Remove Yarumi from {}?\n\nYour projects and settings are kept.",
+                dir.display()
+            ))
+            .set_buttons(MessageButtons::YesNo)
+            .show();
+        if answer != MessageDialogResult::Yes {
+            return ExitCode::SUCCESS;
+        }
+    }
+    #[cfg(windows)]
+    if let Some(p) = inst::shell::running_from(&dir) {
+        tell(
+            silent,
+            MessageLevel::Warning,
+            &format!("{} is running. Close Yarumi, then uninstall again.", p.display()),
+        );
+        return ExitCode::FAILURE;
+    }
+    // shortcut: the %TEMP% copy (about 1 MB) is left behind; Windows' temp cleanup removes it.
+    let copy: PathBuf = std::env::temp_dir().join(format!("yarumi-uninstall-{}.exe", std::process::id()));
+    let mut cmd = std::process::Command::new(&copy);
+    cmd.arg("--remove").arg(&dir).current_dir(std::env::temp_dir());
+    if silent {
+        cmd.arg("--silent");
+    }
+    match std::fs::copy(&exe, &copy).and_then(|_| cmd.spawn()) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            tell(
+                silent,
+                MessageLevel::Error,
+                &format!("Could not start the uninstaller: {e}"),
+            );
+            ExitCode::FAILURE
+        }
+    }
+}

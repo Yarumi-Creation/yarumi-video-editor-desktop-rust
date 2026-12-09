@@ -1,0 +1,312 @@
+//! The WGSL compositor must match the CPU reference. Hardware-dependent: prints SKIPPED without a GPU.
+
+use yarumi_compositor::{FrameSource, GpuCompositor, Grade, Layer, Source, Wipe, Xform, render};
+use yarumi_core::Rational;
+use yarumi_media::VideoFrame;
+
+/// Returns a 64×36 gradient regardless of the requested size (exercises fit + bilinear scaling).
+struct Gradient;
+impl FrameSource for Gradient {
+    fn frame(&mut self, _: &std::path::Path, time: Rational, _: u32, _: u32) -> Result<VideoFrame, String> {
+        let (w, h) = (64u32, 36u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend_from_slice(&[(x * 4) as u8, (y * 7) as u8, ((x + y) * 2) as u8, 255]);
+            }
+        }
+        Ok(VideoFrame {
+            width: w,
+            height: h,
+            rgba,
+            time,
+        })
+    }
+}
+
+#[test]
+fn gpu_matches_cpu_reference() {
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("SKIPPED: {e}");
+            return;
+        }
+    };
+    eprintln!("GPU compositor on {}", gpu.adapter);
+    // A 3-point LUT that swaps red and blue and lifts the shadows: trilinear on both paths.
+    let lut = std::env::temp_dir().join(format!("yarumi-gpu-lut-{}.cube", std::process::id()));
+    let mut cube = String::from(
+        "LUT_3D_SIZE 3
+",
+    );
+    for b in 0..3 {
+        for g in 0..3 {
+            for r in 0..3 {
+                let v = |i: i32| 0.1 + 0.9 * (i as f32 / 2.0).powf(1.3);
+                cube += &format!(
+                    "{} {} {}
+",
+                    v(b),
+                    v(g),
+                    v(r)
+                );
+            }
+        }
+    }
+    std::fs::write(&lut, cube).unwrap();
+    let layers = [
+        Layer::matte([20, 40, 200, 255]),
+        Layer {
+            source: Source::Media {
+                path: "g".into(),
+                time: Rational::ZERO,
+            },
+            xform: Xform {
+                x: 0.1,
+                y: -0.05,
+                scale: 0.7,
+                rotation: 20.0,
+                opacity: 0.8,
+            },
+            grade: Grade {
+                brightness: 0.05,
+                contrast: 1.3,
+                saturation: 0.4,
+            },
+            blur: 0.02, // box-blur approximation on the CPU, true Gaussian in WGSL
+            sharpen: 1.5,
+            lut: Some(lut.clone()),
+            key: Some(yarumi_timeline::ChromaKey::new([0, 200, 40])), // keyed alpha must blend the same on both paths
+            wheels: Some(yarumi_timeline::ColorWheels {
+                gamma: yarumi_timeline::Wheel {
+                    x: 0.3,
+                    y: -0.2,
+                    master: 0.1,
+                },
+                ..Default::default()
+            }),
+            curves: Some(yarumi_timeline::Curves {
+                master: vec![[0.0, 0.05], [0.4, 0.3], [1.0, 0.95]],
+                ..Default::default()
+            }),
+            wipe: None,
+            mask: None,
+            filters: Vec::new(),
+        },
+        Layer {
+            source: Source::Matte([255, 0, 0, 160]),
+            xform: Xform {
+                x: -0.3,
+                y: 0.25,
+                scale: 0.3,
+                rotation: -35.0,
+                opacity: 0.9,
+            },
+            grade: Grade::IDENTITY,
+            blur: 0.0,
+            sharpen: 0.0,
+            lut: None,
+            key: None,
+            wheels: None,
+            curves: None,
+            wipe: None,
+            mask: None,
+            filters: Vec::new(),
+        },
+        Layer::media("g", Rational::ZERO), // identity media: CPU fast path vs GPU general path
+        Layer {
+            wipe: Some(Wipe {
+                shape: yarumi_timeline::WipeShape::Edge([0.0, -1.0]),
+                progress: 0.4,
+            }),
+            ..Layer::matte([20, 200, 90, 255])
+        },
+        Layer {
+            wipe: Some(Wipe {
+                shape: yarumi_timeline::WipeShape::Iris,
+                progress: 0.5,
+            }),
+            ..Layer::matte([200, 20, 90, 255])
+        },
+        Layer {
+            wipe: Some(Wipe {
+                shape: yarumi_timeline::WipeShape::Box([true, false]),
+                progress: 0.45,
+            }),
+            ..Layer::matte([90, 20, 200, 255])
+        },
+        Layer {
+            wipe: Some(Wipe {
+                shape: yarumi_timeline::WipeShape::Clock,
+                progress: 0.6,
+            }),
+            ..Layer::matte([20, 90, 200, 200])
+        },
+        Layer {
+            mask: Some(yarumi_timeline::Mask {
+                feather: 6.0,
+                invert: true,
+                ..yarumi_timeline::Mask::new(yarumi_timeline::MaskShape::Ellipse)
+            }),
+            ..Layer::matte([200, 200, 20, 255])
+        },
+        Layer {
+            mask: Some(yarumi_timeline::Mask {
+                feather: 3.0,
+                x: 30.0,
+                width: 40.0,
+                ..yarumi_timeline::Mask::new(yarumi_timeline::MaskShape::Freeform(yarumi_timeline::Outline::hexagon()))
+            }),
+            xform: Xform {
+                rotation: 15.0,
+                scale: 0.8,
+                ..Xform::IDENTITY
+            },
+            ..Layer::media("g", Rational::ZERO)
+        },
+        Layer {
+            mask: Some(yarumi_timeline::Mask {
+                feather: 2.0,
+                ..yarumi_timeline::Mask::new(yarumi_timeline::MaskShape::Freeform(
+                    yarumi_timeline::Outline::new(&[[0.0, 0.0], [1.0, 0.2], [0.6, 1.0], [0.1, 0.7]])
+                        .unwrap()
+                        .with_smooth(true),
+                ))
+            }),
+            xform: Xform {
+                rotation: 15.0,
+                scale: 0.8,
+                ..Xform::IDENTITY
+            },
+            ..Layer::media("g", Rational::ZERO)
+        },
+        Layer {
+            mask: Some(yarumi_timeline::Mask::new(yarumi_timeline::MaskShape::Rectangle)),
+            ..Layer::matte([200, 30, 200, 200])
+        },
+        Layer {
+            source: Source::Text {
+                text: "Yarumi".into(),
+                style: Default::default(),
+            },
+            xform: Xform {
+                rotation: 10.0,
+                scale: 1.5,
+                ..Xform::IDENTITY
+            },
+            grade: Grade::IDENTITY,
+            blur: 0.0,
+            sharpen: 0.0,
+            lut: None,
+            key: None,
+            wheels: None,
+            curves: None,
+            wipe: None,
+            mask: None,
+            filters: Vec::new(),
+        },
+    ];
+    for (w, h) in [(160, 90), (320, 180)] {
+        for n in 1..=layers.len() {
+            let (cpu, _) = render(&layers[..n], &mut Gradient, w, h);
+            let (gpu_px, errors) = gpu.render(&layers[..n], &mut Gradient, w, h).unwrap();
+            assert!(errors.is_empty());
+            assert_eq!(cpu.len(), gpu_px.len());
+            let diffs: Vec<u8> = cpu.iter().zip(&gpu_px).map(|(a, b)| a.abs_diff(*b)).collect();
+            let mean = diffs.iter().map(|&d| d as f64).sum::<f64>() / diffs.len() as f64;
+            // Pixels exactly on an edge may round to the other side; everything else must agree closely.
+            let large = diffs.iter().filter(|&&d| d > 8).count() as f64 / diffs.len() as f64;
+            eprintln!("{w}x{h} layers={n}: mean diff {mean:.3}, >8: {:.3}%", large * 100.0);
+            assert!(mean < 1.0, "mean diff {mean}");
+            assert!(large < 0.01, "{:.2}% of channels differ by more than 8", large * 100.0);
+        }
+    }
+    let _ = std::fs::remove_file(lut);
+}
+
+/// A 64×36 checkerboard of 4-pixel squares in two colours: detail for blur and sharpen to change.
+struct Checker;
+impl FrameSource for Checker {
+    fn frame(&mut self, _: &std::path::Path, time: Rational, _: u32, _: u32) -> Result<VideoFrame, String> {
+        let (w, h) = (64u32, 36u32);
+        let rgba = (0..h)
+            .flat_map(|y| {
+                (0..w).map(move |x| {
+                    if (x / 4 + y / 4) % 2 == 0 {
+                        [230, 60, 40, 255]
+                    } else {
+                        [30, 90, 200, 255]
+                    }
+                })
+            })
+            .flatten()
+            .collect();
+        Ok(VideoFrame {
+            width: w,
+            height: h,
+            rgba,
+            time,
+        })
+    }
+}
+
+/// Each effect alone, at strengths where it visibly changes the picture, matches the CPU reference (at
+/// the source size, so scaling differences between the paths stay out of it).
+#[test]
+fn gpu_effects_match_cpu_one_by_one() {
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let lut = std::env::temp_dir().join(format!("yarumi-gpu-lut1-{}.cube", std::process::id()));
+    std::fs::write(
+        &lut,
+        "LUT_3D_SIZE 2\n1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n",
+    )
+    .unwrap(); // invert
+    let plain = Layer::media("g", Rational::ZERO);
+    let cases = [
+        (
+            "key",
+            Layer {
+                key: Some(yarumi_timeline::ChromaKey::new([30, 90, 200])),
+                ..plain.clone()
+            },
+        ),
+        (
+            "lut",
+            Layer {
+                lut: Some(lut.clone()),
+                ..plain.clone()
+            },
+        ),
+        (
+            "blur",
+            Layer {
+                blur: 0.1,
+                ..plain.clone()
+            },
+        ),
+        (
+            "sharpen",
+            Layer {
+                sharpen: 2.0,
+                ..plain.clone()
+            },
+        ),
+    ];
+    let (base, _) = render(std::slice::from_ref(&plain), &mut Checker, 64, 36);
+    for (name, layer) in cases {
+        let (cpu, _) = render(std::slice::from_ref(&layer), &mut Checker, 64, 36);
+        let (gpu_px, errors) = gpu.render(std::slice::from_ref(&layer), &mut Checker, 64, 36).unwrap();
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+        let mean =
+            |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64;
+        let (changed, diff) = (mean(&base, &cpu), mean(&cpu, &gpu_px));
+        eprintln!("{name}: effect changes {changed:.2}, GPU vs CPU {diff:.3}");
+        assert!(changed > 1.0, "{name} changes the picture");
+        assert!(diff < 1.0 && diff < changed / 4.0, "{name}: GPU vs CPU {diff}");
+    }
+    let _ = std::fs::remove_file(lut);
+}

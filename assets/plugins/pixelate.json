@@ -1,0 +1,6 @@
+{
+  "name": "Pixelate",
+  "description": "Averages the picture in square blocks",
+  "filter": "pixelize=width={size}:height={size}",
+  "params": [{ "id": "size", "label": "Block size (px)", "min": 1, "max": 256, "default": 16, "integer": true }]
+}

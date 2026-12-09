@@ -1,0 +1,348 @@
+import { Theme, Hint } from "theme.slint";
+
+export struct ParamRow {
+    label: string,
+    value: float,
+    unit: string,
+    // Value change per pixel when drag-scrubbing the label.
+    step: float,
+    decimals: int,
+    animated: bool,
+    // A keyframe sits exactly at the playhead.
+    has-key: bool,
+    has-prev: bool,
+    has-next: bool,
+    // False for plain values (no stopwatch or keyframe buttons).
+    keyable: bool,
+}
+
+// A key on the keyframe graph: position as fractions of the graph (y 0 at the top), and the easing
+// to the next key ("linear", "ease" or "hold").
+export struct GraphKey {
+    x: float,
+    y: float,
+    interp: string,
+}
+
+// Clip parameter editing; driven from Rust (app.rs, "params" section). Indices refer to rows.
+export global ParamsUi {
+    in property <[ParamRow]> rows;
+    // The playhead is inside the clip, so keyframes can be placed.
+    in property <bool> in-range;
+    // The selection is a title clip; `text` is its text.
+    in property <bool> has-text;
+    in property <string> text;
+    callback set-text(string);
+    callback preview(int, float);
+    callback commit(int, float);
+    callback commit-text(int, string);
+    callback toggle-animated(int);
+    callback toggle-key(int);
+    callback goto-key(int, bool);
+    callback reset();
+    // Keyframe graph of one animated row (-1 = closed).
+    in property <int> graph-row: -1;
+    in property <string> graph-title;
+    in property <string> graph-top;
+    in property <string> graph-bottom;
+    // The curve as one vertical span per sample (fractions of the height, 0 at the top).
+    in property <[float]> graph-lo;
+    in property <[float]> graph-hi;
+    in property <[GraphKey]> graph-keys;
+    // Playhead as a fraction of the width; negative when it is outside the clip.
+    in property <float> graph-playhead: -1;
+    callback show-graph(int);
+    callback graph-drag(int, float, float);
+    callback graph-interp(int);
+}
+
+component GraphHandle inherits Rectangle {
+    in property <GraphKey> key;
+    in property <length> area-width;
+    in property <length> area-height;
+    callback dropped(float, float);
+    callback clicked;
+    in-out property <length> off-x;
+    in-out property <length> off-y;
+    x: root.key.x * root.area-width - 5px + root.off-x;
+    y: root.key.y * root.area-height - 5px + root.off-y;
+    width: 10px;
+    height: 10px;
+    border-radius: root.key.interp == "ease" ? 5px : 1px;
+    border-width: 1.5px;
+    border-color: Theme.accent;
+    background: root.key.interp == "hold" ? Theme.accent : Theme.bg;
+    accessible-role: button;
+    accessible-label: "Keyframe, " + root.key.interp;
+    ta := TouchArea {
+        mouse-cursor: move;
+        moved => {
+            root.off-x += self.mouse-x - self.pressed-x;
+            root.off-y += self.mouse-y - self.pressed-y;
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                if abs(root.off-x) < 2px && abs(root.off-y) < 2px {
+                    root.clicked();
+                } else {
+                    root.dropped((root.key.x * root.area-width + root.off-x) / root.area-width, (root.key.y * root.area-height + root.off-y) / root.area-height);
+                }
+                root.off-x = 0;
+                root.off-y = 0;
+            }
+        }
+        changed has-hover => { Hint.text = self.has-hover ? "Drag to move this keyframe in time and value; click to change its easing (" + root.key.interp + ")" : ""; }
+    }
+}
+
+component KeyGraph inherits VerticalLayout {
+    spacing: 2px;
+    padding-top: 6px;
+    HorizontalLayout {
+        Text { text: ParamsUi.graph-title; color: Theme.text-dim; font-size: Theme.fs-small; horizontal-stretch: 1; overflow: elide; }
+        Text { text: "▢ linear  ○ ease  ■ hold"; color: Theme.text-faint; font-size: Theme.fs-small; }
+    }
+    area := Rectangle {
+        height: 130px;
+        background: Theme.panel-alt;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        for lo[i] in ParamsUi.graph-lo: Rectangle {
+            x: i * parent.width / ParamsUi.graph-lo.length;
+            y: lo * parent.height - 0.75px;
+            width: parent.width / ParamsUi.graph-lo.length + 1px;
+            height: max(1.5px, (ParamsUi.graph-hi[i] - lo) * parent.height + 1.5px);
+            background: Theme.accent;
+        }
+        if ParamsUi.graph-playhead >= 0: Rectangle {
+            x: ParamsUi.graph-playhead * parent.width;
+            width: 1px;
+            background: Theme.text-faint;
+        }
+        Text { x: 4px; y: 2px; text: ParamsUi.graph-top; color: Theme.text-faint; font-size: Theme.fs-small; }
+        Text { x: 4px; y: parent.height - self.height - 2px; text: ParamsUi.graph-bottom; color: Theme.text-faint; font-size: Theme.fs-small; }
+        for k[i] in ParamsUi.graph-keys: GraphHandle {
+            key: k;
+            area-width: area.width;
+            area-height: area.height;
+            dropped(x, y) => { ParamsUi.graph-drag(i, x, y); }
+            clicked => { ParamsUi.graph-interp(i); }
+        }
+    }
+}
+
+component KeyButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback clicked;
+    width: 18px;
+    height: 18px;
+    border-radius: 2px;
+    background: ta.has-hover && root.enabled ? Theme.raised : transparent;
+    accessible-role: button;
+    accessible-label: root.tip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.glyph;
+        font-size: 11px;
+        color: !root.enabled ? Theme.text-faint : (root.on ? Theme.accent : Theme.text-dim);
+    }
+    ta := TouchArea {
+        clicked => { if root.enabled { root.clicked(); } }
+        changed has-hover => { Hint.text = self.has-hover ? root.tip : ""; }
+    }
+}
+
+component ParamLine inherits HorizontalLayout {
+    in property <ParamRow> param;
+    in property <int> index;
+    in property <bool> in-range;
+    // Editing finished: hand keyboard focus back to the editor's shortcuts.
+    callback done;
+    property <float> drag-value: root.param.value + round((scrub.mouse-x - scrub.pressed-x) / 1px) * root.param.step;
+    property <bool> dragging: scrub.pressed && abs(scrub.mouse-x - scrub.pressed-x) > 1px;
+    spacing: 4px;
+    height: 22px;
+    KeyButton {
+        y: 2px;
+        visible: root.param.keyable;
+        glyph: root.param.animated ? "●" : "○";
+        on: root.param.animated;
+        tip: root.param.animated ? "Keyframing on — click to remove all keyframes and keep the current value" : "Turn on keyframing (adds a keyframe at the playhead)";
+        enabled: root.in-range;
+        clicked => { ParamsUi.toggle-animated(root.index); root.done(); }
+    }
+    Rectangle {
+        width: 74px;
+        label := Text {
+            x: 0px;
+            text: root.param.label;
+            color: scrub.has-hover || root.dragging ? Theme.text : Theme.text-dim;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+        }
+        scrub := TouchArea {
+            mouse-cursor: ew-resize;
+            changed has-hover => { Hint.text = self.has-hover ? "Drag left/right to change " + root.param.label + "; release to apply (one undo step)" : ""; }
+            moved => { if root.dragging { ParamsUi.preview(root.index, root.drag-value); } }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up && root.dragging {
+                    ParamsUi.commit(root.index, root.drag-value);
+                }
+                if e.kind == PointerEventKind.up { root.done(); }
+            }
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        height: 20px;
+        y: 1px;
+        border-radius: 2px;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : Theme.border;
+        clip: true;
+        background: Theme.panel-alt;
+        // Display text keeps its binding; the editor is only shown while focused (typing would break a binding).
+        Text {
+            x: 5px;
+            width: parent.width - 10px;
+            visible: !input.has-focus;
+            text: (root.dragging ? root.drag-value : root.param.value).to-fixed(root.param.decimals);
+            color: root.param.animated ? Theme.accent : Theme.text;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        input := TextInput {
+            x: 5px;
+            y: 0px;
+            width: parent.width - 10px;
+            height: parent.height;
+            color: self.has-focus ? Theme.text : transparent;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            single-line: true;
+            changed has-focus => {
+                if self.has-focus {
+                    self.text = root.param.value.to-fixed(root.param.decimals);
+                    self.select-all();
+                }
+            }
+            accepted => {
+                ParamsUi.commit-text(root.index, self.text);
+                root.done();
+            }
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.done(); return accept; }
+                reject
+            }
+        }
+    }
+    Text { text: root.param.unit; color: Theme.text-faint; font-size: Theme.fs-small; width: 16px; vertical-alignment: center; }
+    KeyButton {
+        y: 2px;
+        visible: root.param.keyable;
+        glyph: "◀";
+        enabled: root.param.has-prev;
+        tip: "Go to previous keyframe";
+        clicked => { ParamsUi.goto-key(root.index, false); root.done(); }
+    }
+    KeyButton {
+        y: 2px;
+        visible: root.param.keyable;
+        glyph: root.param.has-key ? "◆" : "◇";
+        on: root.param.has-key;
+        enabled: root.in-range;
+        tip: root.param.has-key ? "Remove the keyframe at the playhead" : "Add a keyframe at the playhead";
+        clicked => { ParamsUi.toggle-key(root.index); root.done(); }
+    }
+    KeyButton {
+        y: 2px;
+        visible: root.param.keyable;
+        glyph: "~";
+        on: ParamsUi.graph-row == root.index;
+        enabled: root.param.animated;
+        tip: ParamsUi.graph-row == root.index ? "Close the keyframe graph" : "Show this parameter's keyframes as a graph";
+        clicked => { ParamsUi.show-graph(root.index); root.done(); }
+    }
+    KeyButton {
+        y: 2px;
+        visible: root.param.keyable;
+        glyph: "▶";
+        enabled: root.param.has-next;
+        tip: "Go to next keyframe";
+        clicked => { ParamsUi.goto-key(root.index, true); root.done(); }
+    }
+}
+
+export component ParamsPanel inherits VerticalLayout {
+    callback done;
+    spacing: 2px;
+    if ParamsUi.rows.length > 0: HorizontalLayout {
+        padding-top: 8px;
+        Text { text: "PARAMETERS"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; letter-spacing: 0.6px; vertical-alignment: center; horizontal-stretch: 1; }
+        KeyButton { glyph: "↺"; tip: "Reset all parameters of this clip"; clicked => { ParamsUi.reset(); root.done(); } }
+    }
+    if ParamsUi.has-text: HorizontalLayout {
+        spacing: 4px;
+        height: 22px;
+        Text { text: "Text"; width: 96px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 20px;
+            y: 1px;
+            border-radius: 2px;
+            border-width: 1px;
+            border-color: title.has-focus ? Theme.accent : Theme.border;
+            clip: true;
+            background: Theme.panel-alt;
+            Text {
+                x: 5px;
+                width: parent.width - 10px;
+                visible: !title.has-focus;
+                text: ParamsUi.text;
+                color: Theme.text;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            title := TextInput {
+                x: 5px;
+                y: 0px;
+                width: parent.width - 10px;
+                height: parent.height;
+                color: self.has-focus ? Theme.text : transparent;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-label: "Title text";
+                changed has-focus => {
+                    if self.has-focus {
+                        self.text = ParamsUi.text;
+                        self.select-all();
+                    }
+                }
+                accepted => {
+                    ParamsUi.set-text(self.text);
+                    root.done();
+                }
+                key-pressed(e) => {
+                    if e.text == Key.Escape { root.done(); return accept; }
+                    reject
+                }
+            }
+        }
+    }
+    for r[i] in ParamsUi.rows: ParamLine { param: r; index: i; in-range: ParamsUi.in-range; done => { root.done(); } }
+    if ParamsUi.graph-row >= 0: KeyGraph {}
+    if ParamsUi.rows.length > 0 && !ParamsUi.in-range: Text {
+        text: "Move the playhead over the clip to add keyframes.";
+        color: Theme.text-faint;
+        font-size: Theme.fs-small;
+        wrap: word-wrap;
+    }
+}

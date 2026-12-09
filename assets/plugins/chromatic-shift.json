@@ -1,0 +1,6 @@
+{
+  "name": "Chromatic shift",
+  "description": "Moves the red channel right and the blue channel left, like lens fringing",
+  "filter": "rgbashift=rh={shift}:bh=-{shift}",
+  "params": [{ "id": "shift", "label": "Shift (px)", "min": 0, "max": 64, "default": 4, "integer": true }]
+}

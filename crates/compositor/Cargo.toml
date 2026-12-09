@@ -1,0 +1,21 @@
+[package]
+name = "yarumi-compositor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+yarumi-core.workspace = true
+yarumi-timeline.workspace = true
+yarumi-project.workspace = true
+yarumi-media.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+ab_glyph.workspace = true
+fontdb.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]

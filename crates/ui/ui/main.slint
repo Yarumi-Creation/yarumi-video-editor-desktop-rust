@@ -1,0 +1,1458 @@
+import { Theme, Hint } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, TextButton, PanelHeader, Panel, NotImplemented, Chip } from "widgets.slint";
+import { Timeline, TrackRow, ClipView, KeyMark, Tick, Tools } from "timeline.slint";
+import { ExportWorkspace, ExportUi, OptionRow } from "export.slint";
+import { ParamsPanel, ParamsUi, ParamRow, GraphKey } from "params.slint";
+import { MixerWorkspace, MixerUi, MixRow } from "mixer.slint";
+import { EffectsBrowser, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin } from "effects.slint";
+import { CueList, SubtitlesUi, CueRow } from "subtitles.slint";
+import { MediaWorkspace, MediaUi, MediaRow } from "media.slint";
+import { ManimWorkspace, ManimUi, ManimToken } from "manim.slint";
+import { TitleStylePanel, MotionUi, Field } from "motion.slint";
+
+export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, ManimToken, MotionUi }
+
+// Color workspace scopes, computed in Rust (crates/app/src/scopes.rs) from the preview frame.
+export struct WheelVal {
+    x: float,
+    y: float,
+    master: float,
+}
+
+export struct CurvePt {
+    x: float,
+    y: float,
+}
+
+export global ColorUi {
+    in property <image> waveform;
+    in property <image> histogram;
+    in property <image> vectorscope;
+    // Selected video clips that can take a LUT, and the LUT they use ("" = none, "mixed" when they differ).
+    in property <bool> lut-target;
+    in property <string> lut;
+    callback load-lut();
+    callback clear-lut();
+    // Chroma key of the selected clips (shown when they share one); `key-mixed` when they differ.
+    in property <bool> key-on;
+    in property <bool> key-mixed;
+    in property <string> key-hex;
+    in property <color> key-color;
+    in property <float> key-tolerance;
+    in property <float> key-softness;
+    in property <float> key-spill;
+    // Turns the key on (or changes its colour) for the selected clips; "" = remove.
+    callback set-key(string);
+    // 0 = tolerance, 1 = softness, 2 = spill; percent.
+    callback set-key-param(int, float);
+    // Shape mask of the selected clips: 0 off, 1 rectangle, 2 ellipse, -1 when they differ.
+    in property <int> mask-shape;
+    // Centre x, y, width, height, feather (percent of the clip frame).
+    in property <[float]> mask-values: [0, 0, 0, 0, 0];
+    in property <bool> mask-invert;
+    callback set-mask-shape(int);
+    callback set-mask-param(int, float);
+    callback set-mask-invert(bool);
+    // Freeform masks: curved edges, and shape keyframes (the count; 0 = not animated).
+    in property <bool> mask-curved;
+    in property <int> mask-shape-keys;
+    callback set-mask-curved(bool);
+    callback set-mask-animated(bool);
+    // Lift, gamma, gain of the selected clips (identity when they differ; `wheels-mixed` then).
+    in property <[WheelVal]> wheels: [{}, {}, {}];
+    in property <bool> wheels-mixed;
+    // Wheel index (0 lift, 1 gamma, 2 gain), puck x / y (unit circle, y up) and master (-1..1).
+    callback set-wheel(int, float, float, float);
+    callback reset-wheels();
+    // Bottom-right panel: 0 = wheels, 1 = curves.
+    in-out property <int> grade-mode;
+    // Curve being edited: 0 master, 1 R, 2 G, 3 B; its drawing (SVG commands in a 256×256 box, y down)
+    // and its points (0..1, y up).
+    in-out property <int> curve-channel;
+    in property <string> curve-path;
+    in property <[CurvePt]> curve-points;
+    in property <bool> curves-mixed;
+    callback curve-channel-changed();
+    // Pointer on the curve editor in 0..1 (y up): press grabs or adds a point, move drags, release commits.
+    callback curve-down(float, float);
+    callback curve-move(float, float);
+    callback curve-up();
+    // Double-click removes the nearest point (not the end points).
+    callback curve-remove(float, float);
+    callback reset-curve();
+}
+
+component CurveEditor inherits Rectangle {
+    background: #000;
+    border-width: 1px;
+    border-color: Theme.border;
+    property <color> stroke: ColorUi.curve-channel == 1 ? #ff5050 : ColorUi.curve-channel == 2 ? #40e040 : ColorUi.curve-channel == 3 ? #5080ff : #e8e8f0;
+    for q in [0.25, 0.5, 0.75]: Rectangle { x: parent.width * q; width: 1px; background: #ffffff12; }
+    for q in [0.25, 0.5, 0.75]: Rectangle { y: parent.height * q; height: 1px; background: #ffffff12; }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 256;
+        viewbox-height: 256;
+        commands: "M 0 256 L 256 0";
+        stroke: #ffffff20;
+        stroke-width: 1px;
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 256;
+        viewbox-height: 256;
+        commands: ColorUi.curve-path;
+        stroke: root.stroke;
+        stroke-width: 2px;
+    }
+    for p in ColorUi.curve-points: Rectangle {
+        x: p.x * parent.width - 4px;
+        y: (1 - p.y) * parent.height - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: #000;
+        border-width: 2px;
+        border-color: root.stroke;
+    }
+    ta := TouchArea {
+        mouse-cursor: crosshair;
+        property <float> nx: clamp(self.mouse-x / self.width, 0, 1);
+        property <float> ny: clamp(1 - self.mouse-y / self.height, 0, 1);
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { ColorUi.curve-down(nx, ny); }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { ColorUi.curve-up(); }
+        }
+        moved => { if self.pressed { ColorUi.curve-move(nx, ny); } }
+        double-clicked => { ColorUi.curve-remove(nx, ny); }
+    }
+}
+
+component ColorWheel inherits VerticalLayout {
+    in property <string> title;
+    in property <WheelVal> value;
+    in property <bool> enabled;
+    callback changed(float, float, float);
+    callback done;
+    spacing: 4px;
+    alignment: start;
+    Text { text: root.title; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; horizontal-alignment: center; }
+    area := Rectangle {
+        height: 104px;
+        property <length> r: 48px;
+        property <length> cx: self.width / 2;
+        property <length> cy: self.height / 2;
+        // Puck while dragging (clamped to the circle), else the stored value.
+        property <float> dx: (ta.mouse-x - cx) / r;
+        property <float> dy: (cy - ta.mouse-y) / r;
+        property <float> len: sqrt(dx * dx + dy * dy);
+        // Mouse position clamped to the circle (read on release too, when `pressed` is already false).
+        property <float> mx: len > 1 ? dx / len : dx;
+        property <float> my: len > 1 ? dy / len : dy;
+        property <float> px: ta.pressed ? mx : root.value.x;
+        property <float> py: ta.pressed ? my : root.value.y;
+        Rectangle {
+            x: parent.cx - parent.r;
+            y: parent.cy - parent.r;
+            width: parent.r * 2;
+            height: parent.r * 2;
+            border-radius: parent.r;
+            background: @radial-gradient(circle, #2a2a33 0%, #101014 100%);
+            border-width: 1px;
+            border-color: ta.has-hover && root.enabled ? Theme.accent : Theme.border;
+        }
+        // Hue markers: red 0°, yellow 60°, green 120°, cyan 180°, blue 240°, magenta 300°.
+        for h in [{ a: 0, c: #ff3030 }, { a: 60, c: #f0e020 }, { a: 120, c: #30e030 }, { a: 180, c: #20e0e0 }, { a: 240, c: #3050ff }, { a: 300, c: #e030e0 }]: Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: h.c;
+            x: parent.cx + (parent.r - 6px) * cos(h.a * 1deg) - 3px;
+            y: parent.cy - (parent.r - 6px) * sin(h.a * 1deg) - 3px;
+        }
+        Rectangle { x: parent.cx - 0.5px; y: parent.cy - parent.r + 10px; width: 1px; height: parent.r * 2 - 20px; background: #ffffff10; }
+        Rectangle { y: parent.cy - 0.5px; x: parent.cx - parent.r + 10px; height: 1px; width: parent.r * 2 - 20px; background: #ffffff10; }
+        Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            border-width: 2px;
+            border-color: #fff;
+            background: Theme.accent;
+            x: parent.cx + parent.px * parent.r - 5px;
+            y: parent.cy - parent.py * parent.r - 5px;
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: crosshair;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    root.changed(parent.mx, parent.my, root.value.master);
+                }
+            }
+            double-clicked => { root.changed(0, 0, root.value.master); }
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        Text { text: "Master"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+        Field {
+            width: 48px;
+            value: round(root.value.master * 100);
+            label: root.title + " master offset in percent";
+            accepted(t) => { root.changed(root.value.x, root.value.y, t.to-float() / 100); }
+            done => { root.done(); }
+        }
+        Text { text: "%"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+    }
+}
+
+component WheelsPanel inherits Panel {
+    callback done;
+    VerticalLayout {
+        HorizontalLayout {
+            PanelHeader {
+                horizontal-stretch: 1;
+                title: ColorUi.grade-mode == 0 ? "COLOUR WHEELS — drag a puck, double-click to centre" : "CURVES — drag to add or move, double-click to remove";
+            }
+        }
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-top: 4px;
+            spacing: 6px;
+            alignment: start;
+            Chip { text: "Wheels"; on: ColorUi.grade-mode == 0; clicked => { ColorUi.grade-mode = 0; } }
+            Chip { text: "Curves"; on: ColorUi.grade-mode == 1; clicked => { ColorUi.grade-mode = 1; } }
+        }
+        if !ColorUi.lut-target: Text { vertical-stretch: 1; text: "Select a video clip to grade it."; color: Theme.text-faint; font-size: Theme.fs; horizontal-alignment: center; vertical-alignment: center; }
+        if ColorUi.lut-target && ColorUi.grade-mode == 1: HorizontalLayout {
+            padding: 6px;
+            spacing: 8px;
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 4px;
+                alignment: start;
+                for name[i] in ["Master", "Red", "Green", "Blue"]: Chip {
+                    text: name;
+                    on: ColorUi.curve-channel == i;
+                    clicked => { ColorUi.curve-channel = i; ColorUi.curve-channel-changed(); }
+                }
+                TextButton { text: "Reset"; tip: "Straighten this curve"; clicked => { ColorUi.reset-curve(); } }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                // Fill what the row gives; never ask for height, so switching modes does not resize the monitor.
+                preferred-height: 0px;
+                min-height: 0px;
+                ed := CurveEditor {
+                    property <length> side: min(parent.width, parent.height);
+                    x: 0;
+                    width: self.side;
+                    height: self.side;
+                }
+            }
+        }
+        if ColorUi.lut-target && ColorUi.grade-mode == 1 && ColorUi.curves-mixed: Text { text: "Selected clips have different curves; editing sets all."; color: Theme.text-faint; font-size: Theme.fs-small; }
+        if ColorUi.lut-target && ColorUi.grade-mode == 0: HorizontalLayout {
+            padding: 6px;
+            spacing: 6px;
+            ColorWheel { title: "LIFT"; value: ColorUi.wheels[0]; enabled: true; changed(x, y, m) => { ColorUi.set-wheel(0, x, y, m); } done => { root.done(); } }
+            ColorWheel { title: "GAMMA"; value: ColorUi.wheels[1]; enabled: true; changed(x, y, m) => { ColorUi.set-wheel(1, x, y, m); } done => { root.done(); } }
+            ColorWheel { title: "GAIN"; value: ColorUi.wheels[2]; enabled: true; changed(x, y, m) => { ColorUi.set-wheel(2, x, y, m); } done => { root.done(); } }
+        }
+        if ColorUi.lut-target && ColorUi.grade-mode == 0: HorizontalLayout {
+            padding-left: 6px;
+            padding-bottom: 6px;
+            spacing: 6px;
+            alignment: start;
+            TextButton { text: "Reset wheels"; clicked => { ColorUi.reset-wheels(); } }
+            Text { text: ColorUi.wheels-mixed ? "Selected clips have different wheels; editing one sets all." : ""; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+        }
+    }
+}
+
+component KeyPanel inherits Panel {
+    callback done;
+    VerticalLayout {
+        PanelHeader { title: "CHROMA KEY (applied first; media clips)"; }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+            if !ColorUi.lut-target: Text { text: "Select a video clip to key it."; color: Theme.text-faint; font-size: Theme.fs; }
+            if ColorUi.lut-target: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Chip { text: "Off"; on: !ColorUi.key-on && !ColorUi.key-mixed; clicked => { ColorUi.set-key(""); } }
+                Chip { text: "Green screen"; on: ColorUi.key-on && ColorUi.key-hex == "#00B140"; clicked => { ColorUi.set-key("#00B140"); } }
+                Chip { text: "Blue screen"; on: ColorUi.key-on && ColorUi.key-hex == "#0047BB"; clicked => { ColorUi.set-key("#0047BB"); } }
+                Rectangle { width: 20px; height: 20px; y: 2px; border-radius: 3px; border-width: 1px; border-color: Theme.border; background: ColorUi.key-on ? ColorUi.key-color : transparent; }
+                Field {
+                    width: 80px;
+                    value: ColorUi.key-mixed ? "mixed" : ColorUi.key-hex;
+                    label: "Key colour as #RRGGBB";
+                    accepted(t) => { ColorUi.set-key(t); }
+                    done => { root.done(); }
+                }
+            }
+            if ColorUi.lut-target && ColorUi.key-on: HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Tolerance"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                Field { width: 44px; value: ColorUi.key-tolerance.to-fixed(0); label: "Key tolerance in percent"; accepted(t) => { ColorUi.set-key-param(0, t.to-float()); } done => { root.done(); } }
+                Text { text: "Softness"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                Field { width: 44px; value: ColorUi.key-softness.to-fixed(0); label: "Key edge softness in percent"; accepted(t) => { ColorUi.set-key-param(1, t.to-float()); } done => { root.done(); } }
+                Text { text: "Spill"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                Field { width: 44px; value: ColorUi.key-spill.to-fixed(0); label: "Spill suppression in percent"; accepted(t) => { ColorUi.set-key-param(2, t.to-float()); } done => { root.done(); } }
+                Text { text: "%"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
+component MaskPanel inherits Panel {
+    callback done;
+    VerticalLayout {
+        PanelHeader { title: "MASK (in the clip's frame; follows its transform)"; }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+            if !ColorUi.lut-target: Text { text: "Select a video clip to mask it."; color: Theme.text-faint; font-size: Theme.fs; }
+            if ColorUi.lut-target: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Chip { text: "Off"; on: ColorUi.mask-shape == 0; clicked => { ColorUi.set-mask-shape(0); } }
+                Chip { text: "Rectangle"; on: ColorUi.mask-shape == 1; clicked => { ColorUi.set-mask-shape(1); } }
+                Chip { text: "Ellipse"; on: ColorUi.mask-shape == 2; clicked => { ColorUi.set-mask-shape(2); } }
+                Chip { text: "Freeform"; on: ColorUi.mask-shape == 3; clicked => { ColorUi.set-mask-shape(3); } }
+                if ColorUi.mask-shape > 0: Chip { text: "Invert"; on: ColorUi.mask-invert; clicked => { ColorUi.set-mask-invert(!ColorUi.mask-invert); } }
+                if ColorUi.mask-shape < 0: Text { text: "mixed"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+            }
+            if ColorUi.lut-target && ColorUi.mask-shape == 3: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Chip { text: "Curved"; on: ColorUi.mask-curved; clicked => { ColorUi.set-mask-curved(!ColorUi.mask-curved); } }
+                Chip { text: "Animate shape"; on: ColorUi.mask-shape-keys > 0; clicked => { ColorUi.set-mask-animated(ColorUi.mask-shape-keys == 0); } }
+            }
+            if ColorUi.lut-target && ColorUi.mask-shape == 3 && ColorUi.mask-shape-keys > 0: Text {
+                text: ColorUi.mask-shape-keys + " shape key(s). Editing the shape (mask tool, Shift+M, or X Y W H) keys it at the playhead.";
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                wrap: word-wrap;
+            }
+            if ColorUi.lut-target && ColorUi.mask-shape > 0: HorizontalLayout {
+                spacing: 4px;
+                for name[i] in ["X", "Y", "W", "H", "Feather"]: HorizontalLayout {
+                    spacing: 3px;
+                    Text { text: name; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                    Field {
+                        width: 38px;
+                        value: ColorUi.mask-values[i].to-fixed(0);
+                        label: "Mask " + name + " in percent";
+                        accepted(t) => { ColorUi.set-mask-param(i, t.to-float()); }
+                        done => { root.done(); }
+                    }
+                }
+                Text { text: "%"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
+component LutPanel inherits Panel {
+    VerticalLayout {
+        PanelHeader { title: "INPUT LUT (.cube, applied before the grade)"; }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+            Text {
+                text: !ColorUi.lut-target ? "Select a video clip to apply a LUT." : (ColorUi.lut == "" ? "No LUT" : ColorUi.lut);
+                color: ColorUi.lut == "" ? Theme.text-faint : Theme.text;
+                font-size: Theme.fs;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                TextButton { text: "Load .cube…"; enabled: ColorUi.lut-target; tip: "Apply a 3D LUT file to the selected clips (the file is only read)"; clicked => { ColorUi.load-lut(); } }
+                TextButton { text: "Remove"; enabled: ColorUi.lut-target && ColorUi.lut != ""; clicked => { ColorUi.clear-lut(); } }
+            }
+        }
+    }
+}
+
+component Scope inherits Panel {
+    in property <string> title;
+    in property <image> source;
+    in property <ImageFit> fit: fill;
+    VerticalLayout {
+        PanelHeader { title: root.title; }
+        Rectangle {
+            background: #000;
+            Image {
+                source: root.source;
+                image-fit: root.fit;
+                accessible-role: image;
+                accessible-label: root.title;
+                preferred-width: 0px;
+                preferred-height: 0px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+            }
+        }
+    }
+}
+
+export struct AssetRow {
+    name: string,
+    swatch: color,
+    thumb: image,
+    has-thumb: bool,
+    info: string,
+    offline: bool,
+}
+
+export struct InfoRow {
+    key: string,
+    value: string,
+}
+
+export struct ShortcutRow {
+    label: string,
+    key: string,
+    changed: bool,
+}
+
+export struct Choice {
+    name: string,
+    swatch: color,
+}
+
+component WorkspaceTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> available: true;
+    callback clicked;
+    min-width: t.preferred-width + 18px;
+    background: ta.has-hover && !root.active ? Theme.panel-alt : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    t := Text {
+        text: root.text;
+        font-size: Theme.fs;
+        color: root.active ? Theme.text : (root.available ? Theme.text-dim : Theme.text-faint);
+        font-weight: root.active ? 600 : 400;
+    }
+    if root.active: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component BinPanel inherits Panel {
+    in property <[AssetRow]> assets;
+    in-out property <int> selected: -1;
+    in property <bool> media-import-available;
+    in property <string> media-import-reason;
+    callback import;
+    callback new-matte;
+    callback new-title;
+    callback insert(int);
+    callback overwrite(int);
+    VerticalLayout {
+        PanelHeader { title: "PROJECT"; }
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 4px;
+            alignment: start;
+            TextButton {
+                text: "Import…";
+                enabled: root.media-import-available;
+                tip: root.media-import-available ? "Import video, audio and image files (Ctrl+I)" : root.media-import-reason;
+                clicked => { root.import(); }
+            }
+            TextButton { text: "Color Matte"; tip: "Create a new generated colour matte"; clicked => { root.new-matte(); } }
+            TextButton { text: "Title"; tip: "Create a title generator; edit the text of a placed title in the Inspector"; clicked => { root.new-title(); } }
+        }
+        Flickable {
+            VerticalLayout {
+                alignment: start;
+                for a[i] in root.assets: Rectangle {
+                    height: 40px;
+                    background: root.selected == i ? Theme.accent-dim : (ta.has-hover ? Theme.panel-alt : transparent);
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 54px;
+                            height: 30px;
+                            y: 5px;
+                            border-radius: 2px;
+                            background: a.has-thumb ? #000 : a.swatch;
+                            border-width: 1px;
+                            border-color: a.offline ? Theme.danger : Theme.border;
+                            clip: true;
+                            if a.has-thumb: Image { source: a.thumb; image-fit: contain; accessible-role: image; accessible-label: "Thumbnail of " + a.name; preferred-width: 0px; preferred-height: 0px; width: parent.width; height: parent.height; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: a.name; color: a.offline ? Theme.danger : Theme.text; font-size: Theme.fs; overflow: elide; }
+                            Text { text: a.info; color: root.selected == i ? Theme.text-dim : Theme.text-faint; font-size: 10px; overflow: elide; }
+                        }
+                    }
+                    ta := TouchArea {
+                        clicked => { root.selected = i; }
+                        double-clicked => { root.selected = i; root.overwrite(i); }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 4px;
+            alignment: start;
+            TextButton {
+                text: "Insert ,";
+                enabled: root.selected >= 0;
+                tip: "Insert selected item at the playhead on the targeted track (,)";
+                clicked => { root.insert(root.selected); }
+            }
+            TextButton {
+                text: "Overwrite .";
+                enabled: root.selected >= 0;
+                tip: "Overwrite at the playhead on the targeted track (.)";
+                clicked => { root.overwrite(root.selected); }
+            }
+        }
+    }
+}
+
+// Mask tool overlay on the program monitor; driven from Rust (crates/app/src/app/mask_tool.rs).
+/// Sizes of the editing workspace's panels (dragged with the splitters) and the saved layouts.
+export global LayoutUi {
+    in-out property <length> bin-width: 280px;
+    in-out property <length> inspector-width: 300px;
+    /// Timeline height as a share of the window height.
+    in-out property <float> timeline-share: 0.45;
+    in property <[string]> names;
+    /// A splitter drag ended: the app stores the sizes.
+    callback changed();
+    callback save(string);
+    callback apply(string);
+    callback delete(string);
+    callback reset();
+}
+
+/// Drag handle between two panels; reports how far it was dragged since the last move.
+component Splitter inherits Rectangle {
+    in property <bool> columns; // true: drags left/right between columns
+    callback dragged(length);
+    callback released();
+    // Sized where used (width for columns, height for rows): a fixed size here would cap the layout.
+    background: ta.pressed || ta.has-hover ? Theme.accent.with-alpha(0.6) : transparent;
+    ta := TouchArea {
+        mouse-cursor: root.columns ? col-resize : row-resize;
+        moved => {
+            if self.pressed {
+                root.dragged(root.columns ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y);
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                root.released();
+            }
+        }
+    }
+}
+
+// Multicam angle viewer on the program monitor; driven from Rust (crates/app/src/app/multicam.rs).
+export global MulticamUi {
+    // The playhead is over a multicam clip.
+    in property <bool> available;
+    // Show every angle instead of the program picture (`toggle` flips it).
+    in property <bool> show;
+    callback toggle();
+    in property <image> grid;
+    in property <int> count;
+    in property <int> cols;
+    // Angle the clip shows at the playhead (0-based).
+    in property <int> active;
+    callback cut(int);
+}
+
+export global MaskOverlay {
+    in property <bool> active;
+    in property <string> hint;
+    // SVG path of the mask outline in a (1000 × aspect) × 1000 box over the frame; "" = none.
+    in property <string> path;
+    // Corners (top-left, top-right, bottom-right, bottom-left) then centre, as x, y fractions of the frame.
+    in property <[float]> points;
+    // Freeform corners, then mid-edge dots (drag one to add a corner), as x and y fractions of the frame.
+    in property <[float]> corner-x;
+    in property <[float]> corner-y;
+    in property <[float]> mid-x;
+    in property <[float]> mid-y;
+    callback pressed(float, float);
+    callback moved(float, float);
+    callback released();
+}
+
+component Monitor inherits Panel {
+    in property <string> title;
+    in property <image> frame;
+    in property <string> timecode;
+    in property <string> duration;
+    in property <string> note;
+    in property <bool> playing;
+    in property <float> aspect: 16 / 9;
+    callback transport(string);
+    VerticalLayout {
+        PanelHeader {
+            title: root.title;
+            if MulticamUi.available: Chip {
+                x: parent.width - self.width - note.width - 16px;
+                y: (parent.height - self.height) / 2;
+                height: 18px;
+                width: 56px;
+                text: "Angles";
+                on: MulticamUi.show;
+                clicked => { MulticamUi.toggle(); }
+            }
+            note := Text {
+                x: parent.width - self.width - 8px;
+                text: root.note;
+                color: Theme.text-faint;
+                font-size: 10px;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+        }
+        Rectangle {
+            background: #000;
+            property <length> fit-w: min(self.width - 16px, (self.height - 16px) * root.aspect);
+            Rectangle {
+                width: parent.fit-w;
+                height: parent.fit-w / root.aspect;
+                background: #000;
+                border-width: 1px;
+                border-color: Theme.border;
+                Image {
+                    source: root.frame;
+                    accessible-role: image;
+                    accessible-label: "Program monitor picture";
+                    image-fit: contain;
+                    // Explicit hints keep the decoded frame size out of the layout (no binding loop).
+                    preferred-width: 0px;
+                    preferred-height: 0px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                }
+                if MulticamUi.available && MulticamUi.show: Rectangle {
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    background: #000;
+                    property <int> grid-rows: Math.max(1, Math.ceil(MulticamUi.count / Math.max(1, MulticamUi.cols)));
+                    Image {
+                        source: MulticamUi.grid;
+                        accessible-role: image;
+                        accessible-label: "Multicam angles";
+                        image-fit: contain;
+                        preferred-width: 0px;
+                        preferred-height: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    for n in MulticamUi.count: Rectangle {
+                        property <int> cell-col: Math.mod(n, Math.max(1, MulticamUi.cols));
+                        property <int> cell-row: Math.floor(n / Math.max(1, MulticamUi.cols));
+                        width: parent.width / Math.max(1, MulticamUi.cols);
+                        height: parent.height / Math.max(1, MulticamUi.cols);
+                        x: self.cell-col * self.width;
+                        y: (self.cell-row + 0.5) / parent.grid-rows * parent.height - self.height / 2;
+                        border-width: n == MulticamUi.active ? 2px : 1px;
+                        border-color: n == MulticamUi.active ? Theme.accent : Theme.border;
+                        accessible-role: button;
+                        accessible-label: "Cut to angle " + (n + 1);
+                        accessible-checked: n == MulticamUi.active;
+                        accessible-action-default => { MulticamUi.cut(n); }
+                        Rectangle {
+                            x: 4px;
+                            y: 4px;
+                            width: num.preferred-width + 10px;
+                            height: 18px;
+                            background: n == MulticamUi.active ? Theme.accent : #000000b0;
+                            border-radius: 3px;
+                            num := Text { text: n + 1; color: Theme.text; font-size: Theme.fs-small; font-weight: 700; }
+                        }
+                        TouchArea { clicked => { MulticamUi.cut(n); } }
+                    }
+                }
+                if MaskOverlay.active: Rectangle {
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    if MaskOverlay.path != "": Path {
+                        width: parent.width;
+                        height: parent.height;
+                        // Path keeps its viewbox aspect, so the box has the frame's.
+                        viewbox-width: 1000 * root.aspect;
+                        viewbox-height: 1000;
+                        commands: MaskOverlay.path;
+                        stroke: Theme.accent;
+                        stroke-width: 1.5px;
+                    }
+                    if MaskOverlay.points.length == 10: Rectangle {
+                        x: MaskOverlay.points[8] * parent.width - 4px;
+                        y: MaskOverlay.points[9] * parent.height - 4px;
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+                    }
+                    for cx[i] in MaskOverlay.corner-x: Rectangle {
+                        x: cx * parent.width - 4px;
+                        y: MaskOverlay.corner-y[i] * parent.height - 4px;
+                        width: 8px;
+                        height: 8px;
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+                        background: Theme.bg;
+                    }
+                    for mx[i] in MaskOverlay.mid-x: Rectangle {
+                        x: mx * parent.width - 3px;
+                        y: MaskOverlay.mid-y[i] * parent.height - 3px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.accent;
+                        opacity: 0.6;
+                    }
+                    if MaskOverlay.points.length == 10: Rectangle {
+                        x: MaskOverlay.points[4] * parent.width - 5px;
+                        y: MaskOverlay.points[5] * parent.height - 5px;
+                        width: 10px;
+                        height: 10px;
+                        background: Theme.accent;
+                    }
+                    Text {
+                        x: 6px;
+                        y: parent.height - self.height - 4px;
+                        text: MaskOverlay.hint;
+                        color: Theme.text;
+                        font-size: Theme.fs-small;
+                    }
+                    TouchArea {
+                        mouse-cursor: crosshair;
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                MaskOverlay.pressed(self.mouse-x / self.width, self.mouse-y / self.height);
+                            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                                MaskOverlay.released();
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                MaskOverlay.moved(self.mouse-x / self.width, self.mouse-y / self.height);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 34px;
+            background: Theme.panel-alt;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 2px;
+                Text { text: root.timecode; color: Theme.accent; font-size: 13px; font-weight: 600; vertical-alignment: center; width: 110px; }
+                Rectangle { }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    IconButton { y: 4px; icon: Icons.to-start; filled: true; tip: "Go to start (Home)"; clicked => { root.transport("start"); } }
+                    IconButton { y: 4px; icon: Icons.step-back; filled: true; tip: "Step back one frame (Left)"; clicked => { root.transport("back"); } }
+                    IconButton { y: 4px; icon: root.playing ? Icons.pause : Icons.play; filled: true; tip: "Play / Stop (Space) — J/K/L shuttle"; clicked => { root.transport("toggle"); } }
+                    IconButton { y: 4px; icon: Icons.step-fwd; filled: true; tip: "Step forward one frame (Right)"; clicked => { root.transport("fwd"); } }
+                    IconButton { y: 4px; icon: Icons.to-end; filled: true; tip: "Go to end (End)"; clicked => { root.transport("end"); } }
+                }
+                Rectangle { }
+                Text { text: root.duration; color: Theme.text-dim; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; width: 110px; }
+            }
+        }
+    }
+}
+
+component Inspector inherits Panel {
+    in property <[InfoRow]> rows;
+    in property <bool> has-selection;
+    callback toggle-enabled;
+    callback toggle-reversed;
+    callback toggle-blend;
+    callback params-done;
+    VerticalLayout {
+        PanelHeader { title: "INSPECTOR"; }
+        if !root.has-selection: Text {
+            text: "Select a clip to see its properties.";
+            color: Theme.text-faint;
+            font-size: Theme.fs;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        // Scrolls instead of growing the panel when the selection has many parameters.
+        if root.has-selection: Flickable {
+            vertical-stretch: 1;
+            // Wheel scrolling only: drags belong to the value scrubbers and the keyframe graph.
+            interactive: false;
+            content-width: self.width;
+            content-height: content.preferred-height;
+            content := VerticalLayout {
+            width: parent.width;
+            padding: 8px;
+            spacing: 4px;
+            alignment: start;
+            for r in root.rows: HorizontalLayout {
+                spacing: 8px;
+                Text { text: r.key; color: Theme.text-dim; font-size: Theme.fs; width: 80px; }
+                Text { text: r.value; color: Theme.text; font-size: Theme.fs; overflow: elide; }
+            }
+            HorizontalLayout {
+                padding-top: 6px;
+                alignment: start;
+                spacing: 6px;
+                TextButton { text: "Enable / Disable"; tip: "Toggle clip output (Shift+E)"; clicked => { root.toggle-enabled(); } }
+                TextButton { text: "Reverse"; tip: "Play the clip (and its linked audio) backwards, or forwards again"; clicked => { root.toggle-reversed(); } }
+                TextButton { text: "Blend frames"; tip: "Slow or ramped motion: mix the two nearest frames instead of repeating one"; clicked => { root.toggle-blend(); } }
+            }
+            ParamsPanel { done => { root.params-done(); } }
+            }
+        }
+    }
+}
+
+component Home inherits Rectangle {
+    in property <[InfoRow]> system;
+    callback new-project;
+    callback open-project;
+    background: Theme.bg;
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            width: 520px;
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Path {
+                    width: 40px;
+                    height: 40px;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: Icons.logo;
+                    stroke: Theme.accent;
+                    stroke-width: 2.4px;
+                    fill: transparent;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: "Yarumi"; color: Theme.text; font-size: 26px; font-weight: 700; }
+                    Text { text: "Native video editor — early development build"; color: Theme.text-dim; font-size: Theme.fs; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                TextButton { text: "New Project"; primary: true; tip: "Ctrl+N"; clicked => { root.new-project(); } }
+                TextButton { text: "Open Project…"; tip: "Ctrl+O"; clicked => { root.open-project(); } }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            Text { text: "SYSTEM"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; letter-spacing: 0.6px; }
+            for r in root.system: HorizontalLayout {
+                spacing: 8px;
+                Text { text: r.key; color: Theme.text-dim; font-size: Theme.fs; width: 110px; }
+                Text { text: r.value; color: Theme.text; font-size: Theme.fs; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
+component Swatch inherits Rectangle {
+    in property <Choice> choice;
+    in property <bool> active;
+    callback clicked;
+    width: 92px;
+    height: 30px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.border;
+    background: ta.has-hover ? Theme.raised : Theme.panel-alt;
+    accessible-role: button;
+    accessible-label: root.choice.name;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 6px;
+        Rectangle { width: 16px; border-radius: 8px; background: root.choice.swatch; border-width: 1px; border-color: Theme.border; }
+        Text { text: root.choice.name; color: Theme.text; font-size: Theme.fs; vertical-alignment: center; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Settings inherits Rectangle {
+    in property <[Choice]> themes;
+    in property <[Choice]> accents;
+    in property <int> theme;
+    in property <int> accent;
+    callback set-theme(int);
+    callback set-accent(int);
+    in property <[ShortcutRow]> shortcuts;
+    callback set-shortcut(int, string);
+    callback reset-shortcuts();
+    callback done();
+    background: Theme.bg;
+    HorizontalLayout {
+        padding: 24px;
+        alignment: start;
+        VerticalLayout {
+            alignment: start;
+            spacing: 10px;
+            Text { text: "Settings"; color: Theme.text; font-size: 20px; font-weight: 600; }
+            Text { text: "THEME"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for c[i] in root.themes: Swatch { choice: c; active: i == root.theme; clicked => { root.set-theme(i); } }
+            }
+            Text { text: "ACCENT"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for c[i] in root.accents: Swatch { choice: c; active: i == root.accent; clicked => { root.set-accent(i); } }
+            }
+            Text { text: "PANEL LAYOUT — drag the edges between the bin, monitor, Inspector and timeline"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+            Field { width: 260px; value: ""; label: "Save the current layout as (type a name, Enter)"; accepted(t) => { LayoutUi.save(t); } done => { root.done(); } }
+            for n in LayoutUi.names: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                TextButton { text: n; tip: "Use the saved layout \"" + n + "\""; clicked => { LayoutUi.apply(n); } }
+                TextButton { text: "×"; tip: "Delete the saved layout \"" + n + "\""; clicked => { LayoutUi.delete(n); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                TextButton { text: "Reset layout"; tip: "Default panel sizes"; clicked => { LayoutUi.reset(); } }
+            }
+            Text {
+                text: "Theme, accent, shortcuts and panel sizes are saved in your user config folder (settings.json). Panels resize but cannot be moved to other places. Other settings groups are not implemented yet.";
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                wrap: word-wrap;
+                max-width: 560px;
+            }
+        }
+        Rectangle { width: 32px; }
+        VerticalLayout {
+            alignment: start;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "KEYBOARD SHORTCUTS — editing workspace"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; vertical-alignment: center; }
+                TextButton { text: "Reset all"; tip: "Restore every shortcut to its default"; clicked => { root.reset-shortcuts(); } }
+            }
+            Text {
+                text: "Type one letter or symbol (or Shift+letter) and press Enter. Ctrl shortcuts, arrows, Home/End, Delete, Escape and Space are fixed.";
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                wrap: word-wrap;
+                max-width: 420px;
+            }
+            Flickable {
+                height: 520px;
+                width: 420px;
+                content-height: sc.preferred-height;
+                sc := VerticalLayout {
+                    spacing: 2px;
+                    for s[i] in root.shortcuts: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            width: 240px;
+                            text: s.label;
+                            color: s.changed ? Theme.accent : Theme.text;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                        Field {
+                            width: 110px;
+                            value: s.key;
+                            label: "Shortcut for " + s.label;
+                            accepted(t) => { root.set-shortcut(i, t); }
+                            done => { root.done(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: root.window-title;
+    min-width: 1100px;
+    min-height: 680px;
+    preferred-width: 1600px;
+    preferred-height: 940px;
+    background: Theme.bg;
+    default-font-size: Theme.fs;
+    icon: @image-url("../../../assets/icons/yarumi.png");
+
+    in property <string> window-title: "Yarumi";
+    in-out property <int> workspace: 0;
+    in property <[string]> workspaces;
+    in property <[bool]> workspace-ready;
+    in property <[string]> workspace-detail;
+
+    // Project bin
+    in property <[AssetRow]> assets;
+    in-out property <int> selected-asset: -1;
+    in property <bool> media-import-available;
+    in property <string> media-import-reason;
+
+    // Monitor
+    in property <image> frame;
+    in property <string> timecode;
+    in property <string> duration;
+    in property <string> monitor-note;
+    in property <bool> playing;
+    in property <string> sequence-name;
+    in property <float> sequence-aspect: 16 / 9;
+    // Every sequence of the project, and the one being edited.
+    in property <[string]> sequence-names;
+    in property <int> active-sequence;
+    callback select-sequence(int);
+    callback new-sequence();
+    in property <[ShortcutRow]> shortcuts;
+    callback set-shortcut(int, string);
+    callback reset-shortcuts();
+    callback rename-sequence(string);
+    // Frame size of the current sequence, e.g. "1920×1080"; typed as WIDTHxHEIGHT.
+    in property <string> sequence-size;
+    callback set-sequence-size(string);
+    callback sequence-to-bin();
+    callback duplicate-sequence();
+    callback nest-selection();
+    callback multicam-selection();
+    callback delete-sequence();
+
+    // Timeline
+    in property <[TrackRow]> tracks;
+    in property <[ClipView]> clips;
+    in property <[Tick]> ticks;
+    in property <[length]> markers;
+    in property <[KeyMark]> keymarks;
+    in property <length> playhead-x;
+    in property <length> in-x: -1px;
+    in property <length> out-x: -1px;
+    in property <bool> snapping: true;
+    in-out property <int> tool: 0;
+    callback tool-changed();
+    changed tool => { root.tool-changed(); }
+
+    // Inspector
+    in property <[InfoRow]> inspector;
+    in property <bool> has-selection;
+
+    // Home / settings
+    in property <[InfoRow]> system-info;
+    in property <[Choice]> themes;
+    in property <[Choice]> accents;
+    in property <int> theme-index;
+    in property <int> accent-index;
+
+    // Status bar
+    in property <string> status;
+    in property <bool> status-error;
+    in property <string> gpu-status;
+    in property <string> media-status;
+
+    callback key(string, bool, bool, bool) -> bool; // text, ctrl, shift, alt
+    callback command(string);
+    callback import;
+    callback new-matte;
+    callback new-title;
+    callback insert-asset(int);
+    callback overwrite-asset(int);
+    callback transport(string);
+    callback scrub(length);
+    callback clip-pressed(int, length, bool, bool);
+    callback clip-dragged(int, string, length, length);
+    callback lane-pressed(length, length, bool);
+    callback lane-dragged(length, length);
+    callback box-select(length, length, length, length, bool);
+    callback wheel(length, length, bool, bool, length) -> bool;
+    callback track-toggle(string, int);
+    callback add-track(bool);
+    callback viewport-changed(length, length);
+    callback set-theme(int);
+    callback set-accent(int);
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if root.key(e.text, e.modifiers.control || e.modifiers.meta, e.modifiers.shift, e.modifiers.alt) { return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            // Top bar
+            Rectangle {
+                height: 34px;
+                background: Theme.panel;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 2px;
+                    Path {
+                        y: 9px;
+                        width: 16px;
+                        height: 16px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        commands: Icons.logo;
+                        stroke: Theme.accent;
+                        stroke-width: 2px;
+                        fill: transparent;
+                    }
+                    Rectangle { width: 8px; }
+                    IconButton { y: 4px; icon: Icons.new-file; tip: "New project (Ctrl+N)"; clicked => { root.command("new"); } }
+                    IconButton { y: 4px; icon: Icons.open; tip: "Open project (Ctrl+O)"; clicked => { root.command("open"); } }
+                    IconButton { y: 4px; icon: Icons.save; tip: "Save project (Ctrl+S) — Ctrl+Shift+S: Save As"; clicked => { root.command("save"); } }
+                    Rectangle { width: 6px; }
+                    IconButton { y: 4px; icon: Icons.undo; tip: "Undo (Ctrl+Z)"; clicked => { root.command("undo"); } }
+                    IconButton { y: 4px; icon: Icons.redo; tip: "Redo (Ctrl+Shift+Z)"; clicked => { root.command("redo"); } }
+                    Rectangle { width: 16px; }
+                    for w[i] in root.workspaces: WorkspaceTab {
+                        text: w;
+                        active: root.workspace == i;
+                        available: root.workspace-ready[i];
+                        clicked => { root.workspace = i; keys.focus(); }
+                    }
+                    Rectangle { }
+                }
+            }
+
+            // Workspace body
+            Rectangle {
+                if root.workspace == 0: Home {
+                    system: root.system-info;
+                    new-project => { root.command("new"); root.workspace = 2; }
+                    open-project => { root.command("open"); }
+                }
+                if root.workspace == 1: MediaWorkspace { import => { root.import(); keys.focus(); } }
+                if root.workspace == 2: VerticalLayout {
+                    padding: 3px;
+                    spacing: 1px;
+                    HorizontalLayout {
+                        spacing: 1px;
+                        vertical-stretch: 1;
+                        BinPanel {
+                            width: LayoutUi.bin-width;
+                            assets: root.assets;
+                            selected <=> root.selected-asset;
+                            media-import-available: root.media-import-available;
+                            media-import-reason: root.media-import-reason;
+                            import => { root.import(); keys.focus(); }
+                            new-matte => { root.new-matte(); keys.focus(); }
+                            new-title => { root.new-title(); keys.focus(); }
+                            insert(i) => { root.insert-asset(i); keys.focus(); }
+                            overwrite(i) => { root.overwrite-asset(i); keys.focus(); }
+                        }
+                        Splitter {
+                            width: 5px;
+                            columns: true;
+                            dragged(d) => { LayoutUi.bin-width = max(160px, min(640px, LayoutUi.bin-width + d)); }
+                            released => { LayoutUi.changed(); keys.focus(); }
+                        }
+                        Monitor {
+                            title: "PROGRAM — " + root.sequence-name;
+                            frame: root.frame;
+                            timecode: root.timecode;
+                            duration: root.duration;
+                            note: root.monitor-note;
+                            playing: root.playing;
+                            aspect: root.sequence-aspect;
+                            transport(t) => { root.transport(t); keys.focus(); }
+                        }
+                        Splitter {
+                            width: 5px;
+                            columns: true;
+                            dragged(d) => { LayoutUi.inspector-width = max(220px, min(640px, LayoutUi.inspector-width - d)); }
+                            released => { LayoutUi.changed(); keys.focus(); }
+                        }
+                        Inspector {
+                            width: LayoutUi.inspector-width;
+                            rows: root.inspector;
+                            has-selection: root.has-selection;
+                            toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
+                            toggle-reversed => { root.command("toggle-reversed"); keys.focus(); }
+                            toggle-blend => { root.command("toggle-blend"); keys.focus(); }
+                            params-done => { keys.focus(); }
+                        }
+                    }
+                    Splitter {
+                        height: 5px;
+                        columns: false;
+                        dragged(d) => { LayoutUi.timeline-share = max(0.2, min(0.8, LayoutUi.timeline-share - d / root.height)); }
+                        released => { LayoutUi.changed(); keys.focus(); }
+                    }
+                    Panel {
+                        height: max(160px, root.height * LayoutUi.timeline-share);
+                        VerticalLayout {
+                        HorizontalLayout {
+                            height: 28px;
+                            padding: 3px;
+                            spacing: 4px;
+                            alignment: start;
+                            for n[i] in root.sequence-names: Chip {
+                                text: n;
+                                on: i == root.active-sequence;
+                                clicked => { root.select-sequence(i); keys.focus(); }
+                            }
+                            TextButton {
+                                text: "+ Sequence";
+                                tip: "New empty sequence with this one's size and frame rate";
+                                clicked => { root.new-sequence(); keys.focus(); }
+                            }
+                            TextButton {
+                                text: "Add to bin";
+                                tip: "Puts this sequence in the project bin so it can be inserted into another sequence (nesting)";
+                                clicked => { root.sequence-to-bin(); keys.focus(); }
+                            }
+                            TextButton {
+                                text: "Nest";
+                                tip: "Moves the selected clips into a new sequence and puts it in their place as one nested clip";
+                                clicked => { root.nest-selection(); keys.focus(); }
+                            }
+                            TextButton {
+                                text: "Multicam";
+                                tip: "Makes the selected camera clips (2 to 9) one multicam clip, lined up by their sound; then keys 1–9 cut to an angle at the playhead";
+                                clicked => { root.multicam-selection(); keys.focus(); }
+                            }
+                            TextButton {
+                                text: "Duplicate";
+                                tip: "Copies this sequence as it is now into a new one";
+                                clicked => { root.duplicate-sequence(); keys.focus(); }
+                            }
+                            TextButton {
+                                property <bool> armed;
+                                property <int> armed-for: -1;
+                                text: self.armed && self.armed-for == root.active-sequence ? "Click again to delete" : "Delete";
+                                tip: "Deletes this sequence (cannot be undone; asks for a second click)";
+                                clicked => {
+                                    if self.armed && self.armed-for == root.active-sequence {
+                                        self.armed = false;
+                                        root.delete-sequence();
+                                    } else {
+                                        self.armed = true;
+                                        self.armed-for = root.active-sequence;
+                                    }
+                                    keys.focus();
+                                }
+                            }
+                            Field {
+                                width: 150px;
+                                value: root.sequence-name;
+                                label: "Rename the current sequence";
+                                accepted(t) => { root.rename-sequence(t); }
+                                done => { keys.focus(); }
+                            }
+                            Field {
+                                width: 90px;
+                                value: root.sequence-size;
+                                label: "Frame size of the current sequence: type WIDTHxHEIGHT (even numbers), Enter";
+                                accepted(t) => { root.set-sequence-size(t); }
+                                done => { keys.focus(); }
+                            }
+                        }
+                        Timeline {
+                            tracks: root.tracks;
+                            clips: root.clips;
+                            ticks: root.ticks;
+                            markers: root.markers;
+                            keymarks: root.keymarks;
+                            playhead-x: root.playhead-x;
+                            in-x: root.in-x;
+                            out-x: root.out-x;
+                            timecode: root.timecode;
+                            snapping: root.snapping;
+                            tool <=> root.tool;
+                            scrub(x) => { root.scrub(x); keys.focus(); }
+                            clip-pressed(i, x, s, c) => { root.clip-pressed(i, x, s, c); keys.focus(); }
+                            clip-dragged(i, z, dx, dy) => { root.clip-dragged(i, z, dx, dy); }
+                            lane-pressed(x, y, s) => { root.lane-pressed(x, y, s); keys.focus(); }
+                            lane-dragged(dx, dy) => { root.lane-dragged(dx, dy); }
+                            box-select(x0, y0, x1, y1, add) => { root.box-select(x0, y0, x1, y1, add); }
+                            wheel(dx, dy, c, s, x) => { return root.wheel(dx, dy, c, s, x); }
+                            toggle-lock(i) => { root.track-toggle("lock", i); }
+                            toggle-visible(i) => { root.track-toggle("visible", i); }
+                            toggle-mute(i) => { root.track-toggle("mute", i); }
+                            toggle-solo(i) => { root.track-toggle("solo", i); }
+                            target(i) => { root.track-toggle("target", i); }
+                            add-track(v) => { root.add-track(v); }
+                            toggle-snapping => { root.command("snapping"); keys.focus(); }
+                            viewport-changed(w, h) => { root.viewport-changed(w, h); }
+                        }
+                        }
+                    }
+                }
+                if root.workspace == 3: HorizontalLayout {
+                    padding: 3px;
+                    spacing: 3px;
+                    EffectsBrowser { width: 320px; }
+                    Monitor {
+                        title: "PROGRAM — " + root.sequence-name;
+                        frame: root.frame;
+                        timecode: root.timecode;
+                        duration: root.duration;
+                        note: root.monitor-note;
+                        playing: root.playing;
+                        aspect: root.sequence-aspect;
+                        transport(t) => { root.transport(t); keys.focus(); }
+                    }
+                    Inspector {
+                        width: 320px;
+                        rows: root.inspector;
+                        has-selection: root.has-selection;
+                        toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
+                        toggle-reversed => { root.command("toggle-reversed"); keys.focus(); }
+                        toggle-blend => { root.command("toggle-blend"); keys.focus(); }
+                        params-done => { keys.focus(); }
+                    }
+                }
+                if root.workspace == 4: HorizontalLayout {
+                    padding: 3px;
+                    spacing: 3px;
+                    VerticalLayout {
+                        spacing: 3px;
+                        Monitor {
+                            vertical-stretch: 2;
+                            title: "PROGRAM — " + root.sequence-name;
+                            frame: root.frame;
+                            timecode: root.timecode;
+                            duration: root.duration;
+                            note: root.monitor-note;
+                            playing: root.playing;
+                            aspect: root.sequence-aspect;
+                            transport(t) => { root.transport(t); keys.focus(); }
+                        }
+                        HorizontalLayout {
+                            // Fixed, so the wheels / curves switch never resizes the monitor.
+                            height: 270px;
+                            spacing: 3px;
+                            Scope { title: "WAVEFORM — luma of the preview frame"; source: ColorUi.waveform; }
+                            Scope { title: "HISTOGRAM — R G B of the preview frame"; source: ColorUi.histogram; }
+                            Scope { title: "VECTORSCOPE — Cb / Cr"; source: ColorUi.vectorscope; fit: contain; }
+                            WheelsPanel { width: 420px; done => { keys.focus(); } }
+                        }
+                    }
+                    VerticalLayout {
+                        width: 320px;
+                        spacing: 3px;
+                        LutPanel { vertical-stretch: 0; }
+                        KeyPanel { vertical-stretch: 0; done => { keys.focus(); } }
+                        MaskPanel { vertical-stretch: 0; done => { keys.focus(); } }
+                        Inspector {
+                            vertical-stretch: 1;
+                            rows: root.inspector;
+                            has-selection: root.has-selection;
+                            toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
+                            toggle-reversed => { root.command("toggle-reversed"); keys.focus(); }
+                            toggle-blend => { root.command("toggle-blend"); keys.focus(); }
+                            params-done => { keys.focus(); }
+                        }
+                    }
+                }
+                if root.workspace == 6: HorizontalLayout {
+                    padding: 3px;
+                    spacing: 3px;
+                    Monitor {
+                        title: "PROGRAM — " + root.sequence-name;
+                        frame: root.frame;
+                        timecode: root.timecode;
+                        duration: root.duration;
+                        note: root.monitor-note;
+                        playing: root.playing;
+                        aspect: root.sequence-aspect;
+                        transport(t) => { root.transport(t); keys.focus(); }
+                    }
+                    TitleStylePanel { width: 360px; done => { keys.focus(); } }
+                }
+                if root.workspace == 7: ManimWorkspace { done => { keys.focus(); } }
+                if root.workspace == 8: HorizontalLayout {
+                    padding: 3px;
+                    spacing: 3px;
+                    CueList {
+                        horizontal-stretch: 1;
+                        import => { root.import(); keys.focus(); }
+                        done => { keys.focus(); }
+                    }
+                    Monitor {
+                        horizontal-stretch: 1;
+                        title: "PROGRAM — " + root.sequence-name;
+                        frame: root.frame;
+                        timecode: root.timecode;
+                        duration: root.duration;
+                        note: root.monitor-note;
+                        playing: root.playing;
+                        aspect: root.sequence-aspect;
+                        transport(t) => { root.transport(t); keys.focus(); }
+                    }
+                }
+                if root.workspace == 5: MixerWorkspace { done => { keys.focus(); } }
+                if root.workspace == 9: ExportWorkspace { }
+                if root.workspace == 10: ExportWorkspace { converter: true; }
+                if root.workspace == root.workspaces.length - 1: Settings {
+                    themes: root.themes;
+                    accents: root.accents;
+                    theme: root.theme-index;
+                    accent: root.accent-index;
+                    set-theme(i) => { root.set-theme(i); }
+                    set-accent(i) => { root.set-accent(i); }
+                    shortcuts: root.shortcuts;
+                    set-shortcut(i, k) => { root.set-shortcut(i, k); }
+                    reset-shortcuts => { root.reset-shortcuts(); }
+                    done => { keys.focus(); }
+                }
+                if !root.workspace-ready[root.workspace]: NotImplemented {
+                    title: root.workspaces[root.workspace];
+                    detail: root.workspace-detail[root.workspace];
+                }
+            }
+
+            // Status bar
+            Rectangle {
+                height: 22px;
+                background: Theme.panel;
+                Rectangle { height: 1px; y: 0px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 16px;
+                    Text {
+                        text: Hint.text != "" ? Hint.text : root.status;
+                        color: Hint.text == "" && root.status-error ? Theme.danger : Theme.text-dim;
+                        font-size: Theme.fs-small;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text { text: root.media-status; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+                    Text { text: root.gpu-status; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}

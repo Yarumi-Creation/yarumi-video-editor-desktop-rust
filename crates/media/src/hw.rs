@@ -1,0 +1,148 @@
+//! Hardware video decoding through FFmpeg's hwaccel API. A decoder uses it only when the platform's
+//! device opens and the codec has a matching hardware configuration; FFmpeg itself falls back to software
+//! when the hardware rejects a stream (profile, size), and `VideoDecoder::hardware` reports what each
+//! decoder really does. `YARUMI_HWDEC=0` turns it off.
+//!
+//! ffmpeg-next has no safe hwaccel API, so this is the one module allowed to call FFmpeg's C functions;
+//! it exposes only safe functions.
+#![allow(unsafe_code)]
+
+use ffmpeg_next::ffi::{
+    AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX, AVBufferRef, AVCodec, AVCodecContext, AVHWDeviceType, AVPixelFormat,
+    av_buffer_ref, av_hwdevice_ctx_create, avcodec_get_hw_config,
+};
+use std::sync::{Mutex, OnceLock};
+
+/// Device types tried in order on this platform, with their display names.
+#[cfg(windows)]
+const TYPES: &[(AVHWDeviceType, &str)] = &[
+    (AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA, "D3D11VA"),
+    (AVHWDeviceType::AV_HWDEVICE_TYPE_DXVA2, "DXVA2"),
+];
+#[cfg(target_os = "macos")]
+const TYPES: &[(AVHWDeviceType, &str)] = &[(AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX, "VideoToolbox")];
+#[cfg(all(unix, not(target_os = "macos")))]
+const TYPES: &[(AVHWDeviceType, &str)] = &[
+    (AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI, "VAAPI"),
+    (AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA, "CUDA"),
+];
+
+fn disabled() -> bool {
+    std::env::var("YARUMI_HWDEC").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no"))
+}
+
+/// Shared device reference per type (created once; `None` if it failed to open).
+struct Device(*mut AVBufferRef);
+// SAFETY: hwdevice contexts are reference counted and FFmpeg locks the device where decoding needs it;
+// the pointer is only used to take new references.
+unsafe impl Send for Device {}
+
+fn device(i: usize) -> Option<*mut AVBufferRef> {
+    static DEVICES: OnceLock<Mutex<Vec<Option<Option<Device>>>>> = OnceLock::new();
+    let mut devices = DEVICES
+        .get_or_init(|| Mutex::new((0..TYPES.len()).map(|_| None).collect()))
+        .lock()
+        .ok()?;
+    devices[i]
+        .get_or_insert_with(|| {
+            let mut dev = std::ptr::null_mut();
+            // SAFETY: plain FFI call with a valid out-pointer; null device name and options mean defaults.
+            let r = unsafe { av_hwdevice_ctx_create(&mut dev, TYPES[i].0, std::ptr::null(), std::ptr::null_mut(), 0) };
+            if r < 0 {
+                tracing::info!("{} device unavailable ({})", TYPES[i].1, ffmpeg_next::Error::from(r));
+            }
+            (r >= 0).then_some(Device(dev))
+        })
+        .as_ref()
+        .map(|d| d.0)
+}
+
+/// Name of the first hardware decoding API whose device opens here, or why there is none.
+pub fn available() -> Result<&'static str, String> {
+    crate::init();
+    if disabled() {
+        return Err("turned off with YARUMI_HWDEC".into());
+    }
+    (0..TYPES.len())
+        .find(|&i| device(i).is_some())
+        .map(|i| TYPES[i].1)
+        .ok_or_else(|| {
+            format!(
+                "no {} device opened",
+                TYPES.iter().map(|t| t.1).collect::<Vec<_>>().join(" / ")
+            )
+        })
+}
+
+unsafe extern "C" fn get_format(ctx: *mut AVCodecContext, mut fmts: *const AVPixelFormat) -> AVPixelFormat {
+    // SAFETY: FFmpeg passes a list terminated by AV_PIX_FMT_NONE; `opaque` holds the wanted format.
+    unsafe {
+        let want = (*ctx).opaque as isize as i32;
+        let first = *fmts;
+        while *fmts != AVPixelFormat::AV_PIX_FMT_NONE {
+            if *fmts as i32 == want {
+                return *fmts;
+            }
+            fmts = fmts.add(1);
+        }
+        first // hardware not offered (or its setup failed): the software format
+    }
+}
+
+/// Attaches a hardware device to a decoder context that is not opened yet. Returns the API name and the
+/// hardware pixel format frames will have when it is used.
+pub fn attach(ctx: &mut ffmpeg_next::codec::context::Context) -> Option<(&'static str, AVPixelFormat)> {
+    let codec = ffmpeg_next::decoder::find(ctx.id())?;
+    // SAFETY: a registered decoder; FFmpeg's codec descriptors are static.
+    let codec: *const AVCodec = unsafe { codec.as_ptr() };
+    if disabled() {
+        return None;
+    }
+    // SAFETY: `Context` owns a valid codec context; ffmpeg-next opens it only in `decoder()`, later.
+    let ctx: *mut AVCodecContext = unsafe { ctx.as_mut_ptr() };
+    for (i, (kind, name)) in TYPES.iter().enumerate() {
+        let mut n = 0;
+        let fmt = loop {
+            // SAFETY: valid codec; returns null past the last configuration.
+            let cfg = unsafe { avcodec_get_hw_config(codec, n) };
+            if cfg.is_null() {
+                break None;
+            }
+            // SAFETY: non-null configuration owned by the codec.
+            let cfg = unsafe { &*cfg };
+            if cfg.methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX as i32 != 0 && cfg.device_type == *kind {
+                break Some(cfg.pix_fmt);
+            }
+            n += 1;
+        };
+        let (Some(fmt), Some(dev)) = (fmt, fmt.and_then(|_| device(i))) else {
+            continue;
+        };
+        // SAFETY: `ctx` is valid and unopened; it takes its own device reference (freed with the context).
+        unsafe {
+            let r = av_buffer_ref(dev);
+            if r.is_null() {
+                return None;
+            }
+            (*ctx).hw_device_ctx = r;
+            (*ctx).opaque = fmt as i32 as isize as *mut _;
+            (*ctx).get_format = Some(get_format);
+        }
+        return Some((name, fmt));
+    }
+    None
+}
+
+/// Copies a hardware frame to system memory (NV12 or similar, by the device).
+pub fn download(
+    frame: &ffmpeg_next::util::frame::Video,
+) -> Result<ffmpeg_next::util::frame::Video, ffmpeg_next::Error> {
+    let mut sw = ffmpeg_next::util::frame::Video::empty();
+    // SAFETY: both frames are valid; the destination is empty, so FFmpeg allocates its buffers.
+    let r = unsafe { ffmpeg_next::ffi::av_hwframe_transfer_data(sw.as_mut_ptr(), frame.as_ptr(), 0) };
+    if r < 0 {
+        Err(ffmpeg_next::Error::from(r))
+    } else {
+        Ok(sw)
+    }
+}

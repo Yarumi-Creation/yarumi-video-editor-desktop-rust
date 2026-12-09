@@ -1,0 +1,93 @@
+# Yarumi
+
+A native, cross-platform non-linear video editor written in Rust with a Slint interface.
+
+> **Status: pre-release (0.1.0, not distributed).** Editing, effects, colour, audio, titles, Manim
+> Studio, subtitles with local transcription, multicam, interchange and export all work on Windows, where
+> it is developed and tested; macOS and Linux have not been built or tested yet. Licences for redistribution are
+> not settled. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for exactly what works and how it was
+> checked.
+
+## What works today
+
+- Timeline with V/A tracks, targeting, lock, visibility, mute/solo, add tracks
+- Frame-accurate edits: insert, overwrite, razor, delete, ripple delete, move (across tracks),
+  trim, ripple trim, rolling, slip, slide — linked clips follow — with undo/redo
+- Snapping, markers, in/out points, timecode (incl. 29.97/59.94 drop-frame)
+- Instant-based playback clock (Space, J/K/L shuttle, frame stepping, edit-point jumps)
+- Media import through FFmpeg (video, audio, images) with thumbnails, metadata and offline detection
+- Program monitor with decoded frames from a background renderer (WGPU compositor, CPU fallback, frame dropping); hardware decoding where available (D3D11VA, VideoToolbox, VAAPI), shown per frame
+- Clip position / scale / rotation / opacity / volume in the Inspector, with keyframes
+- Clip speed (10–1000 %) from the Inspector or the Rate stretch tool, reverse playback, keyframed speed ramps and frame blending
+- Transitions: cross dissolve, dip to black, dip to white, wipes in four directions, diagonal, box, barn door, iris and clock wipes (video and audio), from the Effects workspace or Ctrl+D; brightness / contrast / saturation colour wheels (lift / gamma / gain), curves, Gaussian blur, sharpen, chroma key, rectangle / ellipse / freeform polygon masks (keyframable, drawn and dragged on the monitor with the Mask tool) and 3D LUTs (.cube) per clip
+- Several sequences per project (tabs above the timeline: new, duplicate, delete, switch, rename), nestable in each other (or nest selected clips)
+- Audio mixer: track volume, balance, mute/solo, 3-band EQ, compressor, submix buses with routing and aux sends, master limiter, per-track, bus and master peak meters
+- Motion Graphics: styled titles (font, weight, size, colour, alignment) with keyframable transform; one-click animation presets (fade, slide, rise, pop, slow zoom) for any video clip
+- Manim Studio: edit a scene script (or start from a template), render it with Manim at the sequence size and rate (or draft), import the result
+- Media workspace: asset details, offline detection and relinking of moved files; preview proxies (540p copies in the app data folder, never used by export)
+- Subtitles workspace: cue list with jump, text editing, SRT / WebVTT / ASS import and export (ASS keeps the title look); soft subtitle tracks in exported MP4 / MOV / MKV / WebM (styled ASS in MKV)
+- Color workspace: luma waveform, RGB histogram and vectorscope beside brightness, contrast and saturation
+- Audio playback through CPAL, with the audio device as the master clock at normal speed
+- Export to MP4/MOV/MKV/WebM: encoders probed on your machine (incl. AMD AMF / NVENC / Quick Sync when
+  they actually work), progress and cancel, two-pass x264, 10-bit HDR (PQ / HLG), presets, and a queue of several exports
+- Filter plugins: JSON manifests wrapping allowlisted FFmpeg filters as clip effects (see docs/PLUGIN_DEVELOPMENT.md)
+- Resizable editing panels with remembered sizes and named saved layouts
+- Titles (text generator) with the same transform, opacity, colour and keyframes as video
+- SRT / WebVTT subtitle import as burned-in titles
+- File Converter: re-encode one video file, or a batch of them, with the probed encoders; audio files to MP3 / AAC / FLAC / WAV / Opus and images to PNG / JPEG / WebP
+- Timeline export and import: OpenTimelineIO and CMX 3600 EDL; keyframe graph with linear / ease / hold easing
+- Effects on the GPU: blur, sharpen, 3D LUTs, chroma key, colour wheels and curves (WGSL; CPU fallback)
+- Masks: rectangle, ellipse, freeform and curved, with keyframed box and animated shape
+- Multicam: cameras synced by their sound, angles cut with keys 1–9 or from an angle grid on the monitor
+- Local transcription with whisper.cpp into subtitle cues (your model file; nothing is uploaded)
+- Export to animated GIF and numbered image sequences
+- Collect files: the project with its media and LUTs in one movable folder
+- Versioned project files (`.yvproj`) with atomic save and `.bak` backup; autosave with crash recovery
+- AMOLED / Dark / Light themes with selectable accent colour
+- GPU adapter discovery through WGPU, shown on the Home page
+
+## Build and run
+
+```
+cargo run -p yarumi --release
+```
+
+See [BUILDING.md](BUILDING.md) for platform dependencies.
+
+Manim Studio is optional. Pick a Python that has Manim Community with "Interpreter…", or let "Set up
+Manim" create an environment for it (downloads from PyPI). `YARUMI_PYTHON` overrides both. Without Manim
+the workspace says so and rendering stays disabled.
+
+Transcription needs a whisper.cpp model file (`ggml-*.bin`, e.g. from the whisper.cpp project), picked
+once in the Subtitles workspace. Building it needs CMake and a C++ compiler (see BUILDING.md).
+
+## Keyboard
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| V | Selection | C | Razor (Shift-click: all tracks) |
+| A / Shift+A | Track select fwd / back | Y / U | Slip / Slide |
+| B / N | Ripple / Rolling edit | H / Z | Hand / Zoom |
+| , / . | Insert / Overwrite from bin | Ctrl+K / Ctrl+Shift+K | Cut targeted / all tracks at playhead |
+| Del / Shift+Del | Delete / Ripple delete | Space, J K L | Play/stop, shuttle |
+| ← → (Shift ×5) | Step frames | ↑ ↓ | Previous / next edit |
+| I / O / Shift+X | In / Out / clear | M | Marker |
+| S | Snapping | = − \\ | Zoom in / out / fit |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / Redo | Ctrl+N/O/S, Ctrl+Shift+S | Project files |
+| Ctrl+I | Import media | Ctrl+D | Cross dissolve into the selected clip(s) (toggle) |
+| Ctrl+C / Ctrl+X | Copy / cut selected clips | Ctrl+V | Paste at the playhead (same tracks, overwrites) |
+| 1–9 | Cut to multicam angle | Shift+M | Mask tool |
+| Tab / Shift+Tab | Move between buttons | Space / Enter | Press the focused button |
+
+Mouse: wheel scrolls horizontally, Shift+wheel vertically, Ctrl+wheel zooms at the cursor. Drag in empty lane space to box-select clips (Shift adds to the selection).
+
+## Documentation
+
+[ARCHITECTURE](ARCHITECTURE.md) · [BUILDING](BUILDING.md) · [DEVELOPMENT_STATUS](DEVELOPMENT_STATUS.md) ·
+[ROADMAP](ROADMAP.md) · [CONTRIBUTING](CONTRIBUTING.md) · [SECURITY](SECURITY.md) ·
+[CHANGELOG](CHANGELOG.md) · [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) · [Project format](docs/PROJECT_FORMAT.md) · [Codecs](docs/CODEC_SUPPORT.md) · [GPU](docs/GPU_SUPPORT.md) · [Manim](docs/MANIM_INTEGRATION.md) · [Converter](docs/CONVERTER_SUPPORT.md)
+
+## License
+
+Not chosen yet. Note that bundling FFmpeg with GPL components (x264, x265) would require a GPL-compatible
+license for distributed builds; see THIRD_PARTY_NOTICES.md.

@@ -1,0 +1,27 @@
+//! Sequence data model, frame-accurate edit operations, snapping and undo/redo.
+//!
+//! Positions are integer frames in the sequence frame rate. `Clip::source_in` is also expressed in
+//! sequence frames; conversion to source-media timestamps happens at decode time via exact rationals.
+
+mod anim;
+mod ass;
+mod command;
+mod edit;
+mod model;
+mod preset;
+mod snap;
+mod srt;
+
+pub use anim::{ClipParams, Interp, Key, Param, Prop};
+pub use ass::{AssLine, parse_ass, parse_ass_styled, write_ass};
+pub use command::{EQ_RANGE_DB, EditCommand, Editor, PlaceMode};
+pub use edit::{Edge, EditError};
+pub use model::eval as eval_curve;
+pub use model::{
+    AuxSend, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, LinkId, Marker, Mask, MaskShape, Outline,
+    PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign, TextStyle, Track, TrackKind, Transition, Wheel,
+    WipeShape, dip_strength, shape_at,
+};
+pub use preset::{Preset, apply as apply_preset};
+pub use snap::snap;
+pub use srt::{Cue, parse_srt, parse_vtt, write_srt, write_vtt};

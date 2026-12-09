@@ -1,0 +1,15 @@
+//! Audio: timeline mixing plan, mixer, and a CPAL output engine that is the master playback clock.
+
+mod dynamics;
+mod engine;
+mod eq;
+mod mixer;
+mod plan;
+mod sync;
+
+pub use dynamics::{CompSettings, Compressor, LIMITER_CEILING_DB, Limiter};
+pub use engine::{AudioEngine, DeviceInfo};
+pub use eq::{HIGH_HZ, LOW_HZ, MID_HZ, TrackEq};
+pub use mixer::Mixer;
+pub use plan::{BusMix, Envelope, Segment, plan};
+pub use sync::{Sync as AudioSync, offset as sync_offset};

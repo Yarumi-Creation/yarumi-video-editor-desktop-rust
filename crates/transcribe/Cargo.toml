@@ -1,0 +1,20 @@
+[package]
+name = "yarumi-transcribe"
+description = "Local speech-to-text with whisper.cpp (no network)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+# whisper.cpp is compiled from source (needs CMake and a C++ compiler; bindgen needs libclang).
+# Without it, `available()` says why and nothing else is built.
+default = ["whisper"]
+whisper = ["dep:whisper-rs"]
+
+[dependencies]
+yarumi-media.workspace = true
+yarumi-timeline.workspace = true
+whisper-rs = { version = "0.16.0", optional = true }
+
+[lints]
+workspace = true

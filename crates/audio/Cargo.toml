@@ -1,0 +1,17 @@
+[package]
+name = "yarumi-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+yarumi-core.workspace = true
+yarumi-timeline.workspace = true
+yarumi-project.workspace = true
+yarumi-media.workspace = true
+cpal = "0.18.2"
+rtrb = "0.4.1"
+tracing.workspace = true
+
+[lints]
+workspace = true

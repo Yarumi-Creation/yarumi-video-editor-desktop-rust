@@ -1,0 +1,158 @@
+import { Theme } from "theme.slint";
+import { TextButton, PanelHeader, Panel, Chip } from "widgets.slint";
+
+export struct MediaRow {
+    name: string,
+    kind: string,
+    // Stream and container details, one item per line.
+    details: string,
+    path: string,
+    // Clips in the open sequence that use the asset.
+    uses: int,
+    offline: bool,
+    relinkable: bool,
+    // Rendered by Manim Studio, with its scene kept in the project.
+    manim: bool,
+    has-thumb: bool,
+    thumb: image,
+    // Preview proxy: 0 not applicable, 1 none yet, 2 being made, 3 ready, 4 failed.
+    proxy-state: int,
+    // Why not applicable, progress, or the failure.
+    proxy-note: string,
+}
+
+// Media workspace; driven from Rust (crates/app/src/app/media.rs).
+export global MediaUi {
+    in property <[MediaRow]> rows;
+    in property <string> summary;
+    callback relink(int);
+    callback edit-manim(int);
+    callback rescan();
+    // Copy the project with all its media and LUTs into a folder (the originals are only read).
+    callback collect();
+    // The preview reads ready proxies instead of the originals (export never does).
+    in property <bool> use-proxies;
+    callback set-use-proxies(bool);
+    // Make, cancel or delete the proxy of row i, by its state.
+    callback proxy(int);
+}
+
+export component MediaWorkspace inherits VerticalLayout {
+    callback import;
+    padding: 3px;
+    Panel {
+        VerticalLayout {
+            PanelHeader { title: "MEDIA — " + MediaUi.summary; }
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 6px;
+                alignment: start;
+                TextButton { text: "Import…"; tip: "Import video, audio, image and subtitle files (Ctrl+I)"; clicked => { root.import(); } }
+                TextButton { text: "Check files"; tip: "Look for moved or deleted media files again"; clicked => { MediaUi.rescan(); } }
+                TextButton { text: "Collect files…"; tip: "Copy the project, every media file and LUT it uses into one folder that can be moved or handed on; the originals are only read"; clicked => { MediaUi.collect(); } }
+                Chip {
+                    text: "Use proxies in preview";
+                    on: MediaUi.use-proxies;
+                    clicked => { MediaUi.set-use-proxies(!MediaUi.use-proxies); }
+                }
+                Text {
+                    text: "Proxies are smaller copies kept in the app's data folder for smoother playback; export always reads the original files.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-small;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+            if MediaUi.rows.length == 0: Text {
+                vertical-stretch: 1;
+                text: "The project has no assets yet. Import media to see its details here.";
+                color: Theme.text-faint;
+                font-size: Theme.fs;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if MediaUi.rows.length > 0: Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    width: parent.width;
+                    padding: 8px;
+                    spacing: 6px;
+                    alignment: start;
+                    for m[i] in MediaUi.rows: Rectangle {
+                        border-radius: 3px;
+                        border-width: 1px;
+                        border-color: m.offline ? #e5484d : Theme.border;
+                        background: Theme.panel-alt;
+                        HorizontalLayout {
+                            padding: 8px;
+                            spacing: 12px;
+                            Rectangle {
+                                width: 128px;
+                                height: 72px;
+                                background: #000;
+                                if m.has-thumb: Image { source: m.thumb; image-fit: contain; accessible-role: image; accessible-label: "Thumbnail of " + m.name; width: parent.width; height: parent.height; }
+                                if !m.has-thumb: Text {
+                                    text: m.offline ? "OFFLINE" : m.kind;
+                                    color: m.offline ? #e5484d : Theme.text-faint;
+                                    font-size: Theme.fs-small;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: m.name; color: Theme.text; font-size: Theme.fs; font-weight: 600; overflow: elide; }
+                                Text {
+                                    text: m.kind + " · used by " + m.uses + (m.uses == 1 ? " clip" : " clips") + " in this sequence";
+                                    color: Theme.text-dim;
+                                    font-size: Theme.fs-small;
+                                }
+                                Text { text: m.details; color: Theme.text-dim; font-size: Theme.fs-small; wrap: word-wrap; }
+                                if m.path != "": Text {
+                                    text: (m.offline ? "Missing: " : "") + m.path;
+                                    color: m.offline ? #e5484d : Theme.text-faint;
+                                    font-size: Theme.fs-small;
+                                    overflow: elide;
+                                }
+                                if m.proxy-state > 0: Text {
+                                    text: "Proxy: " + m.proxy-note;
+                                    color: m.proxy-state == 4 ? #e5484d : (m.proxy-state == 3 ? Theme.accent : Theme.text-faint);
+                                    font-size: Theme.fs-small;
+                                    overflow: elide;
+                                }
+                            }
+                            if m.proxy-state > 0: VerticalLayout {
+                                alignment: center;
+                                TextButton {
+                                    text: m.proxy-state == 2 ? "Cancel proxy" : (m.proxy-state == 3 ? "Delete proxy" : "Make proxy");
+                                    tip: "Proxies are 540p H.264 copies used only by the preview";
+                                    enabled: !m.offline;
+                                    clicked => { MediaUi.proxy(i); }
+                                }
+                            }
+                            if m.manim: VerticalLayout {
+                                alignment: center;
+                                TextButton {
+                                    text: "Edit in Manim";
+                                    tip: "Opens this render's scene in Manim Studio; rendering it again updates every clip that uses it";
+                                    clicked => { MediaUi.edit-manim(i); }
+                                }
+                            }
+                            if m.relinkable: VerticalLayout {
+                                alignment: center;
+                                TextButton {
+                                    text: "Relink…";
+                                    tip: "Point this asset at another copy of the file (same streams, at least as long)";
+                                    primary: m.offline;
+                                    clicked => { MediaUi.relink(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

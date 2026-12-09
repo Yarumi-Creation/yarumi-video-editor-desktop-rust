@@ -1,0 +1,189 @@
+import { Theme, Hint } from "theme.slint";
+
+// Keyboard reach for the mouse-drawn controls below: Tab focuses them (a click does not, so the timeline
+// shortcuts keep the keyboard), Space or Enter activates; disabled controls are skipped. Other keys go on to the
+// shortcut handler.
+export component KeyActivation inherits FocusScope {
+    callback activated;
+    focus-on-click: false;
+    key-pressed(e) => {
+        if e.text == " " || e.text == Key.Return {
+            root.activated();
+            return accept;
+        }
+        reject
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> active;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    in property <length> icon-size: 16px;
+    callback clicked;
+    width: 26px;
+    height: 26px;
+    border-radius: 3px;
+    background: root.active ? Theme.accent-dim : (ta.has-hover && root.enabled ? Theme.raised : transparent);
+    border-width: root.active || fs.has-focus ? 1px : 0px;
+    border-color: fs.has-focus ? Theme.text : Theme.accent;
+    accessible-role: button;
+    accessible-label: root.tip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    Path {
+        width: root.icon-size;
+        height: root.icon-size;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: !root.enabled ? Theme.text-faint : (root.active ? Theme.text : (ta.has-hover ? Theme.text : Theme.text-dim));
+        stroke-width: 1.2px;
+        fill: root.filled ? self.stroke : transparent;
+    }
+    ta := TouchArea {
+        enabled: root.enabled || true; // keep hover for hints on disabled tools
+        clicked => { if root.enabled { root.clicked(); } }
+        changed has-hover => { Hint.text = self.has-hover ? root.tip : ""; }
+    }
+    fs := KeyActivation { enabled: root.enabled; activated => { root.clicked(); } }
+}
+
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <string> tip;
+    callback clicked;
+    height: 24px;
+    min-width: label.preferred-width + 16px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: fs.has-focus ? Theme.text : (root.primary && root.enabled ? Theme.accent : Theme.border);
+    background: !root.enabled ? transparent : (root.primary ? (ta.pressed ? Theme.accent-dim : (ta.has-hover ? Theme.accent : Theme.accent-dim)) : (ta.has-hover ? Theme.raised : Theme.panel-alt));
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        color: root.enabled ? Theme.text : Theme.text-faint;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { if root.enabled { root.clicked(); } }
+        changed has-hover => { Hint.text = self.has-hover ? root.tip : ""; }
+    }
+    fs := KeyActivation { enabled: root.enabled; activated => { root.clicked(); } }
+}
+
+// Small square toggle used in track headers.
+export component Toggle inherits Rectangle {
+    in property <string> icon;
+    in property <bool> on;
+    in property <color> on-color: Theme.accent;
+    in property <string> tip;
+    in property <string> letter;
+    callback toggled;
+    width: 20px;
+    height: 18px;
+    border-radius: 2px;
+    background: root.on ? root.on-color.with-alpha(0.28) : (ta.has-hover ? Theme.raised : transparent);
+    border-width: fs.has-focus ? 1px : 0px;
+    border-color: Theme.text;
+    accessible-role: checkbox;
+    accessible-checked: root.on;
+    accessible-label: root.tip;
+    accessible-action-default => { root.toggled(); }
+    if root.icon != "": Path {
+        width: 13px;
+        height: 13px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: root.on ? root.on-color : Theme.text-faint;
+        stroke-width: 1.2px;
+        fill: transparent;
+    }
+    if root.letter != "": Text {
+        text: root.letter;
+        font-size: 10px;
+        font-weight: 700;
+        color: root.on ? root.on-color : Theme.text-faint;
+    }
+    ta := TouchArea {
+        clicked => { root.toggled(); }
+        changed has-hover => { Hint.text = self.has-hover ? root.tip : ""; }
+    }
+    fs := KeyActivation { activated => { root.toggled(); } }
+}
+
+export component PanelHeader inherits Rectangle {
+    in property <string> title;
+    height: 24px;
+    background: Theme.panel-alt;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    Text {
+        x: 8px;
+        text: root.title;
+        color: Theme.text-dim;
+        font-size: Theme.fs-small;
+        font-weight: 600;
+        letter-spacing: 0.6px;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+export component Panel inherits Rectangle {
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+}
+
+// Honest placeholder for workspaces that are not built yet.
+export component NotImplemented inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    background: Theme.bg;
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
+        Text { text: "Not implemented yet"; color: Theme.accent; font-size: Theme.fs; horizontal-alignment: center; }
+        Text {
+            text: root.detail;
+            color: Theme.text-dim;
+            font-size: Theme.fs;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            max-width: 520px;
+        }
+        Text { text: "See DEVELOPMENT_STATUS.md for the current state of every feature."; color: Theme.text-faint; font-size: Theme.fs-small; horizontal-alignment: center; }
+    }
+}
+
+// Selectable option (one of a group), highlighted when `on`.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 24px;
+    min-width: label.preferred-width + 16px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: fs.has-focus ? Theme.text : (root.on ? Theme.accent : Theme.border);
+    background: root.on ? Theme.accent-dim : (ta.has-hover ? Theme.raised : Theme.panel-alt);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    label := Text { text: root.text; color: Theme.text; font-size: Theme.fs-small; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    fs := KeyActivation { activated => { root.clicked(); } }
+}

@@ -1,0 +1,960 @@
+use crate::anim::{Interp, Prop};
+use crate::edit::{self, Edge, EditError};
+use crate::model::{Clip, Marker, Sequence, TextStyle, TrackKind, Transition};
+use serde::{Deserialize, Serialize};
+use yarumi_core::{ClipId, TrackId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlaceMode {
+    /// Pushes later material to the right.
+    Insert,
+    /// Replaces material under the new clip.
+    Overwrite,
+}
+
+/// Largest boost or cut of a track EQ band, in dB.
+pub const EQ_RANGE_DB: f64 = 18.0;
+
+/// Typed, serializable edit command. Every change to a sequence goes through one of these.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)] // one command per user action; boxing the clip would only add noise
+pub enum EditCommand {
+    AddTrack {
+        kind: TrackKind,
+    },
+    RemoveTrack {
+        track: TrackId,
+    },
+    RenameTrack {
+        track: TrackId,
+        name: String,
+    },
+    /// Changes the frame size (even, 16–8192 per side). Clips keep their pixel offsets and are refitted.
+    SetSequenceSize {
+        width: u32,
+        height: u32,
+    },
+    RenameSequence {
+        name: String,
+    },
+    SetTrackFlags {
+        track: TrackId,
+        locked: Option<bool>,
+        hidden: Option<bool>,
+        muted: Option<bool>,
+        solo: Option<bool>,
+        targeted: Option<bool>,
+    },
+    /// Audio track fader (dB) and pan; `None` leaves a value unchanged.
+    SetTrackMix {
+        track: TrackId,
+        volume: Option<f64>,
+        pan: Option<f64>,
+    },
+    /// Audio track EQ gains in dB (low, mid, high), each clamped to ±`EQ_RANGE_DB`.
+    SetTrackEq {
+        track: TrackId,
+        eq: [f64; 3],
+    },
+    /// Audio track compressor, clamped to its ranges.
+    SetTrackComp {
+        track: TrackId,
+        comp: crate::Compressor,
+    },
+    /// Master peak limiter on or off.
+    SetLimiter {
+        on: bool,
+    },
+    /// Adds a bus named "Bus N".
+    AddBus,
+    /// Removes a bus; tracks routed to it go back to the master.
+    RemoveBus {
+        bus: TrackId,
+    },
+    /// Replaces a bus's name, fader, mute and compressor (clamped).
+    SetBus {
+        bus: crate::Bus,
+    },
+    /// Routes an audio track to a bus, or to the master with `None`.
+    SetTrackBus {
+        track: TrackId,
+        bus: Option<TrackId>,
+    },
+    /// Sets or removes an audio track's aux send (level clamped to −96..12 dB).
+    SetTrackSend {
+        track: TrackId,
+        send: Option<crate::AuxSend>,
+    },
+    Place {
+        track: TrackId,
+        clip: Clip,
+        mode: PlaceMode,
+    },
+    /// Several clips in one undo step (e.g. linked video + audio from one file).
+    PlaceMany {
+        items: Vec<(TrackId, Clip)>,
+        mode: PlaceMode,
+    },
+    Razor {
+        clip: ClipId,
+        at: i64,
+    },
+    RazorAll {
+        at: i64,
+    },
+    RazorTracks {
+        tracks: Vec<TrackId>,
+        at: i64,
+    },
+    Delete {
+        clips: Vec<ClipId>,
+        ripple: bool,
+    },
+    Move {
+        clip: ClipId,
+        track: TrackId,
+        start: i64,
+    },
+    Trim {
+        clip: ClipId,
+        edge: Edge,
+        delta: i64,
+        ripple: bool,
+    },
+    Roll {
+        clip: ClipId,
+        delta: i64,
+    },
+    Slip {
+        clip: ClipId,
+        delta: i64,
+    },
+    Slide {
+        clip: ClipId,
+        delta: i64,
+    },
+    SetClipEnabled {
+        clip: ClipId,
+        enabled: bool,
+    },
+    /// Sets a parameter at sequence frame `frame`: a keyframe if animated, else the constant value.
+    SetParam {
+        clip: ClipId,
+        prop: Prop,
+        frame: i64,
+        value: f64,
+    },
+    /// Turns keyframing on (keyframe at `frame`) or off (constant = value at `frame`).
+    SetAnimated {
+        clip: ClipId,
+        prop: Prop,
+        frame: i64,
+        on: bool,
+    },
+    RemoveKey {
+        clip: ClipId,
+        prop: Prop,
+        frame: i64,
+    },
+    SetInterp {
+        clip: ClipId,
+        prop: Prop,
+        frame: i64,
+        interp: Interp,
+    },
+    /// Moves a keyframe from sequence frame `from` to `to` (clamped to the clip).
+    MoveKey {
+        clip: ClipId,
+        prop: Prop,
+        from: i64,
+        to: i64,
+    },
+    /// Retimes a clip and its linked partners (speed 0.1–10). Slowing down lengthens the clips, which
+    /// must not run into the next clip on their track.
+    SetSpeed {
+        clip: ClipId,
+        speed: f64,
+    },
+    /// Reverse playback on or off for a clip and its linked partners (media clips only).
+    SetReversed {
+        clip: ClipId,
+        on: bool,
+    },
+    /// Frame blending on or off for each clip.
+    SetFrameBlend {
+        clips: Vec<ClipId>,
+        on: bool,
+    },
+    /// Filter-plugin effects of a clip (the whole list, in order).
+    SetEffects {
+        clip: ClipId,
+        effects: Vec<crate::PluginEffect>,
+    },
+    /// Replaces every parameter in one undo step (animation presets, keyframe graph edits).
+    SetParams {
+        clip: ClipId,
+        params: Box<crate::ClipParams>,
+    },
+    /// Restores every parameter to its default.
+    ResetParams {
+        clip: ClipId,
+    },
+    /// Text of a title clip.
+    SetText {
+        clip: ClipId,
+        text: String,
+    },
+    /// Text look of a title clip (size clamped to `TextStyle::SIZE_RANGE`).
+    SetTextStyle {
+        clip: ClipId,
+        style: TextStyle,
+    },
+    /// Input LUT of each clip; `None` removes it.
+    SetLut {
+        clips: Vec<ClipId>,
+        lut: Option<std::path::PathBuf>,
+    },
+    /// Tone curves of each clip.
+    SetCurves {
+        clips: Vec<ClipId>,
+        curves: crate::Curves,
+    },
+    /// Lift / gamma / gain wheels of each clip.
+    SetWheels {
+        clips: Vec<ClipId>,
+        wheels: crate::ColorWheels,
+    },
+    /// Chroma key of each clip; `None` removes it.
+    SetKey {
+        clips: Vec<ClipId>,
+        key: Option<crate::ChromaKey>,
+    },
+    /// Shape mask of each clip; `None` removes it.
+    SetMask {
+        clips: Vec<ClipId>,
+        mask: Option<crate::Mask>,
+    },
+    /// Multicam cut: from frame `at` on, the clip (split there, with its linked partners, unless `at` is
+    /// its start) shows `angle` of its nested sequence (`None` draws every track).
+    SetAngle {
+        clip: ClipId,
+        at: i64,
+        angle: Option<u8>,
+    },
+    /// Cross dissolve into each clip from the clip before it, in frames; 0 removes it.
+    SetDissolve {
+        clips: Vec<ClipId>,
+        frames: i64,
+    },
+    /// Sets the head transition's kind and length together (one undo step).
+    SetTransition {
+        clips: Vec<ClipId>,
+        kind: Transition,
+        frames: i64,
+    },
+    AddMarker {
+        frame: i64,
+        name: String,
+    },
+    SetInOut {
+        in_point: Option<i64>,
+        out_point: Option<i64>,
+    },
+    /// Removes everything between the In and Out points on unlocked tracks. Extract (`ripple`) also closes
+    /// the gap and clears the points; lift leaves the gap.
+    LiftRange {
+        ripple: bool,
+    },
+}
+
+impl EditCommand {
+    pub fn label(&self) -> &'static str {
+        use EditCommand::*;
+        match self {
+            AddTrack { .. } => "Add Track",
+            RemoveTrack { .. } => "Delete Track",
+            RenameTrack { .. } => "Rename Track",
+            RenameSequence { .. } => "Rename Sequence",
+            SetSequenceSize { .. } => "Sequence Size",
+            SetTrackFlags { .. } => "Track Settings",
+            SetTrackMix { .. } => "Track Mix",
+            SetTrackEq { .. } => "Track EQ",
+            SetTrackComp { .. } => "Track compressor",
+            SetLimiter { .. } => "Master limiter",
+            AddBus => "Add Bus",
+            RemoveBus { .. } => "Delete Bus",
+            SetBus { .. } => "Bus Mix",
+            SetTrackBus { .. } => "Track Routing",
+            SetTrackSend { .. } => "Aux Send",
+            Place {
+                mode: PlaceMode::Insert,
+                ..
+            }
+            | PlaceMany {
+                mode: PlaceMode::Insert,
+                ..
+            } => "Insert",
+            Place {
+                mode: PlaceMode::Overwrite,
+                ..
+            }
+            | PlaceMany {
+                mode: PlaceMode::Overwrite,
+                ..
+            } => "Overwrite",
+            Razor { .. } | RazorAll { .. } | RazorTracks { .. } => "Razor",
+            Delete { ripple: true, .. } => "Ripple Delete",
+            Delete { .. } => "Delete",
+            Move { .. } => "Move",
+            Trim { ripple: true, .. } => "Ripple Trim",
+            Trim { .. } => "Trim",
+            Roll { .. } => "Rolling Edit",
+            Slip { .. } => "Slip",
+            Slide { .. } => "Slide",
+            SetClipEnabled { .. } => "Enable Clip",
+            SetParam { prop, .. } => prop.label(),
+            SetAnimated { on: true, .. } => "Enable Keyframes",
+            SetAnimated { on: false, .. } => "Disable Keyframes",
+            RemoveKey { .. } => "Remove Keyframe",
+            MoveKey { .. } => "Move Keyframe",
+            SetInterp { .. } => "Keyframe Interpolation",
+            ResetParams { .. } => "Reset Parameters",
+            SetSpeed { .. } => "Speed",
+            SetReversed { on: true, .. } => "Reverse",
+            SetReversed { on: false, .. } => "Play Forward",
+            SetFrameBlend { on: true, .. } => "Frame Blending",
+            SetFrameBlend { on: false, .. } => "Frame Sampling",
+            SetEffects { .. } => "Plugin Effects",
+            SetParams { .. } => "Animation",
+            SetText { .. } => "Edit Title",
+            SetTextStyle { .. } => "Title Style",
+            SetLut { lut: None, .. } => "Remove LUT",
+            SetLut { .. } => "Apply LUT",
+            SetWheels { .. } => "Colour Wheels",
+            SetCurves { .. } => "Curves",
+            SetKey { key: None, .. } => "Remove Chroma Key",
+            SetKey { .. } => "Chroma Key",
+            SetMask { mask: None, .. } => "Remove Mask",
+            SetMask { .. } => "Mask",
+            SetAngle { .. } => "Switch Angle",
+            SetDissolve { frames: 0, .. } => "Remove Transition",
+            SetDissolve { .. } => "Transition Length",
+            SetTransition { kind, .. } => kind.name(),
+            AddMarker { .. } => "Add Marker",
+            SetInOut { .. } => "Set In/Out",
+            LiftRange { ripple: true } => "Extract",
+            LiftRange { ripple: false } => "Lift",
+        }
+    }
+
+    fn apply(&self, seq: &mut Sequence) -> Result<(), EditError> {
+        use EditCommand::*;
+        match self {
+            AddTrack { kind } => {
+                seq.push_track(*kind);
+            }
+            RemoveTrack { track } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                if seq.tracks[ti].locked {
+                    return Err(EditError::TrackLocked(seq.tracks[ti].name.clone()));
+                }
+                seq.tracks.remove(ti);
+            }
+            SetSequenceSize { width, height } => {
+                let ok = |v: u32| (16..=8192).contains(&v) && v.is_multiple_of(2);
+                if !ok(*width) || !ok(*height) {
+                    return Err(EditError::Invalid(format!(
+                        "{width}×{height}: each side must be even and between 16 and 8192"
+                    )));
+                }
+                if (seq.width, seq.height) == (*width, *height) {
+                    return Err(EditError::NoOp);
+                }
+                (seq.width, seq.height) = (*width, *height);
+            }
+            RenameSequence { name } => {
+                if seq.name == *name {
+                    return Err(EditError::NoOp);
+                }
+                seq.name = name.clone();
+            }
+            RenameTrack { track, name } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                seq.tracks[ti].name = name.clone();
+            }
+            SetTrackFlags {
+                track,
+                locked,
+                hidden,
+                muted,
+                solo,
+                targeted,
+            } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let kind = seq.tracks[ti].kind;
+                if targeted == &Some(true) {
+                    // One target per track kind, like source patching in a classic NLE.
+                    for t in seq.tracks.iter_mut().filter(|t| t.kind == kind) {
+                        t.targeted = false;
+                    }
+                }
+                let t = &mut seq.tracks[ti];
+                let set = |dst: &mut bool, v: &Option<bool>| {
+                    if let Some(v) = v {
+                        *dst = *v;
+                    }
+                };
+                set(&mut t.locked, locked);
+                set(&mut t.hidden, hidden);
+                set(&mut t.muted, muted);
+                set(&mut t.solo, solo);
+                set(&mut t.targeted, targeted);
+            }
+            SetTrackMix { track, volume, pan } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let t = &mut seq.tracks[ti];
+                let before = (t.volume, t.pan);
+                if let Some(v) = volume {
+                    t.volume = v.clamp(-96.0, 12.0);
+                }
+                if let Some(p) = pan {
+                    t.pan = p.clamp(-1.0, 1.0);
+                }
+                if (t.volume, t.pan) == before {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetTrackEq { track, eq } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let eq = eq.map(|g| {
+                    if g.is_finite() {
+                        g.clamp(-EQ_RANGE_DB, EQ_RANGE_DB)
+                    } else {
+                        0.0
+                    }
+                });
+                if seq.tracks[ti].eq == eq {
+                    return Err(EditError::NoOp);
+                }
+                seq.tracks[ti].eq = eq;
+            }
+            SetTrackComp { track, comp } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let comp = comp.clamped();
+                if seq.tracks[ti].comp == comp {
+                    return Err(EditError::NoOp);
+                }
+                seq.tracks[ti].comp = comp;
+            }
+            SetLimiter { on } => {
+                if seq.limiter == *on {
+                    return Err(EditError::NoOp);
+                }
+                seq.limiter = *on;
+            }
+            AddBus => {
+                let n = (1..)
+                    .find(|n| !seq.buses.iter().any(|b| b.name == format!("Bus {n}")))
+                    .expect("unbounded");
+                seq.buses.push(crate::Bus {
+                    id: TrackId::new(),
+                    name: format!("Bus {n}"),
+                    volume: 0.0,
+                    muted: false,
+                    comp: crate::Compressor::default(),
+                });
+            }
+            RemoveBus { bus } => {
+                let i = seq
+                    .buses
+                    .iter()
+                    .position(|b| b.id == *bus)
+                    .ok_or(EditError::TrackNotFound)?;
+                seq.buses.remove(i);
+                for t in &mut seq.tracks {
+                    if t.bus == Some(*bus) {
+                        t.bus = None;
+                    }
+                    if t.send.is_some_and(|s| s.bus == *bus) {
+                        t.send = None;
+                    }
+                }
+            }
+            SetBus { bus } => {
+                let b = seq
+                    .buses
+                    .iter_mut()
+                    .find(|b| b.id == bus.id)
+                    .ok_or(EditError::TrackNotFound)?;
+                let new = crate::Bus {
+                    volume: bus.volume.clamp(-96.0, 12.0),
+                    comp: bus.comp.clamped(),
+                    ..bus.clone()
+                };
+                if *b == new {
+                    return Err(EditError::NoOp);
+                }
+                *b = new;
+            }
+            SetTrackBus { track, bus } => {
+                if bus.is_some_and(|b| !seq.buses.iter().any(|x| x.id == b)) {
+                    return Err(EditError::TrackNotFound);
+                }
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let t = &mut seq.tracks[ti];
+                if t.kind != TrackKind::Audio || t.bus == *bus {
+                    return Err(EditError::NoOp);
+                }
+                t.bus = *bus;
+            }
+            SetTrackSend { track, send } => {
+                if send.is_some_and(|s| !seq.buses.iter().any(|x| x.id == s.bus)) {
+                    return Err(EditError::TrackNotFound);
+                }
+                let send = send.map(|s| crate::AuxSend {
+                    level: s.level.clamp(-96.0, 12.0),
+                    ..s
+                });
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let t = &mut seq.tracks[ti];
+                if t.kind != TrackKind::Audio || t.send == send {
+                    return Err(EditError::NoOp);
+                }
+                t.send = send;
+            }
+            Place { track, clip, mode } => edit::place(seq, *track, clip.clone(), *mode == PlaceMode::Insert)?,
+            PlaceMany { items, mode } => {
+                if items.is_empty() {
+                    return Err(EditError::NoOp);
+                }
+                for (track, clip) in items {
+                    edit::place(seq, *track, clip.clone(), *mode == PlaceMode::Insert)?;
+                }
+            }
+            Razor { clip, at } => edit::razor(seq, *clip, *at)?,
+            RazorAll { at } => edit::razor_tracks(seq, *at, None)?,
+            RazorTracks { tracks, at } => edit::razor_tracks(seq, *at, Some(tracks))?,
+            Delete { clips, ripple } => edit::delete(seq, clips, *ripple)?,
+            Move { clip, track, start } => {
+                edit::move_clip(seq, *clip, *track, *start)?;
+            }
+            Trim {
+                clip,
+                edge,
+                delta,
+                ripple,
+            } => {
+                edit::trim(seq, *clip, *edge, *delta, *ripple)?;
+            }
+            Roll { clip, delta } => {
+                edit::roll(seq, *clip, *delta)?;
+            }
+            Slip { clip, delta } => {
+                edit::slip(seq, *clip, *delta)?;
+            }
+            Slide { clip, delta } => {
+                edit::slide(seq, *clip, *delta)?;
+            }
+            SetClipEnabled { clip, enabled } => {
+                for id in seq.link_group(*clip) {
+                    let (ti, ci) = seq.find_clip(id).ok_or(EditError::ClipNotFound)?;
+                    seq.tracks[ti].clips[ci].enabled = *enabled;
+                }
+            }
+            SetParam {
+                clip,
+                prop,
+                frame,
+                value,
+            } => {
+                let c = clip_mut(seq, *clip)?;
+                let (lo, hi) = prop.range();
+                let f = c.source_frame(*frame);
+                c.edit_param(*prop, |p| p.set(f, value.clamp(lo, hi)));
+            }
+            SetAnimated { clip, prop, frame, on } => {
+                let c = clip_mut(seq, *clip)?;
+                let f = c.source_frame(*frame);
+                c.edit_param(*prop, |p| p.set_animated(f, *on));
+            }
+            RemoveKey { clip, prop, frame } => {
+                let c = clip_mut(seq, *clip)?;
+                let f = c.source_frame(*frame);
+                if !c.edit_param(*prop, |p| p.remove_key(f)) {
+                    return Err(EditError::NoOp);
+                }
+            }
+            MoveKey { clip, prop, from, to } => {
+                let c = clip_mut(seq, *clip)?;
+                let (f, t) = (c.source_frame(*from), c.source_frame((*to).clamp(c.start, c.end() - 1)));
+                if !c.edit_param(*prop, |p| p.move_key(f, t)) {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetInterp {
+                clip,
+                prop,
+                frame,
+                interp,
+            } => {
+                let c = clip_mut(seq, *clip)?;
+                let f = c.source_frame(*frame);
+                if !c.params.get_mut(*prop).set_interp(f, *interp) {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetSpeed { clip, speed } => {
+                if !speed.is_finite() || !(0.1..=10.0).contains(speed) {
+                    return Err(EditError::InvalidClip("speed must be between 10 % and 1000 %".into()));
+                }
+                let speed = (speed * 1000.0).round() / 1000.0;
+                let mut changed = false;
+                for id in seq.link_group(*clip) {
+                    let (ti, ci) = seq.find_clip(id).ok_or(EditError::ClipNotFound)?;
+                    if seq.tracks[ti].locked {
+                        return Err(EditError::TrackLocked(seq.tracks[ti].name.clone()));
+                    }
+                    let t = &mut seq.tracks[ti];
+                    changed |= t.clips[ci].speed != speed;
+                    t.clips[ci].set_speed(speed);
+                    let end = t.clips[ci].end();
+                    if t.clips.get(ci + 1).is_some_and(|n| n.start < end) {
+                        return Err(EditError::InvalidClip(format!(
+                            "no room on {} for the slower clip; make space after it first",
+                            t.name
+                        )));
+                    }
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetReversed { clip, on } => {
+                let mut changed = false;
+                for id in seq.link_group(*clip) {
+                    let (ti, ci) = seq.find_clip(id).ok_or(EditError::ClipNotFound)?;
+                    if seq.tracks[ti].locked {
+                        return Err(EditError::TrackLocked(seq.tracks[ti].name.clone()));
+                    }
+                    let c = &mut seq.tracks[ti].clips[ci];
+                    if c.source_len.is_none() {
+                        return Err(EditError::InvalidClip(format!(
+                            "{} has no end to play back from (stills and generated clips cannot be reversed)",
+                            c.name
+                        )));
+                    }
+                    changed |= c.set_reversed(*on);
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetFrameBlend { clips, on } => {
+                let mut changed = false;
+                for id in clips {
+                    let (ti, ci) = seq.find_clip(*id).ok_or(EditError::ClipNotFound)?;
+                    if seq.tracks[ti].locked {
+                        return Err(EditError::TrackLocked(seq.tracks[ti].name.clone()));
+                    }
+                    let c = &mut seq.tracks[ti].clips[ci];
+                    changed |= c.blend != *on;
+                    c.blend = *on;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetEffects { clip, effects } => {
+                let (ti, _) = seq.find_clip(*clip).ok_or(EditError::ClipNotFound)?;
+                if seq.tracks[ti].locked {
+                    return Err(EditError::TrackLocked(seq.tracks[ti].name.clone()));
+                }
+                let c = clip_mut(seq, *clip)?;
+                if c.effects == *effects {
+                    return Err(EditError::NoOp);
+                }
+                c.effects = effects.clone();
+            }
+            SetParams { clip, params } => {
+                let c = clip_mut(seq, *clip)?;
+                if c.params == **params {
+                    return Err(EditError::NoOp);
+                }
+                c.params = (**params).clone();
+            }
+            ResetParams { clip } => {
+                clip_mut(seq, *clip)?.params = Default::default();
+            }
+            SetText { clip, text } => {
+                let c = clip_mut(seq, *clip)?;
+                if c.text == *text {
+                    return Err(EditError::NoOp);
+                }
+                c.text = text.clone();
+            }
+            SetLut { clips, lut } => {
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.lut != *lut;
+                    c.lut = lut.clone();
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetCurves { clips, curves } => {
+                let curves = curves.clamped();
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.curves != curves;
+                    c.curves = curves.clone();
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetWheels { clips, wheels } => {
+                let wheels = wheels.clamped();
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.wheels != wheels;
+                    c.wheels = wheels;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetKey { clips, key } => {
+                let key = key.map(crate::ChromaKey::clamped);
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.key != key;
+                    c.key = key;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetMask { clips, mask } => {
+                let mask = mask.map(crate::Mask::clamped);
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.mask != mask;
+                    c.mask = mask;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetAngle { clip, at, angle } => {
+                let (ti, ci) = seq.find_clip(*clip).ok_or(EditError::ClipNotFound)?;
+                let c = &seq.tracks[ti].clips[ci];
+                if c.angle == *angle || !(c.start..c.end()).contains(at) {
+                    return Err(EditError::NoOp);
+                }
+                if *at > c.start {
+                    edit::razor(seq, *clip, *at)?;
+                }
+                let track = &mut seq.tracks[ti];
+                let c = track
+                    .clips
+                    .iter_mut()
+                    .find(|c| c.start == *at)
+                    .ok_or(EditError::ClipNotFound)?;
+                c.angle = *angle;
+            }
+            SetTextStyle { clip, style } => {
+                let (lo, hi) = TextStyle::SIZE_RANGE;
+                let style = TextStyle {
+                    size: style.size.clamp(lo, hi),
+                    ..style.clone()
+                };
+                let c = clip_mut(seq, *clip)?;
+                if c.style == style {
+                    return Err(EditError::NoOp);
+                }
+                c.style = style;
+            }
+            SetDissolve { clips, frames } => {
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.dissolve_in != (*frames).max(0);
+                    c.dissolve_in = (*frames).max(0);
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetTransition { clips, kind, frames } => {
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.dissolve_in != (*frames).max(0) || c.transition != *kind;
+                    c.dissolve_in = (*frames).max(0);
+                    c.transition = *kind;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            AddMarker { frame, name } => {
+                let pos = seq.markers.partition_point(|m| m.frame < *frame);
+                seq.markers.insert(
+                    pos,
+                    Marker {
+                        frame: *frame,
+                        name: name.clone(),
+                    },
+                );
+            }
+            SetInOut { in_point, out_point } => {
+                seq.in_point = *in_point;
+                seq.out_point = *out_point;
+            }
+            LiftRange { ripple } => {
+                let (Some(s), Some(e)) = (seq.in_point, seq.out_point) else {
+                    return Err(EditError::NoRange);
+                };
+                if e <= s {
+                    return Err(EditError::NoRange);
+                }
+                let mut changed = false;
+                for t in seq.tracks.iter_mut().filter(|t| !t.locked) {
+                    let before = t.clips.len();
+                    let touched = t.clips.iter().any(|c| c.start < e && c.end() > s);
+                    edit::clear_range(t, s, e);
+                    if *ripple {
+                        for c in t.clips.iter_mut().filter(|c| c.start >= e) {
+                            c.start -= e - s;
+                            changed = true;
+                        }
+                    }
+                    changed |= touched || t.clips.len() != before;
+                }
+                if *ripple {
+                    seq.in_point = None;
+                    seq.out_point = None;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+        }
+        // A speed ramp moves the media under the clip, so linked partners take the same ramp to stay in sync.
+        if let SetParam {
+            clip, prop: Prop::Ramp, ..
+        }
+        | SetAnimated {
+            clip, prop: Prop::Ramp, ..
+        }
+        | RemoveKey {
+            clip, prop: Prop::Ramp, ..
+        }
+        | MoveKey {
+            clip, prop: Prop::Ramp, ..
+        }
+        | SetInterp {
+            clip, prop: Prop::Ramp, ..
+        } = self
+        {
+            let ramp = clip_mut(seq, *clip)?.params.ramp.clone();
+            for id in seq.link_group(*clip) {
+                clip_mut(seq, id)?.params.ramp = ramp.clone();
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Entry {
+    label: &'static str,
+    state: Sequence,
+}
+
+/// Applies commands atomically and keeps undo/redo history.
+// shortcut: history stores whole-sequence snapshots; switch to per-track deltas if projects with very large clip counts make undo memory a problem.
+pub struct Editor {
+    sequence: Sequence,
+    undo: Vec<Entry>,
+    redo: Vec<Entry>,
+    limit: usize,
+    revision: u64,
+}
+
+impl Editor {
+    pub fn new(sequence: Sequence) -> Self {
+        Self {
+            sequence,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            limit: 500,
+            revision: 0,
+        }
+    }
+
+    pub fn sequence(&self) -> &Sequence {
+        &self.sequence
+    }
+
+    /// Increments on every change (including undo/redo); used for dirty tracking.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn execute(&mut self, cmd: EditCommand) -> Result<(), EditError> {
+        let mut work = self.sequence.clone();
+        cmd.apply(&mut work)?;
+        debug_assert_eq!(work.validate(), Ok(()), "{cmd:?}");
+        let before = std::mem::replace(&mut self.sequence, work);
+        self.undo.push(Entry {
+            label: cmd.label(),
+            state: before,
+        });
+        if self.undo.len() > self.limit {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.revision += 1;
+        Ok(())
+    }
+
+    pub fn undo_label(&self) -> Option<&'static str> {
+        self.undo.last().map(|e| e.label)
+    }
+    pub fn redo_label(&self) -> Option<&'static str> {
+        self.redo.last().map(|e| e.label)
+    }
+
+    pub fn undo(&mut self) -> Option<&'static str> {
+        let e = self.undo.pop()?;
+        let cur = std::mem::replace(&mut self.sequence, e.state);
+        self.redo.push(Entry {
+            label: e.label,
+            state: cur,
+        });
+        self.revision += 1;
+        Some(e.label)
+    }
+
+    pub fn redo(&mut self) -> Option<&'static str> {
+        let e = self.redo.pop()?;
+        let cur = std::mem::replace(&mut self.sequence, e.state);
+        self.undo.push(Entry {
+            label: e.label,
+            state: cur,
+        });
+        self.revision += 1;
+        Some(e.label)
+    }
+}
+
+fn clip_mut(seq: &mut Sequence, id: ClipId) -> Result<&mut crate::Clip, EditError> {
+    let (t, c) = seq.find_clip(id).ok_or(EditError::ClipNotFound)?;
+    Ok(&mut seq.tracks[t].clips[c])
+}

@@ -1,0 +1,111 @@
+# Changelog
+
+## Unreleased
+
+- Timeline import: Ctrl+I opens OpenTimelineIO (`.otio`) and CMX 3600 EDL (`.edl`) files as new sequences.
+- Animated GIF and numbered image-sequence output (`name_%04d.png`) from Export.
+- GPU effects: blur, sharpen, 3D LUTs, chroma key, colour wheels and curves run as WGSL compute passes in
+  the GPU compositor (6–15 ms per 1080p frame on an RX 6650 XT; see docs/BENCHMARKS.md).
+- Curved freeform masks and animated mask shapes (corner keyframes).
+- Multicam: sync 2–9 cameras by their sound and cut angles with keys 1–9, or click an angle in the
+  program monitor's "Angles" grid.
+- Local transcription with whisper.cpp: Subtitles "Transcribe selected clip…" (pick a ggml model once;
+  nothing is uploaded). Long subtitle and title lines now wrap.
+- Manim Studio: choose the Python interpreter or let "Set up Manim" create an environment; renders are
+  linked to their scene, and "Edit in Manim" re-renders a bin asset in place. The script editor colours
+  Python syntax.
+- Collect files: copy a project with its media and LUTs into one folder. Paths inside a project's folder
+  are now saved relative to it, so the folder can be moved.
+- Keyboard: Tab reaches buttons, chips and toggles (Space or Enter activates). Timeline clips are
+  focusable and named for screen readers.
+- Fixes: image-sequence export no longer leaves an empty `name_%04d.png` file; multicam no longer counts
+  empty tracks as angles; collected projects store `/` paths.
+- Security: filter plugins can no longer reach `selectivecolor`'s file option or hide names with quotes;
+  Collect files copies media and LUT files only. See docs/REVIEWS.md.
+- Windows setup program written in Rust (`crates/installer`): per-user install with progress, Start menu
+  and Settings → Apps entries, an uninstaller, and silent modes. GitHub Actions builds it and tests a real
+  install / uninstall on every packaging run (`.github/workflows/package.yml`); CI uses FFmpeg 9.1.
+- Packaging scripts for macOS (`scripts/package-macos.sh`) and Linux (`scripts/package-linux.sh`), not yet
+  run on those systems.
+
+- FFmpeg media backend: probe, frame-accurate video decode, resampled audio decode; import with
+  thumbnails and offline detection; linked video + audio placement.
+- Program monitor shows decoded frames through a background preview renderer (frame dropping, stats).
+- CPAL audio playback with lock-free mixing and the audio device as master clock at 1×.
+- Export workspace: encoder registry probed on the real machine (GPU encoders only when they open),
+  H.264/HEVC/AV1/VP9/ProRes/DNxHR/FFV1 and AAC/Opus/MP3/FLAC/PCM, progress, cancel (partial file removed).
+- Autosave every 60 s with crash recovery on the next start.
+- WGPU/WGSL compositor matched against the CPU reference renderer; preview and export report which one ran.
+- Clip position, scale, rotation, opacity and volume, editable in the Inspector (type or drag-scrub),
+  with keyframes that follow the source media through trims and razor cuts.
+- Brightness / contrast / saturation per clip (keyframable), on the GPU and CPU paths.
+- Audio workspace: track faders, balance, mute/solo, 3-band track EQ, per-track and master peak meters.
+- 3D LUTs (.cube) per clip from the Color workspace, applied before the grade.
+- Curves (master and per channel) in the Color workspace.
+- Lift / gamma / gain colour wheels in the Color workspace.
+- Chroma key per clip in the Color workspace (green / blue presets or any colour; tolerance, softness, spill suppression).
+- Sharpen (unsharp mask) clip parameter, keyframable, for media and titles.
+- Gaussian blur clip parameter (keyframable) for media and titles.
+- Color workspace scopes refresh when the workspace is opened.
+- Motion Graphics workspace: title font (installed families, searchable), bold, size, colour, alignment, keyframable transform, add title at playhead; `
+` in title text fields makes a line break.
+- Manim Studio: scene script editor, Manim detection through `YARUMI_PYTHON` / `python`, render as a separate process with live output and cancel, automatic import of each render as a new file.
+- Batch conversion in the File Converter: several inputs converted in turn into one folder, with per-file status and cancel.
+- WebVTT subtitle import and export next to SRT; exported MP4 / MOV / MKV / WebM files can carry the title clips as a soft subtitle track.
+- Track compressor (threshold, ratio, attack, release, makeup) and a master limiter (−1 dBFS) in the Audio workspace, in playback and export.
+- Remappable single-key shortcuts in Settings.
+- Animation presets in Motion Graphics: fade, slide, rise, pop and slow zoom on any video clip, from or to its own values, one undo step each.
+- Styled soft subtitles: MKV exports carry title clips as an ASS track with each title's font, size, colour and alignment.
+- Diagonal, Box and Barn Door wipe transitions.
+- Freeform (polygon) masks: add, move and remove corners with the Mask tool; feathered and keyframable through the mask box.
+- Docs: codec support, GPU support, Manim integration and File Converter references.
+- Timeline export to OpenTimelineIO (.otio) and CMX 3600 EDL (.edl) from the Export workspace.
+- Audio-only (.mp3, .m4a, .flac, .wav, .opus) and still-image (.png, .jpg, .webp, .bmp, .tif) output; the File Converter now takes audio files and still images.
+- Manim Studio starter templates: title card, lower third, function graph, counter.
+- Keyframe graph in the Inspector: drag keys in time and value, switch easing between linear, ease and hold.
+- Iris and Clock Wipe transitions (CPU and GPU).
+- Range tool (G) sets In/Out by dragging; Lift (;) and Extract (') remove that range.
+- Export queue: add several sequence exports and render them in order. Export presets (Web, Master, Archive, WebM).
+- Text tool (T) adds a title where you click; Pen tool (P) toggles opacity / volume keyframes on clips.
+- Per-user installer and uninstaller scripts in the Windows package; optional code signing in the packaging script (needs your certificate).
+- Filter plugins: JSON manifests that wrap allowlisted FFmpeg filters as clip effects with parameters; four built in, more from the plugins folder.
+- Resizable editing panels (drag the edges) with the sizes remembered, and named saved layouts in Settings.
+- HDR export: 10-bit BT.2020 PQ (HDR10) or HLG from 10-bit-capable encoders, including GPU HEVC through P010; the SDR edit is placed at the BT.2408 reference white.
+- Frame blending per clip (Inspector Blend frames): slow and ramped motion mixes the two nearest media frames.
+- Speed ramps: a keyframable Speed ramp % in the Inspector speeds up or slows down the media inside a clip; picture and sound follow, linked partners share it.
+- Rolling and slide edits now move linked audio/video partners together.
+- Reverse playback per clip (Inspector Direction); video and audio play the same source range backwards.
+- Clip speed 10–1000 % (Inspector, Rate stretch tool R); audio is resampled, so pitch follows the speed.
+- Duplicate and delete sequences (delete asks for a second click; refused for the last or a nested sequence).
+- Sequence nesting: put a sequence in the bin and place it in another (cycles refused), or "Nest" the selected clips into a new sequence; nested content is composited on the CPU (no GPU, no proxies), must share the outer sequence's frame rate, and its audio takes the outer track's EQ/compressor/bus in place of its own; outer-clip transitions and keyframes apply to video only.
+- `scripts/package-windows.ps1`: portable Windows test build with the FFmpeg DLLs (not a release; licences unsettled).
+- Several sequences per project, each with its own undo history.
+- Audio submix buses: route tracks to a bus with its own fader, mute, compressor and meter.
+- Switching sequences keeps each one's playhead, zoom and scroll.
+- Sequence frame size can be changed (field next to the sequence name; undoable).
+- Pen tool: drag a keyframe mark to move it, click it to remove it.
+- Mask tool (Shift+M): draw, move and resize a clip's mask directly on the program monitor.
+- Two-pass x264 export (Export workspace toggle).
+- Saved title looks in Motion Graphics (save by name, apply, delete; kept in the user's settings).
+- Shape layers: Add rectangle / Add ellipse in Motion Graphics (a violet matte with a mask).
+- Aux sends: each audio track can send a post-fader copy to a bus at its own level (Audio workspace, SEND column).
+- ASS / SSA subtitle import (each cue keeps its style's font, size, colour, bold and alignment), and .ass export that keeps each title's font, size, colour and alignment.
+- Rectangle and ellipse clip masks (feather, invert) in the Color workspace; they follow the clip's transform. Centre, size and feather are keyframable in the Inspector.
+- Wipe transitions (right, left, down, up) with a soft edge, on the GPU and CPU paths.
+- Vectorscope in the Color workspace.
+- Timeline box selection (Shift adds) and Ctrl+C / Ctrl+X / Ctrl+V for clips, keeping links between pasted clips.
+- Hardware video decoding (D3D11VA / DXVA2, VideoToolbox, VAAPI / CUDA) with automatic software fallback, byte-identical to software decoding; the program monitor shows which decoder produced each frame. `YARUMI_HWDEC=0` turns it off.
+- Preview proxies: make, cancel and delete 540p proxies per asset in the Media workspace; the preview reads them when "Use proxies in preview" is on, export never does.
+- Export uses a 2-second key frame interval by default.
+- Media workspace: every asset with stream details and usage, offline detection ("Check files") and validated relinking.
+- Subtitles workspace: cue list of the title clips (jump to a cue, edit its text) with SRT import and export.
+- Effects workspace: transition browser with Dip to Black and Dip to White (no handles needed; audio dips through silence) next to the built-in clip effects.
+- Color workspace: program monitor with luma waveform and RGB histogram from the preview frame, next to the grade parameters.
+- Keyframe markers on timeline clips; SRT export of title clips.
+- Titles: a Title generator in the bin; text edited per clip in the Inspector, rendered on GPU and CPU.
+- SRT import: Ctrl+I on a .srt places each cue as a title clip in the lower third of the top video track.
+- File Converter workspace: convert one video file with any usable encoder (same path as export).
+- Cross dissolve (Ctrl+D) with a constant-power audio crossfade, limited to the media available past the cut.
+
+- Initial workspace: core time model, timeline engine with undo/redo, project format v1, WGPU adapter
+  discovery, Slint editor shell with timeline, bin (colour mattes), program monitor, inspector, themes.

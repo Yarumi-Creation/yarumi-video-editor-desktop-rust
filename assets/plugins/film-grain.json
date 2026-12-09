@@ -1,0 +1,6 @@
+{
+  "name": "Film grain",
+  "description": "Luma and chroma noise (the grain pattern is the same on every frame)",
+  "filter": "noise=alls={strength}",
+  "params": [{ "id": "strength", "label": "Strength", "min": 0, "max": 100, "default": 18, "integer": true }]
+}

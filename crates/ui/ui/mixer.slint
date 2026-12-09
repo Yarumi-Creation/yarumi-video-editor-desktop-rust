@@ -1,0 +1,290 @@
+import { Theme, Hint } from "theme.slint";
+import { TextButton, PanelHeader, Panel, Chip } from "widgets.slint";
+import { Field } from "motion.slint";
+
+export struct MixRow {
+    name: string,
+    // Fader in dB and balance -1..1.
+    volume: float,
+    pan: float,
+    muted: bool,
+    solo: bool,
+    // Post-fader, post-pan peak of the track in dBFS (-60 = silent), with decay applied in Rust.
+    peak: float,
+    // EQ gains in dB: low shelf 200 Hz, mid peak 1 kHz, high shelf 5 kHz.
+    eq-low: float,
+    eq-mid: float,
+    eq-high: float,
+    // Compressor: threshold dB, ratio (1 = off), attack ms, release ms, makeup dB.
+    comp: [float],
+    // Tracks: where the track goes ("Master" or a bus name). Buses: "".
+    route: string,
+    // Tracks: the aux send's bus name ("" = no send) and level in dB.
+    send: string,
+    send-level: float,
+}
+
+// Audio workspace; driven from Rust (crates/app/src/app/mixer.rs).
+export global MixerUi {
+    in property <[MixRow]> rows;
+    // Master peak per channel in dBFS (-60 = silent), with decay applied in Rust.
+    in property <float> peak-l: -60;
+    in property <float> peak-r: -60;
+    in property <string> device;
+    callback set-volume(int, float);
+    callback set-pan(int, float);
+    callback toggle(int, string);
+    // Row, band (0 low, 1 mid, 2 high), gain in dB.
+    callback set-eq(int, int, float);
+    // Row, compressor field (index into MixRow.comp), value.
+    callback set-comp(int, int, float);
+    in property <bool> limiter;
+    callback set-limiter(bool);
+    // Submix buses (pan, solo and EQ unused).
+    in property <[MixRow]> buses;
+    callback add-bus();
+    callback remove-bus(int);
+    callback set-bus-volume(int, float);
+    callback toggle-bus-mute(int);
+    callback set-bus-comp(int, int, float);
+    // Sends track row `i` to the next destination: master → bus 1 → … → master.
+    callback cycle-route(int);
+    // Aux send of track row `i`: none → bus 1 → … → none; and its level in dB.
+    callback cycle-send(int);
+    callback set-send-level(int, float);
+}
+
+// Horizontal slider: shows a live value while dragging and reports it once on release (one undo step).
+component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <float> centre;
+    in property <string> label;
+    in property <string> tip;
+    callback committed(float);
+    property <float> live: ta.pressed ? clamp(root.minimum + ta.mouse-x / root.width * (root.maximum - root.minimum), root.minimum, root.maximum) : root.value;
+    height: 18px;
+    border-radius: 3px;
+    background: Theme.panel-alt;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.live;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    Rectangle {
+        x: min(root.width * (root.centre - root.minimum) / (root.maximum - root.minimum), root.width * (root.live - root.minimum) / (root.maximum - root.minimum));
+        width: abs(root.width * (root.live - root.centre) / (root.maximum - root.minimum));
+        border-radius: 3px;
+        background: Theme.accent.with-alpha(0.6);
+    }
+    Rectangle {
+        x: root.width * (root.live - root.minimum) / (root.maximum - root.minimum) - 1px;
+        width: 2px;
+        background: Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: ew-resize;
+        changed has-hover => { Hint.text = self.has-hover ? root.tip : ""; }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.committed(clamp(root.minimum + self.mouse-x / root.width * (root.maximum - root.minimum), root.minimum, root.maximum));
+            }
+        }
+        double-clicked => { root.committed(root.centre); }
+    }
+}
+
+component Toggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <string> tip;
+    callback clicked;
+    width: 22px;
+    height: 18px;
+    border-radius: 3px;
+    background: root.on ? Theme.accent : (ta.has-hover ? Theme.raised : Theme.panel-alt);
+    accessible-role: checkbox;
+    accessible-checked: root.on;
+    accessible-label: root.tip;
+    Text { text: root.text; color: Theme.text; font-size: 10px; font-weight: 600; }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        changed has-hover => { Hint.text = self.has-hover ? root.tip : ""; }
+    }
+}
+
+component Meter inherits Rectangle {
+    in property <float> db;
+    height: 10px;
+    border-radius: 2px;
+    background: Theme.panel-alt;
+    Rectangle {
+        x: 0px;
+        width: parent.width * clamp((root.db + 60) / 60, 0, 1);
+        border-radius: 2px;
+        background: root.db > -1 ? Theme.danger : (root.db > -12 ? #e0a028 : Theme.accent);
+    }
+}
+
+// One mixer row: a track, or a bus when `bus` is set (no solo, pan, EQ or routing).
+component Strip inherits HorizontalLayout {
+    in property <MixRow> r;
+    in property <bool> bus;
+    callback mute;
+    callback solo;
+    callback volume(float);
+    callback pan(float);
+    callback eq(int, float);
+    callback comp(int, float);
+    callback route;
+    callback send;
+    callback send-level(float);
+    callback remove;
+    callback done;
+    spacing: 10px;
+    height: 22px;
+    Text { text: root.r.name; width: 120px; color: root.bus ? Theme.accent : Theme.text; font-size: Theme.fs; vertical-alignment: center; overflow: elide; }
+    HorizontalLayout {
+        width: 50px;
+        spacing: 4px;
+        Toggle { y: 2px; text: "M"; on: root.r.muted; tip: "Mute " + root.r.name; clicked => { root.mute(); } }
+        if !root.bus: Toggle { y: 2px; text: "S"; on: root.r.solo; tip: "Solo " + root.r.name; clicked => { root.solo(); } }
+    }
+    Meter { y: 6px; width: 90px; db: root.r.peak; accessible-role: progress-indicator; accessible-label: root.r.name + " level"; accessible-value: root.r.peak <= -60 ? "silent" : root.r.peak.to-fixed(1) + " dBFS"; }
+    Slider {
+        y: 2px;
+        horizontal-stretch: 2;
+        value: root.r.volume;
+        minimum: -60;
+        maximum: 12;
+        centre: 0;
+        label: root.r.name + " volume";
+        tip: root.bus ? "Drag to set the bus volume; double-click for 0 dB" : "Drag to set the track volume; double-click for 0 dB";
+        committed(v) => { root.volume(v); }
+    }
+    Text { text: (root.r.volume <= -60 ? "−∞" : root.r.volume.to-fixed(1)) + " dB"; width: 64px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+    if !root.bus: Slider {
+        y: 2px;
+        horizontal-stretch: 1;
+        value: root.r.pan;
+        minimum: -1;
+        maximum: 1;
+        centre: 0;
+        label: root.r.name + " pan";
+        tip: "Drag to set the balance; double-click to centre";
+        committed(v) => { root.pan(v); }
+    }
+    if !root.bus: Text {
+        text: abs(root.r.pan) < 0.005 ? "C" : (root.r.pan < 0 ? "L" : "R") + round(abs(root.r.pan) * 100);
+        width: 40px;
+        color: Theme.text-dim;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+    }
+    if root.bus: Rectangle { horizontal-stretch: 1; }
+    if root.bus: Rectangle { width: 40px; }
+    if !root.bus: HorizontalLayout {
+        width: 150px;
+        spacing: 5px;
+        Field { value: root.r.eq-low.to-fixed(1); label: root.r.name + " EQ low shelf (200 Hz) in dB"; accepted(t) => { root.eq(0, t.to-float()); } done => { root.done(); } }
+        Field { value: root.r.eq-mid.to-fixed(1); label: root.r.name + " EQ mid (1 kHz) in dB"; accepted(t) => { root.eq(1, t.to-float()); } done => { root.done(); } }
+        Field { value: root.r.eq-high.to-fixed(1); label: root.r.name + " EQ high shelf (5 kHz) in dB"; accepted(t) => { root.eq(2, t.to-float()); } done => { root.done(); } }
+    }
+    if root.bus: HorizontalLayout {
+        width: 150px;
+        alignment: start;
+        TextButton { text: "Delete bus"; tip: "Removes the bus; its tracks go back to the master"; clicked => { root.remove(); } }
+    }
+    HorizontalLayout {
+        width: 270px;
+        spacing: 5px;
+        Field { value: root.r.comp[0].to-fixed(1); label: root.r.name + " compressor threshold in dB (−60 to 0)"; accepted(t) => { root.comp(0, t.to-float()); } done => { root.done(); } }
+        Field { value: root.r.comp[1] <= 1 ? "off" : root.r.comp[1].to-fixed(1) + ":1"; label: root.r.name + " compressor ratio (1 = off, up to 20)"; accepted(t) => { root.comp(1, t.to-float()); } done => { root.done(); } }
+        Field { value: root.r.comp[2].to-fixed(1); label: root.r.name + " compressor attack in ms"; accepted(t) => { root.comp(2, t.to-float()); } done => { root.done(); } }
+        Field { value: root.r.comp[3].round(); label: root.r.name + " compressor release in ms"; accepted(t) => { root.comp(3, t.to-float()); } done => { root.done(); } }
+        Field { value: root.r.comp[4].to-fixed(1); label: root.r.name + " compressor makeup gain in dB"; accepted(t) => { root.comp(4, t.to-float()); } done => { root.done(); } }
+    }
+    HorizontalLayout {
+        width: 80px;
+        alignment: start;
+        if !root.bus: Chip { text: root.r.route; on: root.r.route != "Master"; clicked => { root.route(); } }
+    }
+    HorizontalLayout {
+        width: 130px;
+        spacing: 5px;
+        alignment: start;
+        if !root.bus: Chip { text: root.r.send == "" ? "No send" : root.r.send; on: root.r.send != ""; clicked => { root.send(); } }
+        if !root.bus && root.r.send != "": Field {
+            width: 48px;
+            value: root.r.send-level <= -60 ? "−∞" : root.r.send-level.to-fixed(1);
+            label: root.r.name + " send level to " + root.r.send + " in dB";
+            accepted(t) => { root.send-level(t.to-float()); }
+            done => { root.done(); }
+        }
+    }
+}
+
+export component MixerWorkspace inherits Panel {
+    // Typing finished: hand keyboard focus back to the shortcuts.
+    callback done;
+    VerticalLayout {
+        PanelHeader { title: "AUDIO MIXER"; }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "TRACK"; width: 120px; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+                Text { text: ""; width: 50px; }
+                Text { text: "LEVEL"; width: 90px; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+                Text { text: "VOLUME"; horizontal-stretch: 2; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+                Text { text: ""; width: 64px; }
+                Text { text: "PAN"; horizontal-stretch: 1; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+                Text { text: ""; width: 40px; }
+                Text { text: "EQ dB  LOW · MID · HIGH"; width: 150px; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+                Text { text: "COMP  THR dB · RATIO · ATK ms · REL ms · GAIN dB"; width: 270px; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; overflow: elide; }
+                Text { text: "OUTPUT"; width: 80px; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+                Text { text: "SEND · dB"; width: 130px; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+            }
+            for r[i] in MixerUi.rows: Strip {
+                r: r;
+                mute => { MixerUi.toggle(i, "mute"); }
+                solo => { MixerUi.toggle(i, "solo"); }
+                volume(v) => { MixerUi.set-volume(i, v); }
+                pan(v) => { MixerUi.set-pan(i, v); }
+                eq(b, v) => { MixerUi.set-eq(i, b, v); }
+                comp(f, v) => { MixerUi.set-comp(i, f, v); }
+                route => { MixerUi.cycle-route(i); }
+                send => { MixerUi.cycle-send(i); }
+                send-level(v) => { MixerUi.set-send-level(i, v); }
+                done => { root.done(); }
+            }
+            if MixerUi.rows.length == 0: Text { text: "The sequence has no audio tracks."; color: Theme.text-faint; font-size: Theme.fs; }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "BUSES — click a track's OUTPUT to send it to the next bus"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                TextButton { text: "Add bus"; tip: "Adds a submix bus with its own fader, mute, compressor and meter"; clicked => { MixerUi.add-bus(); } }
+            }
+            for r[i] in MixerUi.buses: Strip {
+                r: r;
+                bus: true;
+                mute => { MixerUi.toggle-bus-mute(i); }
+                volume(v) => { MixerUi.set-bus-volume(i, v); }
+                comp(f, v) => { MixerUi.set-bus-comp(i, f, v); }
+                remove => { MixerUi.remove-bus(i); }
+                done => { root.done(); }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "MASTER (peak of what the device plays) — " + MixerUi.device; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                Chip { text: "Limiter −1 dBFS"; on: MixerUi.limiter; clicked => { MixerUi.set-limiter(!MixerUi.limiter); } }
+            }
+            HorizontalLayout { spacing: 8px; Text { text: "L"; width: 12px; color: Theme.text-dim; font-size: Theme.fs; } Meter { db: MixerUi.peak-l; } Text { text: MixerUi.peak-l <= -60 ? "−∞" : MixerUi.peak-l.to-fixed(1); width: 40px; color: Theme.text-dim; font-size: Theme.fs; } }
+            HorizontalLayout { spacing: 8px; Text { text: "R"; width: 12px; color: Theme.text-dim; font-size: Theme.fs; } Meter { db: MixerUi.peak-r; } Text { text: MixerUi.peak-r <= -60 ? "−∞" : MixerUi.peak-r.to-fixed(1); width: 40px; color: Theme.text-dim; font-size: Theme.fs; } }
+            Text { text: "Track levels are post-fader, post-pan, post-EQ and post-compressor; a bus sums its tracks, then applies its compressor and fader, and its level is measured after that. The master is hard-clipped at ±1 unless the limiter is on (instant attack, 50 ms release, ceiling −1 dBFS). Compressor: hard knee, peak detection linked across channels; a ratio of 1 is off. EQ: low shelf 200 Hz, mid 1 kHz (Q 0.7), high shelf 5 kHz, ±18 dB. Volume below −60 dB on the fader is silence. Changes apply to playback and export and can be undone."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+        }
+    }
+}

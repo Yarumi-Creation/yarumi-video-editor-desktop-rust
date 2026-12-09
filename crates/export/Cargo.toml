@@ -1,0 +1,21 @@
+[package]
+name = "yarumi-export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+yarumi-core.workspace = true
+yarumi-timeline.workspace = true
+yarumi-project.workspace = true
+yarumi-media.workspace = true
+yarumi-compositor.workspace = true
+yarumi-audio.workspace = true
+ffmpeg-next.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

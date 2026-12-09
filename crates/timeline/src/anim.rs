@@ -1,0 +1,400 @@
+//! Animatable clip parameters. Keyframes are stored in *source* frames (sequence-rate frames from the
+//! start of the media), so they stay attached to the content when a clip is trimmed, slipped or split.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Interp {
+    #[default]
+    Linear,
+    /// Holds the value until the next keyframe.
+    Hold,
+    /// Smoothstep ease in and out.
+    Ease,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Key {
+    pub frame: i64,
+    pub value: f64,
+    /// Interpolation from this key to the next.
+    pub interp: Interp,
+}
+
+/// A value that is either constant or keyframed (when `keys` is non-empty, `value` is unused).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Param {
+    pub value: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<Key>,
+}
+
+impl Param {
+    pub const fn constant(value: f64) -> Self {
+        Self {
+            value,
+            keys: Vec::new(),
+        }
+    }
+
+    /// Not keyframed (the constant itself is kept elsewhere, as for mask parameters).
+    pub fn is_still(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// The speed ramp at its default: no keys and 100 %.
+    pub fn is_unramped(&self) -> bool {
+        self.keys.is_empty() && self.value == 100.0
+    }
+
+    pub fn animated(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// Value at source frame `f`.
+    pub fn at(&self, f: i64) -> f64 {
+        let k = &self.keys;
+        let Some(first) = k.first() else { return self.value };
+        if f <= first.frame {
+            return first.value;
+        }
+        let i = k.partition_point(|key| key.frame <= f);
+        let Some(next) = k.get(i) else { return k[i - 1].value };
+        let prev = k[i - 1];
+        let t = (f - prev.frame) as f64 / (next.frame - prev.frame) as f64;
+        let t = match prev.interp {
+            Interp::Linear => t,
+            Interp::Hold => 0.0,
+            Interp::Ease => t * t * (3.0 - 2.0 * t),
+        };
+        prev.value + (next.value - prev.value) * t
+    }
+
+    /// Sets the value at `f`: a keyframe when animated, otherwise the constant.
+    pub fn set(&mut self, f: i64, value: f64) {
+        if !self.animated() {
+            self.value = value;
+            return;
+        }
+        match self.keys.binary_search_by_key(&f, |k| k.frame) {
+            Ok(i) => self.keys[i].value = value,
+            Err(i) => self.keys.insert(
+                i,
+                Key {
+                    frame: f,
+                    value,
+                    interp: Interp::Linear,
+                },
+            ),
+        }
+    }
+
+    /// Turns animation on (first keyframe at `f` holding the current value) or off (constant = value at `f`).
+    pub fn set_animated(&mut self, f: i64, on: bool) {
+        let v = self.at(f);
+        if on && !self.animated() {
+            self.keys.push(Key {
+                frame: f,
+                value: v,
+                interp: Interp::Linear,
+            });
+        } else if !on {
+            self.keys.clear();
+            self.value = v;
+        }
+    }
+
+    /// Removes the keyframe at `f`; removing the last one makes the parameter constant at that value.
+    /// Moves the key at `from` to `to`, keeping its value and interpolation; false when there is no key
+    /// at `from` or another key already sits at `to`.
+    pub fn move_key(&mut self, from: i64, to: i64) -> bool {
+        if from == to || self.keys.iter().any(|k| k.frame == to) {
+            return false;
+        }
+        let Ok(i) = self.keys.binary_search_by_key(&from, |k| k.frame) else {
+            return false;
+        };
+        let k = self.keys.remove(i);
+        let j = self.keys.partition_point(|k| k.frame < to);
+        self.keys.insert(j, Key { frame: to, ..k });
+        true
+    }
+
+    pub fn remove_key(&mut self, f: i64) -> bool {
+        let Ok(i) = self.keys.binary_search_by_key(&f, |k| k.frame) else {
+            return false;
+        };
+        let k = self.keys.remove(i);
+        if self.keys.is_empty() {
+            self.value = k.value;
+        }
+        true
+    }
+
+    pub fn set_interp(&mut self, f: i64, interp: Interp) -> bool {
+        match self.keys.binary_search_by_key(&f, |k| k.frame) {
+            Ok(i) => {
+                self.keys[i].interp = interp;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Prop {
+    /// Horizontal offset from the frame centre, in sequence pixels.
+    PosX,
+    PosY,
+    /// Percent of the fitted size.
+    Scale,
+    /// Degrees, clockwise.
+    Rotation,
+    /// Percent.
+    Opacity,
+    /// Audio gain in dB.
+    Volume,
+    /// Percent added to every channel (-100..100).
+    Brightness,
+    /// Percent; 100 = unchanged.
+    Contrast,
+    /// Percent; 0 = greyscale, 100 = unchanged.
+    Saturation,
+    /// Gaussian blur radius in sequence pixels (≈ 3 sigma); 0 = sharp.
+    Blur,
+    /// Unsharp-mask amount in percent (0 = off, 100 = edges overshoot by their full contrast).
+    Sharpen,
+    /// Shape mask centre, size and feather, in percent of the clip frame (see `Mask`).
+    MaskX,
+    MaskY,
+    MaskWidth,
+    MaskHeight,
+    MaskFeather,
+    /// Speed ramp multiplier in percent of the clip speed (100 = unchanged). Keyframed, it speeds up or
+    /// slows down the media inside the clip without changing the clip's length.
+    Ramp,
+}
+
+impl Prop {
+    pub const VIDEO: [Prop; 10] = [
+        Prop::PosX,
+        Prop::PosY,
+        Prop::Scale,
+        Prop::Rotation,
+        Prop::Opacity,
+        Prop::Brightness,
+        Prop::Contrast,
+        Prop::Saturation,
+        Prop::Blur,
+        Prop::Sharpen,
+    ];
+
+    /// Shape mask parameters; shown and used only while the clip has a mask.
+    pub const MASK: [Prop; 5] = [
+        Prop::MaskX,
+        Prop::MaskY,
+        Prop::MaskWidth,
+        Prop::MaskHeight,
+        Prop::MaskFeather,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Prop::PosX => "Position X",
+            Prop::PosY => "Position Y",
+            Prop::Scale => "Scale",
+            Prop::Rotation => "Rotation",
+            Prop::Opacity => "Opacity",
+            Prop::Volume => "Volume",
+            Prop::Brightness => "Brightness",
+            Prop::Contrast => "Contrast",
+            Prop::Saturation => "Saturation",
+            Prop::Blur => "Blur",
+            Prop::Sharpen => "Sharpen",
+            Prop::MaskX => "Mask X",
+            Prop::MaskY => "Mask Y",
+            Prop::MaskWidth => "Mask width",
+            Prop::MaskHeight => "Mask height",
+            Prop::MaskFeather => "Mask feather",
+            Prop::Ramp => "Speed ramp",
+        }
+    }
+
+    /// Allowed range, used to clamp edits.
+    pub fn range(self) -> (f64, f64) {
+        match self {
+            Prop::PosX | Prop::PosY => (-100_000.0, 100_000.0),
+            Prop::Scale => (0.0, 10_000.0),
+            Prop::Rotation => (-36_000.0, 36_000.0),
+            Prop::Opacity => (0.0, 100.0),
+            Prop::Volume => (-96.0, 24.0),
+            Prop::Brightness => (-100.0, 100.0),
+            Prop::Contrast | Prop::Saturation => (0.0, 400.0),
+            Prop::Blur => (0.0, 500.0),
+            Prop::Sharpen => (0.0, 500.0),
+            Prop::MaskX | Prop::MaskY => (0.0, 100.0),
+            Prop::MaskWidth | Prop::MaskHeight => (0.0, 200.0),
+            Prop::MaskFeather => (0.0, 50.0),
+            Prop::Ramp => (10.0, 1000.0),
+        }
+    }
+}
+
+/// Per-clip parameters. Defaults are the identity transform at full opacity and 0 dB.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipParams {
+    pub pos_x: Param,
+    pub pos_y: Param,
+    pub scale: Param,
+    pub rotation: Param,
+    pub opacity: Param,
+    pub volume: Param,
+    pub brightness: Param,
+    pub contrast: Param,
+    pub saturation: Param,
+    pub blur: Param,
+    pub sharpen: Param,
+    // Keyframes of the shape mask; while one is not keyframed its value lives in `Clip::mask`.
+    #[serde(skip_serializing_if = "Param::is_still")]
+    pub mask_x: Param,
+    #[serde(skip_serializing_if = "Param::is_still")]
+    pub mask_y: Param,
+    #[serde(skip_serializing_if = "Param::is_still")]
+    pub mask_width: Param,
+    #[serde(skip_serializing_if = "Param::is_still")]
+    pub mask_height: Param,
+    #[serde(skip_serializing_if = "Param::is_still")]
+    pub mask_feather: Param,
+    #[serde(skip_serializing_if = "Param::is_unramped")]
+    pub ramp: Param,
+    /// Keyframes of a freeform mask's shape, sorted by frame (see `crate::shape_at`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shape: Vec<crate::ShapeKey>,
+}
+
+impl Default for ClipParams {
+    fn default() -> Self {
+        Self {
+            pos_x: Param::constant(0.0),
+            pos_y: Param::constant(0.0),
+            scale: Param::constant(100.0),
+            rotation: Param::constant(0.0),
+            opacity: Param::constant(100.0),
+            volume: Param::constant(0.0),
+            brightness: Param::constant(0.0),
+            contrast: Param::constant(100.0),
+            saturation: Param::constant(100.0),
+            blur: Param::constant(0.0),
+            sharpen: Param::constant(0.0),
+            mask_x: Param::constant(50.0),
+            mask_y: Param::constant(50.0),
+            mask_width: Param::constant(60.0),
+            mask_height: Param::constant(60.0),
+            mask_feather: Param::constant(2.0),
+            ramp: Param::constant(100.0),
+            shape: Vec::new(),
+        }
+    }
+}
+
+impl ClipParams {
+    pub fn get(&self, p: Prop) -> &Param {
+        match p {
+            Prop::PosX => &self.pos_x,
+            Prop::PosY => &self.pos_y,
+            Prop::Scale => &self.scale,
+            Prop::Rotation => &self.rotation,
+            Prop::Opacity => &self.opacity,
+            Prop::Volume => &self.volume,
+            Prop::Brightness => &self.brightness,
+            Prop::Contrast => &self.contrast,
+            Prop::Saturation => &self.saturation,
+            Prop::Blur => &self.blur,
+            Prop::Sharpen => &self.sharpen,
+            Prop::MaskX => &self.mask_x,
+            Prop::MaskY => &self.mask_y,
+            Prop::MaskWidth => &self.mask_width,
+            Prop::MaskHeight => &self.mask_height,
+            Prop::MaskFeather => &self.mask_feather,
+            Prop::Ramp => &self.ramp,
+        }
+    }
+
+    pub fn get_mut(&mut self, p: Prop) -> &mut Param {
+        match p {
+            Prop::PosX => &mut self.pos_x,
+            Prop::PosY => &mut self.pos_y,
+            Prop::Scale => &mut self.scale,
+            Prop::Rotation => &mut self.rotation,
+            Prop::Opacity => &mut self.opacity,
+            Prop::Volume => &mut self.volume,
+            Prop::Brightness => &mut self.brightness,
+            Prop::Contrast => &mut self.contrast,
+            Prop::Saturation => &mut self.saturation,
+            Prop::Blur => &mut self.blur,
+            Prop::Sharpen => &mut self.sharpen,
+            Prop::MaskX => &mut self.mask_x,
+            Prop::MaskY => &mut self.mask_y,
+            Prop::MaskWidth => &mut self.mask_width,
+            Prop::MaskHeight => &mut self.mask_height,
+            Prop::MaskFeather => &mut self.mask_feather,
+            Prop::Ramp => &mut self.ramp,
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// Every parameter, video and audio.
+    pub fn all(&self) -> impl Iterator<Item = &Param> {
+        Prop::VIDEO
+            .into_iter()
+            .chain([Prop::Volume, Prop::Ramp])
+            .chain(Prop::MASK)
+            .map(|p| self.get(p))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interpolates_and_holds() {
+        let mut p = Param::constant(5.0);
+        assert_eq!(p.at(100), 5.0);
+        p.set_animated(0, true);
+        p.set(10, 15.0);
+        assert_eq!(p.at(-5), 5.0);
+        assert_eq!(p.at(5), 10.0);
+        assert_eq!(p.at(50), 15.0);
+        p.set_interp(0, Interp::Hold);
+        assert_eq!(p.at(9), 5.0);
+        p.set_interp(0, Interp::Ease);
+        assert!((p.at(2) - 5.0 - 10.0 * 0.104).abs() < 1e-9);
+        assert_eq!(p.at(5), 10.0);
+    }
+
+    #[test]
+    fn toggling_animation_keeps_the_current_value() {
+        let mut p = Param::constant(1.0);
+        p.set_animated(0, true);
+        p.set(20, 3.0);
+        p.set_animated(10, false);
+        assert_eq!(p, Param::constant(2.0));
+        p.set_animated(0, true);
+        assert!(p.remove_key(0));
+        assert_eq!(p, Param::constant(2.0));
+    }
+
+    #[test]
+    fn old_projects_without_params_load_with_defaults() {
+        let p: ClipParams = serde_json::from_str("{}").unwrap();
+        assert!(p.is_default());
+        let json = serde_json::to_string(&ClipParams::default()).unwrap();
+        assert!(!json.contains("keys"), "constant params stay compact: {json}");
+    }
+}

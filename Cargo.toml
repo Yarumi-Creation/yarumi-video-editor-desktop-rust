@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+repository = "https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust"
+rust-version = "1.89"
+
+[workspace.dependencies]
+yarumi-core = { path = "crates/core" }
+yarumi-timeline = { path = "crates/timeline" }
+yarumi-project = { path = "crates/project" }
+yarumi-media = { path = "crates/media" }
+yarumi-gpu = { path = "crates/gpu" }
+yarumi-compositor = { path = "crates/compositor" }
+yarumi-audio = { path = "crates/audio" }
+yarumi-export = { path = "crates/export" }
+yarumi-ui = { path = "crates/ui" }
+yarumi-transcribe = { path = "crates/transcribe" }
+
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+# Slint 1.19 can share GPU resources with wgpu 29/30 only (feature unstable-wgpu-30); keep wgpu on 30.
+wgpu = "30"
+slint = "1.19.1"
+slint-build = "1.19.1"
+rfd = "0.18.0"
+pollster = "0.4"
+# Already built for Slint's text stack; used to rasterize titles.
+ab_glyph = "0.2"
+fontdb = "0.24"
+ffmpeg-next = "9.1.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Pixel loops are unusably slow unoptimized; keep debug builds interactive.
+[profile.dev.package.yarumi-compositor]
+opt-level = 3

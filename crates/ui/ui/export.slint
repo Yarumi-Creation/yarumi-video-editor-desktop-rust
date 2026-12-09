@@ -1,0 +1,355 @@
+import { Theme, Hint } from "theme.slint";
+import { TextButton, PanelHeader, Panel } from "widgets.slint";
+
+export struct OptionRow {
+    label: string,
+    detail: string,
+    enabled: bool,
+    badge: string,
+}
+
+// State and actions of the Export workspace; driven from Rust (crates/app/src/app/export.rs).
+export global ExportUi {
+    in property <[OptionRow]> video;
+    in property <[OptionRow]> audio;
+    in-out property <int> video-index;
+    in-out property <int> audio-index;
+    in property <[string]> sizes;
+    in-out property <int> size-index;
+    in property <[string]> bitrates;
+    in-out property <int> bitrate-index;
+    in property <[string]> ranges;
+    in-out property <int> range-index;
+    // 0 = no subtitle track, 1 = title clips as a soft subtitle track.
+    in-out property <int> subs-index;
+    in property <string> path;
+    in property <string> summary;
+    in property <bool> probing: true;
+    in property <bool> can-start;
+    in property <bool> running;
+    in property <float> progress;
+    in property <string> progress-text;
+    in property <string> result;
+    in property <bool> result-error;
+    // File Converter mode: the job is the input file instead of the timeline.
+    in property <bool> converter;
+    in property <string> input;
+    in property <string> input-info;
+    // Batch conversion: one status line per input when two or more files are chosen.
+    in property <[string]> batch;
+    in property <[string]> queue;
+    in property <[string]> presets;
+    // Two-pass rate control, offered only for encoders that support it here (libx264).
+    in-out property <bool> two-pass;
+    in property <bool> two-pass-ok;
+    // HDR output: 0 off, 1 PQ (HDR10), 2 HLG; offered only for encoders with 10-bit input.
+    in-out property <int> hdr-index;
+    in property <bool> hdr-ok;
+    callback apply-preset(int);
+    callback enqueue();
+    callback run-queue();
+    callback clear-queue();
+    callback choose-input();
+    callback set-mode(bool);
+    callback choose-path();
+    callback export-srt();
+    callback export-timeline();
+    callback start();
+    callback cancel();
+    callback changed();
+}
+
+component OptionList inherits VerticalLayout {
+    in property <string> title;
+    in property <[OptionRow]> rows;
+    in-out property <int> index;
+    in property <bool> locked;
+    callback changed;
+    PanelHeader { title: root.title; }
+    Flickable {
+        VerticalLayout {
+            alignment: start;
+            for r[i] in root.rows: Rectangle {
+                height: 34px;
+                background: root.index == i ? Theme.accent-dim : (ta.has-hover && r.enabled ? Theme.panel-alt : transparent);
+                accessible-role: list-item;
+                accessible-label: r.label;
+                if root.index == i: Rectangle { x: 0px; width: 3px; background: Theme.accent; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: r.label; color: r.enabled ? Theme.text : Theme.text-faint; font-size: Theme.fs; overflow: elide; }
+                        Text { text: r.detail; color: Theme.text-faint; font-size: 10px; overflow: elide; }
+                    }
+                    if r.badge != "": Rectangle {
+                        y: (parent.height - 16px) / 2;
+                        height: 16px;
+                        width: b.preferred-width + 10px;
+                        border-radius: 3px;
+                        background: Theme.accent.with-alpha(0.25);
+                        b := Text { text: r.badge; color: Theme.text; font-size: 10px; font-weight: 600; }
+                    }
+                }
+                ta := TouchArea {
+                    clicked => {
+                        if r.enabled && !root.locked {
+                            root.index = i;
+                            root.changed();
+                        }
+                    }
+                    changed has-hover => { Hint.text = self.has-hover ? r.label + " — " + r.detail : ""; }
+                }
+            }
+        }
+    }
+}
+
+component Segmented inherits HorizontalLayout {
+    in property <[string]> items;
+    in-out property <int> index;
+    in property <bool> locked;
+    callback changed;
+    spacing: 4px;
+    alignment: start;
+    for s[i] in root.items: Rectangle {
+        height: 24px;
+        min-width: t.preferred-width + 16px;
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: root.index == i ? Theme.accent : Theme.border;
+        background: root.index == i ? Theme.accent-dim : (ta.has-hover ? Theme.raised : Theme.panel-alt);
+        accessible-role: button;
+        accessible-label: s;
+        t := Text { text: s; color: Theme.text; font-size: Theme.fs; }
+        ta := TouchArea {
+            clicked => {
+                if !root.locked {
+                    root.index = i;
+                    root.changed();
+                }
+            }
+        }
+    }
+}
+
+component Label inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.fs-small;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+}
+
+export component ExportWorkspace inherits HorizontalLayout {
+    in property <bool> converter;
+    init => { ExportUi.set-mode(root.converter); }
+    padding: 3px;
+    spacing: 3px;
+    Panel {
+        width: 340px;
+        OptionList {
+            title: ExportUi.probing ? "VIDEO ENCODER — probing…" : "VIDEO ENCODER";
+            rows: ExportUi.video;
+            index <=> ExportUi.video-index;
+            locked: ExportUi.running;
+            changed => { ExportUi.changed(); }
+        }
+    }
+    Panel {
+        width: 280px;
+        OptionList {
+            title: "AUDIO";
+            rows: ExportUi.audio;
+            index <=> ExportUi.audio-index;
+            locked: ExportUi.running;
+            changed => { ExportUi.changed(); }
+        }
+    }
+    Panel {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            PanelHeader { title: root.converter ? "CONVERT" : "OUTPUT"; }
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                alignment: start;
+                if root.converter: Label { text: "INPUT"; }
+                if root.converter: HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        height: 24px;
+                        horizontal-stretch: 1;
+                        border-radius: 3px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.panel-alt;
+                        Text {
+                            x: 6px;
+                            width: parent.width - 12px;
+                            text: ExportUi.batch.length > 1 ? ExportUi.batch.length + " files (batch)" : (ExportUi.input != "" ? ExportUi.input : "No file chosen");
+                            color: ExportUi.input != "" ? Theme.text : Theme.text-faint;
+                            font-size: Theme.fs;
+                            overflow: elide;
+                        }
+                    }
+                    TextButton {
+                        text: "Choose…";
+                        enabled: !ExportUi.running;
+                        tip: "Choose one video file, or several for a batch; source files are only read";
+                        clicked => { ExportUi.choose-input(); }
+                    }
+                }
+                if root.converter && ExportUi.input-info != "" && ExportUi.batch.length <= 1: Text { text: ExportUi.input-info; color: Theme.text-dim; font-size: Theme.fs; wrap: word-wrap; }
+                if root.converter && ExportUi.batch.length > 1: VerticalLayout {
+                    spacing: 2px;
+                    for line in ExportUi.batch: Text {
+                        text: line;
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-small;
+                        overflow: elide;
+                    }
+                }
+                Label { text: root.converter ? (ExportUi.batch.length > 1 ? "OUTPUT FOLDER AND FORMAT — each file becomes <name>-converted.<ext> there; sizes and automatic bitrates follow each file" : "OUTPUT FILE") : "FILE"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        height: 24px;
+                        horizontal-stretch: 1;
+                        border-radius: 3px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.panel-alt;
+                        Text {
+                            x: 6px;
+                            width: parent.width - 12px;
+                            text: ExportUi.path != "" ? ExportUi.path : "No file chosen";
+                            color: ExportUi.path != "" ? Theme.text : Theme.text-faint;
+                            font-size: Theme.fs;
+                            overflow: elide;
+                        }
+                    }
+                    TextButton {
+                        text: "Choose…";
+                        enabled: !ExportUi.running;
+                        tip: "Choose the output file; the container (.mp4, .mov, .mkv, .webm) follows the extension";
+                        clicked => { ExportUi.choose-path(); }
+                    }
+                }
+                Label { text: "SIZE"; }
+                Segmented { items: ExportUi.sizes; index <=> ExportUi.size-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                Label { text: "VIDEO BITRATE"; }
+                Segmented { items: ExportUi.bitrates; index <=> ExportUi.bitrate-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                if !root.converter: HorizontalLayout {
+                    alignment: start;
+                    TextButton {
+                        text: ExportUi.two-pass && ExportUi.two-pass-ok ? "Two-pass: on" : "Two-pass: off";
+                        primary: ExportUi.two-pass && ExportUi.two-pass-ok;
+                        enabled: ExportUi.two-pass-ok && !ExportUi.running;
+                        tip: ExportUi.two-pass-ok ? "Analyse the whole sequence first, then encode: steadier quality at the same bitrate, twice the render time" : "Two-pass is only available with x264 (H.264, CPU) in this build";
+                        clicked => { ExportUi.two-pass = !ExportUi.two-pass; ExportUi.changed(); }
+                    }
+                    TextButton {
+                        text: !ExportUi.hdr-ok || ExportUi.hdr-index == 0 ? "HDR: off (SDR BT.709)" : ExportUi.hdr-index == 1 ? "HDR: PQ (HDR10)" : "HDR: HLG";
+                        primary: ExportUi.hdr-ok && ExportUi.hdr-index != 0;
+                        enabled: ExportUi.hdr-ok && !ExportUi.running;
+                        tip: ExportUi.hdr-ok ? "10-bit BT.2020 output, PQ or HLG. The edit is still an 8-bit SDR picture: it is placed at 203 nits reference white, so HDR sources lose their highlights" : "HDR needs an encoder with 10-bit input (x265, x264 High 10, SVT-AV1, or a GPU HEVC/AV1 encoder that takes P010)";
+                        clicked => { ExportUi.hdr-index = Math.mod(ExportUi.hdr-index + 1, 3); ExportUi.changed(); }
+                    }
+                }
+                if !root.converter: Label { text: "PRESET — sets the encoders (H.264+AAC, ProRes+PCM 24, FFV1+FLAC, VP9+Opus) and the file extension"; wrap: word-wrap; }
+                if !root.converter: HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for p[i] in ExportUi.presets: TextButton {
+                        text: p;
+                        enabled: !ExportUi.running && !ExportUi.probing;
+                        clicked => { ExportUi.apply-preset(i); }
+                    }
+                }
+                if !root.converter: Label { text: "RANGE"; }
+                if !root.converter: Segmented { items: ExportUi.ranges; index <=> ExportUi.range-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                if !root.converter: Label { text: "SUBTITLE TRACK"; }
+                if !root.converter: Segmented { items: ["None", "Title clips as soft subtitles"]; index <=> ExportUi.subs-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                if !root.converter && ExportUi.subs-index == 1: Text {
+                    text: "Players can switch the track on and off. Title clips are still drawn into the picture too; hide their track in the timeline for soft subtitles only. MKV keeps each title's font, size, colour and alignment (ASS); MP4 / MOV / WebM tracks are plain text.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-small;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                Text { text: ExportUi.summary; color: Theme.text-dim; font-size: Theme.fs; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    TextButton {
+                        text: root.converter ? "Convert" : "Export";
+                        primary: true;
+                        enabled: ExportUi.can-start && !ExportUi.running;
+                        tip: !ExportUi.can-start ? "Choose the input, an output file and a usable encoder first" : (root.converter ? "Decode, re-encode and write the output file" : "Render and encode the sequence");
+                        clicked => { ExportUi.start(); }
+                    }
+                    TextButton {
+                        text: "Cancel";
+                        enabled: ExportUi.running;
+                        tip: "Stop the export and delete the partial file";
+                        clicked => { ExportUi.cancel(); }
+                    }
+                    if !root.converter: TextButton {
+                        text: "Add to queue";
+                        enabled: ExportUi.can-start && !ExportUi.running;
+                        tip: "Keeps this sequence as it is now with these settings, to render later with other queued exports";
+                        clicked => { ExportUi.enqueue(); }
+                    }
+                    if !root.converter && ExportUi.queue.length > 0: TextButton {
+                        text: "Render queue";
+                        enabled: !ExportUi.running;
+                        tip: "Render every waiting queued export in order";
+                        clicked => { ExportUi.run-queue(); }
+                    }
+                    if !root.converter && ExportUi.queue.length > 0: TextButton {
+                        text: "Clear finished";
+                        enabled: !ExportUi.running;
+                        tip: "Remove the done and failed entries from the queue";
+                        clicked => { ExportUi.clear-queue(); }
+                    }
+                    if !root.converter: TextButton {
+                        text: "Export subtitles…";
+                        tip: "Write the sequence's title clips (e.g. imported subtitles) as an .srt, .vtt or .ass file";
+                        clicked => { ExportUi.export-srt(); }
+                    }
+                    if !root.converter: TextButton {
+                        text: "Export timeline…";
+                        tip: "Write the sequence as an OpenTimelineIO (.otio) file with every track, or a CMX 3600 .edl (first video and two audio tracks, cuts only) for other editors. Media files are referenced, not copied";
+                        clicked => { ExportUi.export-timeline(); }
+                    }
+                }
+                if ExportUi.running || ExportUi.progress > 0: Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.panel-alt;
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width * clamp(ExportUi.progress, 0, 1);
+                        border-radius: 4px;
+                        background: Theme.accent;
+                    }
+                }
+                Text { text: ExportUi.progress-text; color: Theme.text-dim; font-size: Theme.fs; }
+                if !root.converter && ExportUi.queue.length > 0: Label { text: "QUEUE"; }
+                if !root.converter: VerticalLayout {
+                    spacing: 2px;
+                    for line in ExportUi.queue: Text { text: line; color: Theme.text; font-size: Theme.fs; overflow: elide; }
+                }
+                Text {
+                    text: ExportUi.result;
+                    color: ExportUi.result-error ? Theme.danger : Theme.text;
+                    font-size: Theme.fs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

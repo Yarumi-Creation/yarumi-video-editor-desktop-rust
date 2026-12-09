@@ -1,0 +1,99 @@
+// Draws one layer: a full-screen triangle whose fragments inverse-map into the layer's transformed
+// rectangle (same maths as the CPU path in lib.rs::draw) and sample its texture bilinearly.
+
+struct Layer {
+    center: vec2f,   // canvas pixels
+    size: vec2f,     // fitted size × scale, canvas pixels
+    rot: vec2f,      // (sin, cos) of the clockwise rotation
+    opacity: f32,
+    soft: f32,       // wipe edge feather (1 with no wipe)
+    grade: vec4f,    // brightness, contrast, saturation, wipe mode (0 edge, 1 iris, 2 clock)
+    wipe: vec4f,     // a, b, c, progress (same maths as Wipe::coverage)
+    mask_a: vec4f,   // shape centre (uv) and half size (uv)
+    mask_b: vec4f,   // shape (0 none, 1 rectangle, 2 ellipse, 3 freeform), feather (share of height), invert, points
+    poly: array<vec4f, 48>, // freeform outline points in the mask box (0..1), two per vec4 (Outline::MAX_POLYGON)
+};
+
+fn corner(i: i32) -> vec2f {
+    let v = layer.poly[i / 2];
+    let p = select(v.xy, v.zw, i % 2 == 1);
+    let hs = layer.mask_a.zw;
+    return (layer.mask_a.xy - hs + p * 2.0 * hs) * layer.size;
+}
+
+@group(0) @binding(0) var<uniform> layer: Layer;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    // pos.xy is the pixel centre in framebuffer space (origin top-left, y down).
+    let d = pos.xy - layer.center;
+    let lx = d.x * layer.rot.y + d.y * layer.rot.x;
+    let ly = -d.x * layer.rot.x + d.y * layer.rot.y;
+    let uv = vec2f(lx / layer.size.x + 0.5, ly / layer.size.y + 0.5);
+    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) {
+        discard;
+    }
+    let c = textureSampleLevel(tex, samp, uv, 0.0);
+    let g = layer.grade;
+    let v = (c.rgb - 0.5) * g.y + 0.5 + g.x;
+    let l = dot(v, vec3f(0.2126, 0.7152, 0.0722));
+    let rgb = clamp(vec3f(l) + (v - vec3f(l)) * g.z, vec3f(0.0), vec3f(1.0));
+    var s: f32;
+    if (g.w < 0.5) {
+        s = dot(pos.xy, layer.wipe.xy) + layer.wipe.z;
+    } else if (g.w < 1.5) {
+        s = length(pos.xy - layer.wipe.xy) * layer.wipe.z;
+    } else if (g.w < 2.5) {
+        let dc = pos.xy - layer.wipe.xy;
+        s = fract(atan2(dc.x, -dc.y) / 6.2831853 + 1.0);
+    } else {
+        let k = layer.wipe.xy;
+        let d = select(vec2f(0.0), abs(pos.xy * k - 1.0), k > vec2f(0.0));
+        s = max(d.x, d.y);
+    }
+    let cov = clamp((layer.wipe.w * (1.0 + layer.soft) - s) / layer.soft, 0.0, 1.0);
+    // Same maths as lib.rs::mask_coverage.
+    var mc = 1.0;
+    if (layer.mask_b.x > 0.5) {
+        let dd = abs(uv - layer.mask_a.xy);
+        let hs = layer.mask_a.zw;
+        var d: f32;
+        if (layer.mask_b.x < 1.5) {
+            d = min((hs.x - dd.x) * layer.size.x, (hs.y - dd.y) * layer.size.y);
+        } else if (layer.mask_b.x > 2.5) {
+            // Signed distance to the polygon in pixels (even-odd inside test).
+            let q = uv * layer.size;
+            let n = i32(layer.mask_b.w);
+            var dmin = 1e9;
+            var inside = false;
+            for (var i = 0; i < n; i++) {
+                let a = corner(i);
+                let b = corner((i + 1) % n);
+                let e = b - a;
+                let t = clamp(dot(q - a, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
+                dmin = min(dmin, length(q - a - e * t));
+                if ((a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) / (b.y - a.y) * e.x) {
+                    inside = !inside;
+                }
+            }
+            d = select(-dmin, dmin, inside);
+        } else {
+            let r = length(dd / max(hs, vec2f(1e-6)));
+            d = (1.0 - r) * min(hs.x * layer.size.x, hs.y * layer.size.y);
+        }
+        let f = max(layer.mask_b.y * layer.size.y, 1e-3);
+        mc = clamp(d / f + 0.5, 0.0, 1.0);
+        if (layer.mask_b.z > 0.5) {
+            mc = 1.0 - mc;
+        }
+    }
+    return vec4f(rgb, c.a * layer.opacity * cov * mc);
+}

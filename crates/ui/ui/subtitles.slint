@@ -1,0 +1,147 @@
+import { Theme } from "theme.slint";
+import { TextButton, PanelHeader, Panel } from "widgets.slint";
+import { ExportUi } from "export.slint";
+
+export struct CueRow {
+    start: string,
+    end: string,
+    text: string,
+    enabled: bool,
+    // The playhead is inside the cue.
+    current: bool,
+    selected: bool,
+}
+
+// Subtitles workspace; driven from Rust (crates/app/src/app/subtitles.rs). Cues are the title clips.
+export global SubtitlesUi {
+    in property <[CueRow]> rows;
+    callback select(int);
+    callback set-text(int, string);
+    // Transcription: button label ("Transcribe…" or "Cancel (42 %)"), a note (model, CPU, or why not).
+    in property <string> transcribe-label: "Transcribe selected clip…";
+    in property <string> transcribe-note;
+    in property <bool> transcribe-ok: true;
+    callback transcribe();
+    callback choose-model();
+}
+
+export component CueList inherits Panel {
+    callback import;
+    // Editing finished: hand keyboard focus back to the shortcuts.
+    callback done;
+    VerticalLayout {
+        PanelHeader { title: "SUBTITLE CUES — title clips on the video tracks"; }
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 6px;
+            alignment: start;
+            TextButton { text: "Import subtitles…"; tip: "Opens an .srt, .vtt or .ass file and places each cue as a title clip on a new top video track"; clicked => { root.import(); } }
+            TextButton { text: "Export subtitles…"; tip: "Writes every enabled title clip as a cue to an .srt, .vtt or .ass file (.ass keeps font, size, colour and alignment)"; clicked => { ExportUi.export-srt(); } }
+            TextButton {
+                text: SubtitlesUi.transcribe-label;
+                enabled: SubtitlesUi.transcribe-ok;
+                tip: "Turns the speech of the selected clip into cues with whisper.cpp, on this computer's CPU; nothing is uploaded";
+                clicked => { SubtitlesUi.transcribe(); }
+            }
+            TextButton {
+                text: "Model…";
+                enabled: SubtitlesUi.transcribe-ok;
+                tip: "Picks the whisper.cpp model file (ggml-*.bin) to transcribe with";
+                clicked => { SubtitlesUi.choose-model(); }
+            }
+        }
+        if SubtitlesUi.transcribe-note != "": HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            Text {
+                text: SubtitlesUi.transcribe-note;
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                wrap: word-wrap;
+            }
+        }
+        if SubtitlesUi.rows.length == 0: Text {
+            vertical-stretch: 1;
+            text: "No cues yet. Import an .srt, .vtt or .ass file, or add a Title from the Editing workspace's project bin.";
+            color: Theme.text-faint;
+            font-size: Theme.fs;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        if SubtitlesUi.rows.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: parent.width;
+                padding: 8px;
+                spacing: 2px;
+                alignment: start;
+                for cue[i] in SubtitlesUi.rows: Rectangle {
+                    height: 26px;
+                    border-radius: 3px;
+                    background: cue.selected ? Theme.accent-dim : (cue.current ? Theme.raised : transparent);
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 170px;
+                            TouchArea { clicked => { SubtitlesUi.select(i); } }
+                            Text {
+                                x: 0;
+                                text: cue.start + " → " + cue.end;
+                                color: cue.current ? Theme.accent : (cue.enabled ? Theme.text-dim : Theme.text-faint);
+                                font-size: Theme.fs-small;
+                                vertical-alignment: center;
+                                height: parent.height;
+                            }
+                        }
+                        Rectangle {
+                            border-radius: 2px;
+                            border-width: 1px;
+                            border-color: edit.has-focus ? Theme.accent : Theme.border;
+                            background: Theme.panel-alt;
+                            clip: true;
+                            Text {
+                                x: 5px;
+                                width: parent.width - 10px;
+                                visible: !edit.has-focus;
+                                text: cue.text;
+                                color: cue.enabled ? Theme.text : Theme.text-faint;
+                                font-size: Theme.fs;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            edit := TextInput {
+                                x: 5px;
+                                width: parent.width - 10px;
+                                height: parent.height;
+                                color: self.has-focus ? Theme.text : transparent;
+                                font-size: Theme.fs;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accessible-label: "Cue text";
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        self.text = cue.text;
+                                        self.select-all();
+                                    }
+                                }
+                                accepted => {
+                                    SubtitlesUi.set-text(i, self.text);
+                                    root.done();
+                                }
+                                key-pressed(e) => {
+                                    if e.text == Key.Escape { root.done(); return accept; }
+                                    reject
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

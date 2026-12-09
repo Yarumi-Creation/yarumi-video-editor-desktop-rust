@@ -1,0 +1,535 @@
+//! Exports a real sequence and checks the file with ffprobe and our own decoders. Prints SKIPPED and
+//! returns when the ffmpeg CLI (used to make source media and probe output) is missing.
+
+use std::path::PathBuf;
+use std::process::Command;
+use yarumi_core::{AssetId, FrameRate, Rational};
+use yarumi_export::{ExportError, Kind, Settings, encoders, export};
+use yarumi_media::{AudioDecoder, VideoDecoder};
+use yarumi_project::{Asset, AssetSource, Project};
+use yarumi_timeline::{Clip, Sequence, TrackKind};
+
+fn dir() -> PathBuf {
+    let d = std::env::temp_dir().join(format!("yarumi-export-tests-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// 1 s red then 1 s blue, 160x120 at 25 fps, with a stereo 1 kHz tone.
+fn source() -> Option<PathBuf> {
+    let p = dir().join("src.mp4");
+    let ok = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-filter_complex"])
+        .arg("color=red:s=160x120:r=25:d=1[a];color=blue:s=160x120:r=25:d=1[b];[a][b]concat=n=2:v=1:a=0[v];sine=f=1000:sample_rate=48000:d=2,pan=stereo|c0=c0|c1=c0[s]")
+        .args(["-map", "[v]", "-map", "[s]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&p)
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        Some(p)
+    } else {
+        eprintln!("SKIPPED: ffmpeg CLI not available");
+        None
+    }
+}
+
+fn project(src: PathBuf) -> (Project, Sequence) {
+    let info = yarumi_media::probe(&src).unwrap();
+    let asset = Asset {
+        id: AssetId::new(),
+        name: "src".into(),
+        source: AssetSource::Media { path: src, info },
+    };
+    let mut seq = Sequence::new("s", FrameRate::fps(25), 320, 240);
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        let t = seq.tracks.iter_mut().find(|t| t.kind == kind).unwrap();
+        t.clips.push(Clip::new(asset.id, "src", 0, 50, Some(50)));
+    }
+    let mut p = Project::new("t");
+    p.assets.push(asset);
+    (p, seq)
+}
+
+fn ffprobe(path: &std::path::Path, entries: &str) -> String {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", entries, "-of", "default=nw=1"])
+        .arg(path)
+        .output()
+        .expect("ffprobe runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn center(f: &yarumi_media::VideoFrame) -> [u8; 3] {
+    let i = ((f.height / 2 * f.width + f.width / 2) * 4) as usize;
+    [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]]
+}
+
+#[test]
+fn exports_h264_aac_mp4_matching_the_timeline() {
+    let Some(src) = source() else { return };
+    let (p, seq) = project(src);
+    let out = dir().join("out.mp4");
+    let settings = Settings::for_sequence(&seq, out.clone());
+    assert_eq!(settings.range, (0, 50));
+    let mut calls = 0;
+    let report = export(&p, &seq, &settings, |pr| {
+        calls += 1;
+        assert!(pr.done <= pr.total);
+        true
+    })
+    .unwrap();
+    assert_eq!(calls, 50);
+    assert!(report.media_errors.is_empty(), "{:?}", report.media_errors);
+    assert!(!report.hardware);
+
+    let streams = ffprobe(&out, "stream=codec_name,width,height");
+    assert!(streams.contains("codec_name=h264"), "{streams}");
+    assert!(streams.contains("codec_name=aac"), "{streams}");
+    assert!(
+        streams.contains("width=320") && streams.contains("height=240"),
+        "{streams}"
+    );
+    let frames = ffprobe(&out, "stream=nb_frames");
+    assert!(frames.contains("nb_frames=50"), "{frames}");
+    let dur: f64 = ffprobe(&out, "format=duration")
+        .trim()
+        .trim_start_matches("duration=")
+        .parse()
+        .unwrap();
+    assert!((dur - 2.0).abs() < 0.1, "duration {dur}");
+
+    // Content: red first second, blue second; the 4:3 source fills the 4:3 output.
+    let mut v = VideoDecoder::open(&out).unwrap();
+    let red = center(&v.frame_at(Rational::new(1, 2).unwrap(), 320, 240).unwrap());
+    let blue = center(&v.frame_at(Rational::new(3, 2).unwrap(), 320, 240).unwrap());
+    assert!(red[0] > 200 && red[2] < 60, "{red:?}");
+    assert!(blue[2] > 200 && blue[0] < 60, "{blue:?}");
+
+    let mut a = AudioDecoder::open(&out, 48_000).unwrap();
+    let s = a.read(24_000, 4800).unwrap();
+    let rms = (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+    assert!(rms > 0.05, "audio present: {rms}");
+}
+
+#[test]
+fn two_pass_h264_runs_both_passes_and_cleans_up() {
+    let Some(src) = source() else { return };
+    let (p, seq) = project(src);
+    let out = dir().join("two-pass.mp4");
+    let settings = Settings {
+        two_pass: true,
+        ..Settings::for_sequence(&seq, out.clone())
+    };
+    assert!(yarumi_export::supports_two_pass(&settings.video_encoder));
+    let mut seen = Vec::new();
+    export(&p, &seq, &settings, |pr| {
+        seen.push((pr.done, pr.total));
+        true
+    })
+    .unwrap();
+    assert_eq!(seen.len(), 100, "one call per frame per pass");
+    assert_eq!(seen.last(), Some(&(100, 100)));
+    assert!(seen.windows(2).all(|w| w[0].0 < w[1].0), "one rising bar");
+    let streams = ffprobe(&out, "stream=codec_name,nb_frames");
+    assert!(
+        streams.contains("codec_name=h264") && streams.contains("codec_name=aac"),
+        "{streams}"
+    );
+    assert!(streams.contains("nb_frames=50"), "{streams}");
+    // x264 records the pass in its SEI options string.
+    let bytes = std::fs::read(&out).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("rc=2pass"), "second-pass rate control");
+    let leftovers = std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(&format!("yarumi-2pass-{}-", std::process::id()))
+        })
+        .count();
+    assert_eq!(leftovers, 0, "scratch folder removed");
+}
+
+#[test]
+fn cancelling_removes_partial_output() {
+    let Some(src) = source() else { return };
+    let (p, seq) = project(src);
+    let out = dir().join("cancel.mkv");
+    let settings = Settings::for_sequence(&seq, out.clone());
+    let r = export(&p, &seq, &settings, |pr| pr.done < 5);
+    assert!(matches!(r, Err(ExportError::Cancelled)), "{r:?}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn registry_reports_real_capabilities() {
+    let list = encoders();
+    for e in &list {
+        eprintln!(
+            "{:<18} {:?} hw={} compiled={} usable={} {}",
+            e.name, e.kind, e.hardware, e.compiled, e.usable, e.note
+        );
+        assert!(!e.usable || e.compiled);
+        assert!(e.usable || !e.note.is_empty(), "{} unusable without a reason", e.name);
+    }
+    // The built-in AAC encoder is part of every FFmpeg build.
+    assert!(
+        list.iter()
+            .any(|e| e.name == "aac" && e.kind == Kind::Audio && e.usable)
+    );
+}
+
+/// Hardware-dependent: exports with every hardware video encoder that opened on this machine.
+#[test]
+fn usable_hardware_encoders_produce_valid_files() {
+    let Some(src) = source() else { return };
+    let (p, seq) = project(src);
+    let hw: Vec<_> = encoders().into_iter().filter(|e| e.hardware && e.usable).collect();
+    if hw.is_empty() {
+        eprintln!("SKIPPED: no usable hardware encoder on this machine");
+    }
+    for e in hw {
+        let out = dir().join(format!("hw_{}.mp4", e.name));
+        let mut s = Settings::for_sequence(&seq, out.clone());
+        s.video_encoder = e.name.into();
+        let report = export(&p, &seq, &s, |_| true).unwrap_or_else(|err| panic!("{}: {err}", e.name));
+        assert!(report.hardware);
+        let frames = ffprobe(&out, "stream=nb_frames");
+        assert!(frames.contains("nb_frames=50"), "{}: {frames}", e.name);
+        eprintln!("{} exported 50 frames in {:.2}s", e.name, report.elapsed_s);
+    }
+}
+
+#[test]
+fn converts_a_file_at_its_own_size_and_rate() {
+    let Some(src) = source() else { return };
+    let info = yarumi_media::probe(&src).unwrap();
+    let (project, seq) = yarumi_export::conversion_project(&src, &info).unwrap();
+    assert_eq!((seq.width, seq.height, seq.duration()), (160, 120, 50));
+    let out = dir().join("converted.mkv");
+    let mut s = Settings::for_sequence(&seq, out.clone());
+    s.gpu = false;
+    let report = export(&project, &seq, &s, |_| true).unwrap();
+    assert_eq!(report.frames, 50);
+    let probe = ffprobe(&out, "stream=codec_type,width,height");
+    assert!(probe.contains("width=160") && probe.contains("height=120"), "{probe}");
+    assert!(probe.contains("codec_type=audio"), "{probe}");
+    let mut d = VideoDecoder::open(&out).unwrap();
+    let px = center(&d.frame_at(Rational::new(3, 2).unwrap(), 16, 12).unwrap());
+    assert!(px[2] > 200 && px[0] < 40, "second half is blue: {px:?}");
+}
+
+/// Audio and image extensions write the mix only or one still; audio-only files and stills convert
+/// to their own kind and are refused otherwise.
+#[test]
+fn converts_audio_only_and_still_images() {
+    use yarumi_export::{Output, check_conversion, output_kind};
+    let Some(src) = source() else { return };
+    let info = yarumi_media::probe(&src).unwrap();
+    let (project, seq) = yarumi_export::conversion_project(&src, &info).unwrap();
+    let convert = |p: &Project, seq: &Sequence, out: &std::path::Path| {
+        let mut s = Settings::for_sequence(seq, out.to_path_buf());
+        s.gpu = false;
+        export(p, seq, &s, |_| true).unwrap()
+    };
+    // Video file → .wav (mix only) and → .png (first frame only).
+    let wav = dir().join("conv-audio.wav");
+    convert(&project, &seq, &wav);
+    let probe = ffprobe(&wav, "stream=codec_type,codec_name");
+    assert!(
+        probe.contains("codec_name=pcm_s16le") && !probe.contains("codec_type=video"),
+        "{probe}"
+    );
+    let png = dir().join("conv-still.png");
+    let report = convert(&project, &seq, &png);
+    assert_eq!((report.frames, report.video_encoder.as_str()), (1, "png"));
+    assert!(ffprobe(&png, "stream=codec_name,width").contains("codec_name=png"));
+    // The .wav, audio-only, converts to FLAC at its own length; not to a video.
+    let info = yarumi_media::probe(&wav).unwrap();
+    assert_eq!(output_kind(&wav), Output::Audio("pcm_s16le"));
+    assert!(check_conversion(&info, Output::Av).unwrap_err().contains("audio-only"));
+    let (p2, s2) = yarumi_export::conversion_project(&wav, &info).unwrap();
+    assert_eq!(s2.duration(), 200, "2 s at 100 frames a second");
+    let flac = dir().join("conv-audio.flac");
+    convert(&p2, &s2, &flac);
+    let dur = ffprobe(&flac, "format=duration");
+    assert!(dur.contains("duration=2.0") || dur.contains("duration=1.99"), "{dur}");
+    // The .png, a still, converts to JPEG; not to audio or video.
+    let info = yarumi_media::probe(&png).unwrap();
+    assert!(check_conversion(&info, Output::Av).unwrap_err().contains("still image"));
+    assert!(check_conversion(&info, Output::Image("mjpeg")).is_ok());
+    let (p3, s3) = yarumi_export::conversion_project(&png, &info).unwrap();
+    let jpg = dir().join("conv-still.jpg");
+    convert(&p3, &s3, &jpg);
+    assert!(ffprobe(&jpg, "stream=codec_name,width,height").contains("width=160"));
+    let mut d = VideoDecoder::open(&jpg).unwrap();
+    let px = center(&d.frame_at(Rational::ZERO, 16, 12).unwrap());
+    assert!(px[0] > 200 && px[2] < 40, "first frame is red: {px:?}");
+}
+
+/// `.gif` writes every frame as an animated GIF; a `%04d` counter in a still-image name writes one
+/// numbered file per frame, and a failed export leaves none of them behind.
+#[test]
+fn writes_animated_gifs_and_numbered_image_sequences() {
+    use yarumi_export::{Output, is_sequence_pattern, output_kind, sequence_file};
+    let Some(src) = source() else { return };
+    let (project, mut seq) = project(src);
+    seq.in_point = Some(20);
+    seq.out_point = Some(30);
+    let run = |out: PathBuf| {
+        let mut s = Settings::for_sequence(&seq, out);
+        s.gpu = false;
+        export(&project, &seq, &s, |_| true)
+    };
+    let gif = dir().join("anim.gif");
+    assert_eq!(output_kind(&gif), Output::Frames("gif"));
+    assert_eq!(run(gif.clone()).unwrap().frames, 10);
+    let probe = ffprobe(&gif, "stream=codec_name,nb_read_frames:stream_tags");
+    let frames = ffprobe(&gif, "stream=nb_frames");
+    assert!(probe.contains("codec_name=gif"), "{probe}");
+    let n = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-count_frames",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&gif)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&n.stdout).trim(), "10", "{frames}");
+    // The last GIF frame is blue (frames 25..30 of the range come from the second second).
+    let mut d = VideoDecoder::open(&gif).unwrap();
+    let px = center(&d.frame_at(Rational::new(36, 100).unwrap(), 16, 12).unwrap());
+    let blue = px[2] > 150 && px[0] < 80;
+
+    let pattern = dir().join("seq_%04d.png");
+    assert!(is_sequence_pattern(&pattern) && !is_sequence_pattern(&dir().join("100%.png")));
+    assert_eq!(sequence_file(&pattern, 7), dir().join("seq_0007.png"));
+    assert_eq!(output_kind(&pattern), Output::Frames("png"));
+    assert_eq!(run(pattern.clone()).unwrap().frames, 10);
+    assert!(sequence_file(&pattern, 10).exists() && !sequence_file(&pattern, 11).exists());
+    assert!(
+        !pattern.exists(),
+        "no empty file named after the pattern is left behind"
+    );
+    let mut d = VideoDecoder::open(&sequence_file(&pattern, 1)).unwrap();
+    let px = center(&d.frame_at(Rational::ZERO, 16, 12).unwrap());
+    assert!(px[0] > 200 && px[2] < 40, "frame 20 is red: {px:?}");
+    let mut d = VideoDecoder::open(&sequence_file(&pattern, 10)).unwrap();
+    let px = center(&d.frame_at(Rational::ZERO, 16, 12).unwrap());
+    assert!(px[2] > 150 && px[0] < 80, "frame 29 is blue: {px:?}");
+    assert!(blue, "GIF frame 9 is blue");
+
+    // Cancelling part-way removes the frames already written.
+    let cancelled = dir().join("cut_%03d.png");
+    let mut s = Settings::for_sequence(&seq, cancelled.clone());
+    s.gpu = false;
+    assert!(matches!(
+        export(&project, &seq, &s, |p| p.done < 4),
+        Err(ExportError::Cancelled)
+    ));
+    assert!(!sequence_file(&cancelled, 1).exists());
+}
+
+/// Subtitle cues become a soft subtitle track that FFmpeg reads back with the same times and text,
+/// shifted to the export range.
+#[test]
+fn muxes_subtitle_tracks() {
+    use yarumi_timeline::Cue;
+    let Some(src) = source() else { return };
+    let (p, mut seq) = project(src);
+    seq.in_point = Some(5); // 0.2 s
+    seq.out_point = Some(50);
+    let cues = [
+        Cue {
+            start_ms: 0,
+            end_ms: 700,
+            text: "First line\nsecond line".into(),
+        },
+        Cue {
+            start_ms: 1000,
+            end_ms: 1500,
+            text: "Ünïcode ✓".into(),
+        },
+        Cue {
+            start_ms: 2500,
+            end_ms: 3000,
+            text: "after the range".into(),
+        },
+    ];
+    // The second line yellow, to see styles survive in Matroska.
+    let lines: Vec<yarumi_timeline::AssLine> = cues
+        .iter()
+        .enumerate()
+        .map(|(i, c)| yarumi_timeline::AssLine {
+            cue: c.clone(),
+            style: yarumi_timeline::TextStyle {
+                color: if i == 1 { [255, 255, 0, 255] } else { [255; 4] },
+                ..Default::default()
+            },
+            scale: 100.0,
+        })
+        .collect();
+    let names: Vec<&str> = encoders().into_iter().filter(|e| e.usable).map(|e| e.name).collect();
+    let has = |n: &str| names.contains(&n);
+    for (ext, venc, aenc, codec) in [
+        ("mp4", "libx264", "aac", "mov_text"),
+        ("mkv", "libx264", "aac", "ass"),
+        ("webm", "libvpx-vp9", "libopus", "webvtt"),
+    ] {
+        if !has(venc) || !has(aenc) {
+            eprintln!("SKIPPED .{ext}: {venc} or {aenc} not usable here");
+            continue;
+        }
+        let out = dir().join(format!("subs.{ext}"));
+        let mut s = Settings::for_sequence(&seq, out.clone());
+        (s.video_encoder, s.audio_encoder) = (venc.into(), Some(aenc.into()));
+        s.subtitles = lines.clone();
+        export(&p, &seq, &s, |_| true).unwrap();
+        if ext == "mkv" {
+            // The track keeps each title's look.
+            let ass = Command::new("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(&out)
+                .args(["-map", "0:s", "-f", "ass", "-"])
+                .output()
+                .unwrap();
+            let ass = String::from_utf8_lossy(&ass.stdout);
+            assert!(
+                ass.contains("Style: Y1,Arial,24,&H00FFFFFF") && ass.contains("Style: Y2,Arial,24,&H0000FFFF"),
+                "{ass}"
+            );
+        }
+        assert!(
+            ffprobe(&out, "stream=codec_name").contains(&format!("codec_name={codec}")),
+            ".{ext}"
+        );
+        let srt = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-map", "0:s", "-f", "srt", "-"])
+            .output()
+            .unwrap();
+        let mut back = yarumi_timeline::parse_srt(&String::from_utf8_lossy(&srt.stdout)).unwrap();
+        // The mov_text decoder wraps text in <font> tags for the default style.
+        for c in &mut back {
+            while let (Some(i), Some(j)) = (c.text.find('<'), c.text.find('>')) {
+                c.text.replace_range(i..=j, "");
+            }
+        }
+        assert_eq!(
+            back,
+            [
+                Cue {
+                    start_ms: 0,
+                    end_ms: 500,
+                    text: "First line\nsecond line".into()
+                },
+                Cue {
+                    start_ms: 800,
+                    end_ms: 1300,
+                    text: "Ünïcode ✓".into()
+                },
+            ],
+            ".{ext}"
+        );
+    }
+    // Containers without subtitle support are refused before anything is written.
+    let out = dir().join("subs.avi");
+    let mut s = Settings::for_sequence(&seq, out.clone());
+    s.subtitles = lines;
+    assert!(matches!(export(&p, &seq, &s, |_| true), Err(ExportError::Subtitles(_))));
+    assert!(!out.exists());
+}
+
+#[test]
+fn hdr_exports_are_10_bit_bt2020_with_reference_white_at_bt2408_levels() {
+    use yarumi_export::Hdr;
+    if Command::new("ffprobe").arg("-version").output().is_err() {
+        return eprintln!("SKIPPED: ffprobe not available");
+    }
+    let white = Asset {
+        id: AssetId::new(),
+        name: "white".into(),
+        source: AssetSource::ColorMatte { rgba: [255; 4] },
+    };
+    let mut seq = Sequence::new("s", FrameRate::fps(25), 320, 240);
+    seq.tracks[0].clips.push(Clip::new(white.id, "white", 0, 10, None));
+    let mut p = Project::new("t");
+    p.assets.push(white);
+    let usable: Vec<&str> = encoders().iter().filter(|e| e.usable).map(|e| e.name).collect();
+    // An 8-bit-only encoder refuses HDR instead of writing a mislabelled file.
+    let sdr_only = Settings {
+        video_encoder: "mpeg4".into(),
+        hdr: Some(Hdr::Pq),
+        audio_encoder: None,
+        ..Settings::for_sequence(&seq, dir().join("hdr-mpeg4.mp4"))
+    };
+    assert!(matches!(
+        export(&p, &seq, &sdr_only, |_| true),
+        Err(ExportError::NoHdr(_))
+    ));
+    if !usable.contains(&"libx265") {
+        return eprintln!("SKIPPED: libx265 not usable");
+    }
+    for (hdr, trc, white_y) in [(Hdr::Pq, "smpte2084", 575), (Hdr::Hlg, "arib-std-b67", 721)] {
+        let out = dir().join(format!("hdr-{trc}.mkv"));
+        let s = Settings {
+            video_encoder: "libx265".into(),
+            hdr: Some(hdr),
+            audio_encoder: None,
+            ..Settings::for_sequence(&seq, out.clone())
+        };
+        export(&p, &seq, &s, |_| true).unwrap();
+        let info = ffprobe(&out, "stream=pix_fmt,color_primaries,color_transfer,color_space");
+        for want in ["pix_fmt=yuv420p10le", "color_primaries=bt2020", "color_space=bt2020nc"] {
+            assert!(info.contains(want), "{want} in {info}");
+        }
+        assert!(info.contains(&format!("color_transfer={trc}")), "{info}");
+        // First luma sample of the decoded picture.
+        let raw = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-"])
+            .output()
+            .unwrap()
+            .stdout;
+        let y = u16::from_le_bytes([raw[2000], raw[2001]]) as i32;
+        assert!((y - white_y).abs() <= 4, "{trc}: white at {y}, want ≈{white_y}");
+    }
+    // GPU encoders take P010 (10 bits in the high bits of each word); the levels must come out the same.
+    for name in ["hevc_amf", "hevc_nvenc", "hevc_qsv"]
+        .into_iter()
+        .filter(|n| usable.contains(n))
+    {
+        let codec = ffmpeg_next::encoder::find_by_name(name).unwrap();
+        if yarumi_export::hdr_format(codec).is_none() {
+            eprintln!("{name}: no 10-bit input in this driver");
+            continue;
+        }
+        let out = dir().join(format!("hdr-{name}.mp4"));
+        let s = Settings {
+            video_encoder: name.into(),
+            hdr: Some(Hdr::Pq),
+            audio_encoder: None,
+            ..Settings::for_sequence(&seq, out.clone())
+        };
+        export(&p, &seq, &s, |_| true).unwrap();
+        let raw = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-"])
+            .output()
+            .unwrap()
+            .stdout;
+        let y = u16::from_le_bytes([raw[2000], raw[2001]]) as i32;
+        assert!((y - 575).abs() <= 6, "{name}: white at {y}");
+        eprintln!("{name}: HDR10 white at {y}");
+    }
+}

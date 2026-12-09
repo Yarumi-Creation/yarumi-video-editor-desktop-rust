@@ -1,0 +1,262 @@
+import { Theme } from "theme.slint";
+import { TextButton, PanelHeader, Panel, Chip } from "widgets.slint";
+import { ParamsPanel } from "params.slint";
+
+// Motion Graphics workspace (title styling); driven from Rust (crates/app/src/app/motion.rs).
+export global MotionUi {
+    // The selection is a title clip.
+    in property <bool> has-title;
+    in property <string> font;
+    // False when the clip names a font this system does not have (drawn with the default sans-serif).
+    in property <bool> font-installed: true;
+    // Installed families matching the search, or a loading note while the list is built.
+    in property <[string]> fonts;
+    in property <string> fonts-note;
+    in property <bool> bold;
+    in property <float> size;
+    in property <color> color;
+    in property <string> hex;
+    in property <int> align: 1;
+    callback search-fonts(string);
+    callback set-font(string);
+    callback set-bold(bool);
+    callback set-size(float);
+    callback set-color(string);
+    callback set-align(int);
+    callback add-title();
+    // Saved title looks (motion templates), by name; kept in the user's settings, not the project.
+    in property <[string]> looks;
+    callback save-look(string);
+    callback apply-look(string);
+    callback delete-look(string);
+    // A violet matte with a centred ellipse (true) or rectangle mask, at the playhead.
+    callback add-shape(bool);
+    // Animation presets (one-click keyframes) for the one selected video clip.
+    in property <bool> can-animate;
+    in property <[string]> presets;
+    callback apply-preset(int);
+}
+
+// Single-line field that shows `value` and reports the typed text on Enter.
+export component Field inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    callback accepted(string);
+    callback done;
+    height: 24px;
+    border-radius: 2px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    background: Theme.panel-alt;
+    clip: true;
+    Text {
+        x: 5px;
+        width: parent.width - 10px;
+        visible: !input.has-focus;
+        text: root.value;
+        color: Theme.text;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    input := TextInput {
+        x: 5px;
+        width: parent.width - 10px;
+        height: parent.height;
+        color: self.has-focus ? Theme.text : transparent;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+        single-line: true;
+        accessible-label: root.label;
+        changed has-focus => {
+            if self.has-focus {
+                self.text = root.value;
+                self.select-all();
+            }
+        }
+        accepted => { root.accepted(self.text); root.done(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.done(); return accept; }
+            reject
+        }
+    }
+}
+
+component Heading inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.fs-small;
+    font-weight: 700;
+}
+
+component Swatch inherits Rectangle {
+    in property <color> value;
+    in property <string> hex;
+    in property <bool> on;
+    callback picked(string);
+    width: 24px;
+    height: 24px;
+    border-radius: 3px;
+    border-width: root.on ? 2px : 1px;
+    border-color: root.on ? Theme.accent : Theme.border;
+    background: root.value;
+    accessible-role: button;
+    accessible-label: "Colour " + root.hex;
+    TouchArea { clicked => { root.picked(root.hex); } }
+}
+
+export component TitleStylePanel inherits Panel {
+    callback done;
+    VerticalLayout {
+        PanelHeader { title: "TITLE STYLE"; }
+        if !MotionUi.has-title: VerticalLayout {
+            vertical-stretch: 0;
+            padding: 12px;
+            spacing: 10px;
+            alignment: start;
+            Text {
+                text: "Select a title clip (in the Editing timeline or the Subtitles cue list), or add one at the playhead.";
+                color: Theme.text-faint;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                TextButton { text: "Add title at playhead"; primary: true; clicked => { MotionUi.add-title(); root.done(); } }
+                TextButton { text: "Add rectangle"; tip: "A violet shape layer (a matte with a rectangle mask); size, position and feather in the Color workspace"; clicked => { MotionUi.add-shape(false); root.done(); } }
+                TextButton { text: "Add ellipse"; tip: "A violet shape layer (a matte with an ellipse mask); size, position and feather in the Color workspace"; clicked => { MotionUi.add-shape(true); root.done(); } }
+            }
+        }
+        if MotionUi.has-title: Flickable {
+            vertical-stretch: 1;
+            // Wheel scrolling only: drags belong to the value scrubbers and the keyframe graph.
+            interactive: false;
+            content-width: self.width;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                width: parent.width;
+                padding: 10px;
+                spacing: 6px;
+                alignment: start;
+
+                Heading { text: "FONT"; }
+                Text {
+                    text: MotionUi.font == "" ? "Default sans-serif" : MotionUi.font + (MotionUi.font-installed ? "" : " — not installed here, drawn with the default sans-serif");
+                    color: MotionUi.font-installed ? Theme.text : #e5484d;
+                    font-size: Theme.fs;
+                    wrap: word-wrap;
+                }
+                Field { value: ""; label: "Search fonts"; accepted(t) => { MotionUi.search-fonts(t); } done => { root.done(); } }
+                Rectangle {
+                    height: 150px;
+                    background: #000;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    if MotionUi.fonts-note != "": Text { text: MotionUi.fonts-note; color: Theme.text-faint; font-size: Theme.fs-small; }
+                    Flickable {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        content-width: self.width;
+                        content-height: fonts.preferred-height;
+                        fonts := VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            Rectangle {
+                                height: 20px;
+                                background: MotionUi.font == "" ? Theme.accent-dim : (ta0.has-hover ? Theme.raised : transparent);
+                                Text { x: 6px; text: "Default sans-serif"; color: Theme.text; font-size: Theme.fs-small; }
+                                ta0 := TouchArea { clicked => { MotionUi.set-font(""); } }
+                            }
+                            for f in MotionUi.fonts: Rectangle {
+                                height: 20px;
+                                background: MotionUi.font == f ? Theme.accent-dim : (ta.has-hover ? Theme.raised : transparent);
+                                Text { x: 6px; text: f; color: Theme.text; font-size: Theme.fs-small; overflow: elide; width: parent.width - 12px; }
+                                ta := TouchArea { clicked => { MotionUi.set-font(f); } }
+                            }
+                        }
+                    }
+                }
+
+                Heading { text: "SIZE, WEIGHT, ALIGNMENT"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    TextButton { text: "−"; tip: "Smaller"; clicked => { MotionUi.set-size(MotionUi.size - 1); } }
+                    Field {
+                        width: 60px;
+                        value: MotionUi.size.to-fixed(1);
+                        label: "Line height in % of the frame";
+                        accepted(t) => { MotionUi.set-size(t.to-float()); }
+                        done => { root.done(); }
+                    }
+                    TextButton { text: "+"; tip: "Larger"; clicked => { MotionUi.set-size(MotionUi.size + 1); } }
+                    Text { text: "% of frame height"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Chip { text: "Bold"; on: MotionUi.bold; clicked => { MotionUi.set-bold(!MotionUi.bold); } }
+                    Chip { text: "Left"; on: MotionUi.align == 0; clicked => { MotionUi.set-align(0); } }
+                    Chip { text: "Centre"; on: MotionUi.align == 1; clicked => { MotionUi.set-align(1); } }
+                    Chip { text: "Right"; on: MotionUi.align == 2; clicked => { MotionUi.set-align(2); } }
+                }
+
+                Heading { text: "COLOUR"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Swatch { value: #ffffff; hex: "#FFFFFF"; on: MotionUi.hex == self.hex; picked(h) => { MotionUi.set-color(h); } }
+                    Swatch { value: #000000; hex: "#000000"; on: MotionUi.hex == self.hex; picked(h) => { MotionUi.set-color(h); } }
+                    Swatch { value: #8B5CF6; hex: "#8B5CF6"; on: MotionUi.hex == self.hex; picked(h) => { MotionUi.set-color(h); } }
+                    Swatch { value: #FACC15; hex: "#FACC15"; on: MotionUi.hex == self.hex; picked(h) => { MotionUi.set-color(h); } }
+                    Swatch { value: #EF4444; hex: "#EF4444"; on: MotionUi.hex == self.hex; picked(h) => { MotionUi.set-color(h); } }
+                    Swatch { value: #22D3EE; hex: "#22D3EE"; on: MotionUi.hex == self.hex; picked(h) => { MotionUi.set-color(h); } }
+                    Field {
+                        width: 90px;
+                        value: MotionUi.hex;
+                        label: "Colour as #RRGGBB or #RRGGBBAA";
+                        accepted(t) => { MotionUi.set-color(t); }
+                        done => { root.done(); }
+                    }
+                }
+
+                Heading { text: "SAVED LOOKS — font, size, weight, colour and alignment"; wrap: word-wrap; }
+                Field { value: ""; label: "Save this look as (type a name, Enter)"; accepted(t) => { MotionUi.save-look(t); } done => { root.done(); } }
+                if MotionUi.looks.length == 0: Text { text: "No saved looks yet."; color: Theme.text-faint; font-size: Theme.fs-small; }
+                for l in MotionUi.looks: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    TextButton { text: l; tip: "Apply the look \"" + l + "\" to this title (one undo step)"; clicked => { MotionUi.apply-look(l); } }
+                    TextButton { text: "×"; tip: "Delete the saved look \"" + l + "\""; clicked => { MotionUi.delete-look(l); } }
+                }
+
+                Heading { text: "TEXT AND TRANSFORM — type \\n for a new line; transform values are keyframable"; wrap: word-wrap; }
+                ParamsPanel { done => { root.done(); } }
+            }
+        }
+        VerticalLayout {
+            vertical-stretch: 0;
+            padding: 10px;
+            spacing: 6px;
+            Heading { text: "ANIMATION PRESETS — keyframes from or to the clip's own values, half a second each; one undo step"; wrap: word-wrap; }
+            if !MotionUi.can-animate: Text { text: "Select one video clip (any clip on a video track) to animate it."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+            // Two columns, so the row never runs past a narrow panel.
+            if MotionUi.can-animate: HorizontalLayout {
+                spacing: 6px;
+                for col in [0, 1]: VerticalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for p[i] in MotionUi.presets: TextButton {
+                        visible: Math.mod(i, 2) == col;
+                        height: self.visible ? self.preferred-height : 0px;
+                        text: p;
+                        tip: p + " (replaces this preset's own keys in its span; other keys stay)";
+                        clicked => { MotionUi.apply-preset(i); }
+                    }
+                }
+            }
+        }
+        if !MotionUi.has-title: Rectangle { vertical-stretch: 1; }
+    }
+}
