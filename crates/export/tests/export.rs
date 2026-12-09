@@ -1,7 +1,7 @@
 //! Exports a real sequence and checks the file with ffprobe and our own decoders. Prints SKIPPED and
 //! returns when the ffmpeg CLI (used to make source media and probe output) is missing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use yarumi_core::{AssetId, FrameRate, Rational};
 use yarumi_export::{ExportError, Kind, Settings, encoders, export};
@@ -15,8 +15,14 @@ fn dir() -> PathBuf {
     d
 }
 
-/// 1 s red then 1 s blue, 160x120 at 25 fps, with a stereo 1 kHz tone.
+/// 1 s red then 1 s blue, 160x120 at 25 fps, with a stereo 1 kHz tone. Made once: the tests run in
+/// parallel and would otherwise read each other's half-written copy.
 fn source() -> Option<PathBuf> {
+    static SOURCE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(make_source).clone()
+}
+
+fn make_source() -> Option<PathBuf> {
     let p = dir().join("src.mp4");
     let ok = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-filter_complex"])
@@ -417,11 +423,17 @@ fn muxes_subtitle_tracks() {
             .output()
             .unwrap();
         let mut back = yarumi_timeline::parse_srt(&String::from_utf8_lossy(&srt.stdout)).unwrap();
+        // Subtitles must line up with the picture. Some muxers (Matroska in FFmpeg 8) shift every stream
+        // to make room for the audio encoder's priming samples, so times are taken relative to the first
+        // video frame, read in the same frame of reference.
+        let video_ms = first_video_frame_ms(&out);
         // The mov_text decoder wraps text in <font> tags for the default style.
         for c in &mut back {
             while let (Some(i), Some(j)) = (c.text.find('<'), c.text.find('>')) {
                 c.text.replace_range(i..=j, "");
             }
+            c.start_ms -= video_ms;
+            c.end_ms -= video_ms;
         }
         assert_eq!(
             back,
@@ -446,6 +458,32 @@ fn muxes_subtitle_tracks() {
     s.subtitles = lines;
     assert!(matches!(export(&p, &seq, &s, |_| true), Err(ExportError::Subtitles(_))));
     assert!(!out.exists());
+}
+
+/// When the first video frame shows, in ms, as the ffmpeg CLI reads the file (it subtracts the file's
+/// start time, as it does for the subtitles above).
+fn first_video_frame_ms(file: &Path) -> i64 {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(file)
+        .args(["-map", "0:v:0", "-frames:v", "1", "-f", "framemd5", "-"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let tb = text
+        .lines()
+        .find_map(|l| l.strip_prefix("#tb 0: "))
+        .and_then(|t| t.trim().split_once('/'))
+        .map(|(n, d)| (n.parse::<i64>().unwrap(), d.parse::<i64>().unwrap()))
+        .unwrap_or_else(|| panic!("no time base in {text}"));
+    let pts: i64 = text
+        .lines()
+        .find(|l| !l.starts_with('#'))
+        .and_then(|l| l.split(',').nth(2))
+        .map(|p| p.trim().parse().unwrap())
+        .unwrap_or_else(|| panic!("no frame in {text}"));
+    // shortcut: rounds to whole ms, which the cue comparison needs anyway.
+    ((pts * tb.0 * 1000) as f64 / tb.1 as f64).round() as i64
 }
 
 #[test]

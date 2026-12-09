@@ -21,7 +21,7 @@ yarumi-ui = { path = "crates/ui" }
 yarumi-transcribe = { path = "crates/transcribe" }
 
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.156"
+serde_json = "1.0.157"
 thiserror = "2.0.21"
 anyhow = "1.0.105"
 tracing = "0.1.44"

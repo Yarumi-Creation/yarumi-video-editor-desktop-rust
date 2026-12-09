@@ -12,7 +12,7 @@ jobs:
   fmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -25,7 +25,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -41,9 +41,9 @@ jobs:
       - name: Windows dependencies (FFmpeg shared build)
         if: runner.os == 'Windows'
         shell: pwsh
-        # The FFmpeg 9.1 shared build Yarumi is developed against (gyan.dev); pinned so CI matches.
+        # The FFmpeg 9.1 shared build Yarumi is developed against (Gyan, mirrored on GitHub releases: gyan.dev itself returns 503 to runners); pinned so CI matches.
         run: |
-          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-full_build-shared.7z"
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build-shared.7z"
           Invoke-WebRequest $url -OutFile ffmpeg.7z
           7z x ffmpeg.7z "-o$env:RUNNER_TEMP" | Out-Null
           $dir = (Get-ChildItem $env:RUNNER_TEMP -Directory -Filter "ffmpeg-*").FullName
@@ -56,8 +56,12 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    # audit-check reports through a check run.
+    permissions:
+      contents: read
+      checks: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
