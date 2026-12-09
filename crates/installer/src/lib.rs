@@ -307,7 +307,7 @@ mod tests {
         assert!(install(&[], &root.join("y"), |_| {}).is_err());
         assert!(install(&pkg, Path::new("relative"), |_| {}).is_err());
 
-        // While a program runs from the install (here a copy of ping or sleep standing in for Yarumi)
+        // While a program runs from the install (here a copy of ping or sh standing in for Yarumi)
         // nothing is deleted and the install stays whole.
         #[cfg(any(windows, target_os = "linux"))]
         {
@@ -315,7 +315,8 @@ mod tests {
             let (stand_in, args) = if cfg!(windows) {
                 (r"C:\Windows\System32\PING.EXE", &["-n", "30", "127.0.0.1"][..])
             } else {
-                ("/bin/sleep", &["30"][..])
+                // `; :` keeps sh itself running instead of exec-ing sleep.
+                ("/bin/sh", &["-c", "sleep 30; :"][..])
             };
             std::fs::copy(stand_in, &exe).unwrap();
             let mut running = std::process::Command::new(&exe)

@@ -186,6 +186,8 @@ jobs:
           sum=$(sha256sum dist/*-linux-x86_64.tar.gz | cut -d' ' -f1)
           sed -i "s/^sha256sums=.*/sha256sums=('$sum')/" /build/PKGBUILD
           chown -R builder /build
+          # makepkg checks the runtime dependencies; install them as root first.
+          pacman -S --noconfirm --needed $(bash -c 'source /build/PKGBUILD; echo "${depends[@]}"')
           su builder -c "cd /build && makepkg --noconfirm"
           pacman -U --noconfirm /build/*.pkg.tar.zst
           yarumi --version
