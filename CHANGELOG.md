@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 — 2026-12-10
+
+- New application icon (window, Windows programs, Linux menus and packages).
+
 ## 0.1.0 — 2026-12-09
 
 - Timeline import: Ctrl+I opens OpenTimelineIO (`.otio`) and CMX 3600 EDL (`.edl`) files as new sequences.
