@@ -25,6 +25,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-23">
+      <description><p>Blend modes, adjustment layers, drag and drop, export loudness, preview quality and recent projects.</p></description>
+    </release>
     <release version="0.1.1" date="2026-12-10">
       <description>
         <p>New application icon.</p>

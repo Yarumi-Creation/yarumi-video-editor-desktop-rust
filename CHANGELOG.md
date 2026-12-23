@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — unreleased
+## 0.2.0 — 2026-12-23
 
 Editing
 - Blend modes per clip: Normal, Multiply, Screen and Add, in the Inspector.
@@ -24,6 +24,9 @@ Ease of use
 Fixes
 - "Open with Yarumi" and files on the command line are opened. The Linux menu entry offered this, but the
   files were ignored.
+- Linux: the window opens on X11 systems without `libxkbcommon-x11`; the packages now bring it. Before, Yarumi
+  stopped at startup there.
+- Windows with NVIDIA: Yarumi could hang when answering the "Recover unsaved work?" question at startup.
 - Linux and macOS: "Open plugins folder" opens the folder (it tried to start Windows Explorer).
 
 Projects are saved as format 2, which 0.1.x cannot open; projects from 0.1.x open as before.

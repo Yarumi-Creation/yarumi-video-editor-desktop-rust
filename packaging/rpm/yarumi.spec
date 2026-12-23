@@ -1,7 +1,7 @@
 # RPM of the prebuilt Linux bundle (scripts/package-linux.sh fills the @...@ values and builds it).
 # Libraries Yarumi bundles in /opt/yarumi/lib are neither provided to nor required from the system.
 %global __provides_exclude_from ^/opt/yarumi/.*$
-%global __requires_exclude ^lib(avcodec|avformat|avutil|avfilter|avdevice|swscale|swresample|postproc).so.*$
+%global __requires_exclude ^lib(avcodec|avformat|avutil|avfilter|avdevice|swscale|swresample|postproc|xkbcommon|xkbcommon-x11|xcb-xkb).so.*$
 %global debug_package %{nil}
 # The bundle is already stripped and uses $ORIGIN rpaths; leave the files as built.
 %global __os_install_post %{nil}
@@ -14,6 +14,8 @@ Summary:        Native non-linear video editor
 License:        NOASSERTION
 URL:            https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust
 ExclusiveArch:  x86_64
+# Loaded at run time, so rpm does not see them.
+Requires:       libX11, libX11-xcb, libXcursor, libXi, libwayland-client
 Recommends:     vulkan-loader
 Recommends:     mesa-vulkan-drivers
 

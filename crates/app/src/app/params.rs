@@ -41,7 +41,14 @@ impl App {
         };
         let mut rows = Vec::new();
         if let Some(v) = of_kind(TrackKind::Video) {
-            rows.extend(Prop::VIDEO.map(|p| (v, p)));
+            // An adjustment layer always covers the whole frame.
+            let placed = !self.is_adjustment(v);
+            rows.extend(
+                Prop::VIDEO
+                    .into_iter()
+                    .filter(|p| placed || !matches!(p, Prop::PosX | Prop::PosY | Prop::Scale | Prop::Rotation))
+                    .map(|p| (v, p)),
+            );
             if self.clip(v).is_some_and(|c| c.mask.is_some()) {
                 rows.extend(Prop::MASK.map(|p| (v, p)));
             }
@@ -144,18 +151,21 @@ impl App {
     /// The selected clips that have a blend mode: those on video tracks, except adjustment layers.
     fn blendable(&self) -> Vec<ClipId> {
         let seq = self.seq();
-        let adjustment = yarumi_project::AssetSource::Adjustment {};
         self.selection
             .iter()
             .copied()
             .filter(|id| {
-                seq.find_clip(*id).is_some_and(|(t, c)| {
-                    let track = &seq.tracks[t];
-                    let asset = self.project.asset(track.clips[c].asset);
-                    track.kind == yarumi_timeline::TrackKind::Video && asset.is_none_or(|a| a.source != adjustment)
-                })
+                seq.find_clip(*id)
+                    .is_some_and(|(t, _)| seq.tracks[t].kind == TrackKind::Video)
+                    && !self.is_adjustment(*id)
             })
             .collect()
+    }
+
+    fn is_adjustment(&self, id: ClipId) -> bool {
+        self.clip(id)
+            .and_then(|c| self.project.asset(c.asset))
+            .is_some_and(|a| a.source == yarumi_project::AssetSource::Adjustment {})
     }
 
     fn set_blend_mode(&mut self, i: i32) {

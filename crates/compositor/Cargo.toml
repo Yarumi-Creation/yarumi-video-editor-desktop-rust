@@ -9,6 +9,7 @@ yarumi-core.workspace = true
 yarumi-timeline.workspace = true
 yarumi-project.workspace = true
 yarumi-media.workspace = true
+yarumi-gpu.workspace = true
 tracing.workspace = true
 wgpu.workspace = true
 pollster.workspace = true

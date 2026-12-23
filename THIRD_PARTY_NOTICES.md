@@ -24,3 +24,6 @@ FFmpeg is LGPL-2.1+ or GPL depending on build configuration. The development bui
 shared libraries found on the machine (the Gyan "full" build used during development is GPL because it
 includes x264/x265). No FFmpeg binaries are bundled with this repository; redistribution rights will be
 verified before any are.
+
+The Linux packages also contain libxkbcommon, libxkbcommon-x11 and libxcb-xkb from Ubuntu, unmodified except for
+their library search path (MIT-style licences; https://xkbcommon.org, https://xcb.freedesktop.org).

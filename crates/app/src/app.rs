@@ -2142,7 +2142,7 @@ fn import_paths(app: &Rc<RefCell<App>>, paths: Vec<PathBuf>) {
 fn spawn_gpu_probe(ui: slint::Weak<MainWindow>) {
     std::thread::spawn(move || {
         let adapters = yarumi_gpu::adapters();
-        let best = yarumi_gpu::preferred_adapter();
+        let best = yarumi_gpu::preferred(&adapters).cloned();
         tracing::info!("wgpu adapters: {adapters:?}");
         let _ = ui.upgrade_in_event_loop(move |ui| {
             let (short, long) = match best {

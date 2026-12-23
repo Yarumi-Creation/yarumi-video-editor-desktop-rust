@@ -105,7 +105,7 @@ jobs:
       - name: Build dependencies, FFmpeg 9.1 shared build, appimagetool
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libasound2-dev clang pkg-config rpm
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libasound2-dev libxkbcommon-x11-0 patchelf clang pkg-config rpm
           curl -fsSL -o ffmpeg.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-shared-9.1.tar.xz
           tar -xf ffmpeg.tar.xz -C "$RUNNER_TEMP"
           echo "FFMPEG_DIR=$(echo "$RUNNER_TEMP"/ffmpeg-n9.1-*)" >> "$GITHUB_ENV"

@@ -8,9 +8,19 @@ pub struct AdapterSummary {
     pub driver: String,
 }
 
-/// Enumerates every adapter wgpu can see across all native backends.
+/// A wgpu instance for work without a window. Not OpenGL on Windows: Vulkan and Direct3D 12 are always there,
+/// and creating OpenGL contexts on worker threads can hang NVIDIA's driver while a message box is open.
+pub fn instance() -> wgpu::Instance {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    if cfg!(windows) {
+        desc.backends.remove(wgpu::Backends::GL);
+    }
+    wgpu::Instance::new(desc)
+}
+
+/// Enumerates every adapter wgpu can see across the native backends.
 pub fn adapters() -> Vec<AdapterSummary> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let instance = instance();
     pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
         .into_iter()
         .map(|a| {
@@ -31,8 +41,7 @@ pub fn adapters() -> Vec<AdapterSummary> {
 }
 
 /// The adapter wgpu would pick for high-performance work, if any.
-pub fn preferred_adapter() -> Option<AdapterSummary> {
-    let list = adapters();
+pub fn preferred(list: &[AdapterSummary]) -> Option<&AdapterSummary> {
     let rank = |a: &AdapterSummary| match a.device_type.as_str() {
         "DiscreteGpu" => 0,
         "IntegratedGpu" => 1,
@@ -40,7 +49,7 @@ pub fn preferred_adapter() -> Option<AdapterSummary> {
         "Cpu" => 4,
         _ => 3,
     };
-    list.into_iter().min_by_key(rank)
+    list.iter().min_by_key(|a| rank(a))
 }
 
 #[cfg(test)]

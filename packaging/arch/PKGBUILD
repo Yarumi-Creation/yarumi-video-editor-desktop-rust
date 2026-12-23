@@ -1,14 +1,14 @@
 # Arch Linux package of the prebuilt Linux bundle from the GitHub release (AUR-style "-bin" package).
 # Build: makepkg -si   (the release workflow fills in the checksum)
 pkgname=yarumi-bin
-pkgver=0.1.1
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Native non-linear video editor"
 arch=('x86_64')
 url="https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust"
 # Yarumi's own licence is not chosen yet; the bundled FFmpeg is GPL (see THIRD_PARTY_NOTICES.md).
 license=('unknown')
-depends=('glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'libxkbcommon' 'alsa-lib' 'wayland' 'libx11' 'hicolor-icon-theme')
+depends=('glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'libxkbcommon' 'alsa-lib' 'wayland' 'libx11' 'libxcursor' 'libxi' 'hicolor-icon-theme')
 optdepends=('vulkan-icd-loader: GPU compositor through Vulkan'
             'vulkan-driver: GPU compositor through Vulkan'
             'python: Manim Studio')

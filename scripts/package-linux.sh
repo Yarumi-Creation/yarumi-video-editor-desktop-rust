@@ -9,7 +9,8 @@
 #
 # FFmpeg: FFMPEG_DIR must point at a shared FFmpeg build (the release uses BtbN's linux64-gpl-shared
 # build); its lib*.so* go into lib/ and the binaries find them through an $ORIGIN/../lib rpath.
-# Other libraries (glibc, fontconfig, freetype, xkbcommon, Wayland/X11, ALSA, Vulkan) come from the system.
+# xkbcommon is bundled too (needs patchelf). Other libraries (glibc, fontconfig, freetype, Wayland/X11, ALSA,
+# Vulkan) come from the system.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -36,6 +37,13 @@ shopt -s nullglob
 libs=("$FFMPEG_DIR"/lib/lib{avcodec,avformat,avutil,avfilter,avdevice,swscale,swresample,postproc}.so*)
 [ ${#libs[@]} -gt 0 ] || { echo "No FFmpeg .so files in $FFMPEG_DIR/lib" >&2; exit 1; }
 cp -a "${libs[@]}" "$out/lib/"
+# Without libxkbcommon-x11 the window cannot open on X11, and minimal systems lack it.
+for l in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+    src="$(ldconfig -p | awk -v l="$l" '$1 == l && /x86-64/ { print $NF; exit }')"
+    [ -n "$src" ] || { echo "$l not found (install libxkbcommon-x11-0)" >&2; exit 1; }
+    install -m644 "$src" "$out/lib/$l"
+    patchelf --set-rpath '$ORIGIN' "$out/lib/$l"
+done
 for f in LICENSE LICENSE.txt COPYING.GPLv3; do
     [ -f "$FFMPEG_DIR/$f" ] && cp "$FFMPEG_DIR/$f" "$out/share/doc/yarumi/licenses/FFmpeg-$f"
 done
@@ -85,8 +93,8 @@ Version: $version
 Architecture: amd64
 Maintainer: Yarumi Creation <noreply@github.com>
 Installed-Size: $(du -sk "$sys" | cut -f1)
-Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libfreetype6, libxkbcommon0, libasound2t64 | libasound2
-Recommends: libvulkan1, mesa-vulkan-drivers, libwayland-client0, libx11-6
+Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libfreetype6, libasound2t64 | libasound2, libx11-6, libx11-xcb1, libxcursor1, libxi6, libwayland-client0
+Recommends: libvulkan1, mesa-vulkan-drivers
 Suggests: python3
 Section: video
 Priority: optional
