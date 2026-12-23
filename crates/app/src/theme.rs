@@ -113,6 +113,11 @@ pub struct Settings {
     /// Python interpreter picked for Manim Studio (or the environment it set up).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manim_python: Option<std::path::PathBuf>,
+    /// Projects opened or saved last, newest first.
+    #[serde(default)]
+    pub recent: Vec<PathBuf>,
+    #[serde(default)]
+    pub preview_quality: crate::app::quality::Quality,
 }
 
 /// Bin and Inspector widths (logical pixels) and the timeline's share of the window height.
@@ -148,7 +153,16 @@ fn settings_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "Yarumi", "Yarumi").map(|d| d.config_dir().join("settings.json"))
 }
 
+/// Projects listed on the Home page.
+const RECENT: usize = 8;
+
 impl Settings {
+    pub fn add_recent(&mut self, path: PathBuf) {
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(RECENT);
+    }
+
     pub fn load() -> Self {
         settings_path().map_or_else(Self::default, |p| Self::load_from(&p))
     }
@@ -217,5 +231,19 @@ mod tests {
         assert_eq!(Settings::load_from(&path).theme, 0);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(Settings::load_from(&path).accent, 0);
+    }
+
+    #[test]
+    fn recent_projects_are_newest_first_without_repeats() {
+        let mut s = Settings::default();
+        for n in (0..10).chain([5]) {
+            s.add_recent(format!("{n}.yvproj").into());
+        }
+        let names: Vec<_> = s.recent.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        assert_eq!(names.len(), super::RECENT);
+        assert_eq!(names[..3], ["5.yvproj", "9.yvproj", "8.yvproj"]);
+        // Settings written by 0.1.x have neither recent projects nor a preview quality.
+        let old: Settings = serde_json::from_str(r#"{"theme":0,"accent":0}"#).unwrap();
+        assert!(old.recent.is_empty());
     }
 }

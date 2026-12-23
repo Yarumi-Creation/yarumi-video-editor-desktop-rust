@@ -140,15 +140,30 @@ impl App {
             Ok(t) => t,
             Err(e) => return self.status(format!("Could not read {name}: {e}"), true),
         };
-        // shortcut: probes each file on the UI thread; move to the import thread if big lists stall.
-        let probe = |p: &std::path::Path| yarumi_media::probe(p).ok();
-        let edl = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("edl"));
-        let read = if edl {
-            let base = path.parent().unwrap_or(std::path::Path::new("."));
-            yarumi_project::read_edl(&text, self.seq().rate, base, &self.project, probe)
-        } else {
-            yarumi_project::read_otio(&text, &self.project, probe)
-        };
+        let (path, rate) = (path.to_path_buf(), self.seq().rate);
+        let (project, loaded) = (self.project.clone(), self.loaded);
+        self.status(format!("Reading {name} and the files it uses…"), false);
+        std::thread::spawn(move || {
+            let probe = |p: &std::path::Path| yarumi_media::probe(p).ok();
+            let edl = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("edl"));
+            let read = if edl {
+                let base = path.parent().unwrap_or(std::path::Path::new("."));
+                yarumi_project::read_edl(&text, rate, base, &project, probe)
+            } else {
+                yarumi_project::read_otio(&text, &project, probe)
+            };
+            let read = read.map_err(|e| e.to_string());
+            super::post(move |a| a.on_timeline(name, loaded, read));
+        });
+    }
+
+    fn on_timeline(&mut self, name: String, loaded: u64, read: Result<yarumi_project::Imported, String>) {
+        if loaded != self.loaded {
+            return self.status(
+                format!("{name} was not imported: another project was opened meanwhile"),
+                true,
+            );
+        }
         let mut got = match read {
             Ok(g) => g,
             Err(e) => return self.status(format!("Could not import {name}: {e}"), true),

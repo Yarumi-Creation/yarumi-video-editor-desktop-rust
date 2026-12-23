@@ -10,6 +10,8 @@ use yarumi_timeline::BlendMode;
 pub struct GpuCompositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// LUTs uploaded last, newest at the end.
+    luts: std::cell::RefCell<Vec<(std::sync::Arc<crate::lut::Lut3d>, wgpu::TextureView)>>,
     /// One per blend mode, in `BlendMode::ALL` order.
     pipelines: Vec<wgpu::RenderPipeline>,
     layout: wgpu::BindGroupLayout,
@@ -171,6 +173,7 @@ impl GpuCompositor {
         Ok(Self {
             device,
             queue,
+            luts: Default::default(),
             pipelines,
             layout,
             sampler,
@@ -219,6 +222,27 @@ impl GpuCompositor {
     fn upload(&self, w: u32, h: u32, rgba: &[u8]) -> wgpu::TextureView {
         self.texture(w, h, FORMAT, wgpu::TextureDimension::D2, 1, 4, rgba)
             .create_view(&Default::default())
+    }
+
+    /// The LUT as a 3D texture, uploaded once while it is in use (a 65³ LUT is 4.4 MB).
+    fn lut_view(&self, l: &std::sync::Arc<crate::lut::Lut3d>) -> wgpu::TextureView {
+        let mut luts = self.luts.borrow_mut();
+        if let Some(i) = luts.iter().position(|(k, _)| std::sync::Arc::ptr_eq(k, l)) {
+            let hit = luts.remove(i);
+            luts.push(hit);
+        } else {
+            let texels: Vec<u8> = l.texels().iter().flat_map(|v| v.to_ne_bytes()).collect();
+            let n = l.size as u32;
+            let (format, dim) = (wgpu::TextureFormat::Rgba32Float, wgpu::TextureDimension::D3);
+            let view = self
+                .texture(n, n, format, dim, n, 16, &texels)
+                .create_view(&Default::default());
+            if luts.len() == 8 {
+                luts.remove(0);
+            }
+            luts.push((l.clone(), view));
+        }
+        luts.last().expect("pushed above").1.clone()
     }
 
     /// A texture holding `data` (`bpp` bytes a texel), for sampling and as a copy target.
@@ -388,26 +412,13 @@ impl GpuCompositor {
                 let p = crate::key::params(k);
                 u[..8].copy_from_slice(&[1.0, p.dir[0], p.dir[1], p.klen, p.t0, p.t1, p.spill, p.dom as f32]);
             }
-            // shortcut: the LUT and tables are uploaded per layer per frame (a 33³ LUT is ~0.6 MB); cache
-            // them by path if many LUT layers limit playback.
             let lut_view = lut.as_ref().map(|l| {
                 let (min, max) = l.domain();
                 u[8] = 1.0;
                 u[9] = l.size as f32;
                 u[12..15].copy_from_slice(&min);
                 u[16..19].copy_from_slice(&max);
-                let texels: Vec<u8> = l.texels().iter().flat_map(|v| v.to_ne_bytes()).collect();
-                let n = l.size as u32;
-                self.texture(
-                    n,
-                    n,
-                    wgpu::TextureFormat::Rgba32Float,
-                    wgpu::TextureDimension::D3,
-                    n,
-                    16,
-                    &texels,
-                )
-                .create_view(&Default::default())
+                self.lut_view(l)
             });
             let table_view = tables.map(|t| {
                 u[10] = 1.0;

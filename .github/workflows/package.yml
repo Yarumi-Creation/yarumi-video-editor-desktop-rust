@@ -143,6 +143,31 @@ jobs:
           sudo apt-get remove -y yarumi
           test ! -e /opt/yarumi
 
+      # A virtual display with software rendering: shows that the window opens and reads a file it is given,
+      # not how it behaves on a real desktop.
+      - name: Open the window on a virtual display
+        run: |
+          sudo apt-get install -y xvfb x11-utils imagemagick libgl1-mesa-dri
+          "$FFMPEG_DIR/bin/ffmpeg" -loglevel error -f lavfi -i testsrc2=s=640x360:r=25:d=2 "$RUNNER_TEMP/clip.mp4"
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=info
+          Xvfb :99 -screen 0 1440x900x24 & sleep 2
+          ./dist/*.AppImage "$RUNNER_TEMP/clip.mp4" > window.log 2>&1 & app=$!
+          sleep 20
+          import -window root window.png || true
+          xwininfo -root -tree > windows.txt || true
+          cat window.log
+          kill -0 $app
+          grep -i yarumi windows.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-window
+          path: |
+            window.png
+            window.log
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
           name: yarumi-linux-x86_64

@@ -30,6 +30,8 @@ export global MediaUi {
     callback rescan();
     // Copy the project with all its media and LUTs into a folder (the originals are only read).
     callback collect();
+    // Percent done while collecting (the button then cancels); "" = idle.
+    in property <string> collecting;
     // The preview reads ready proxies instead of the originals (export never does).
     in property <bool> use-proxies;
     callback set-use-proxies(bool);
@@ -49,7 +51,7 @@ export component MediaWorkspace inherits VerticalLayout {
                 alignment: start;
                 TextButton { text: "Import…"; tip: "Import video, audio, image and subtitle files (Ctrl+I)"; clicked => { root.import(); } }
                 TextButton { text: "Check files"; tip: "Look for moved or deleted media files again"; clicked => { MediaUi.rescan(); } }
-                TextButton { text: "Collect files…"; tip: "Copy the project, every media file and LUT it uses into one folder that can be moved or handed on; the originals are only read"; clicked => { MediaUi.collect(); } }
+                TextButton { text: MediaUi.collecting == "" ? "Collect files…" : "Cancel collecting · " + MediaUi.collecting; tip: MediaUi.collecting != "" ? "Stop and remove the copies made so far" : "Copy the project, every media file and LUT it uses into one folder that can be moved or handed on; the originals are only read"; clicked => { MediaUi.collect(); } }
                 Chip {
                     text: "Use proxies in preview";
                     on: MediaUi.use-proxies;

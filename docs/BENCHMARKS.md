@@ -32,3 +32,28 @@ What the numbers say:
 
 Not measured here: decoding (depends on codec and file; the preview overlay shows live decode and render
 times), export encoding speed, and audio mixing.
+
+## Playback with decoding: 2026-12-23, Windows 11, NVIDIA GTX 1080 Ti (Vulkan), release build
+
+```
+cargo run --release -p yarumi-compositor --example playback -- <video file>
+```
+
+Plays a file through the preview's own decoder pool and compositor. The source here is 5 s of 1080p30
+H.264 at 44 Mb/s with noise (hard to decode). Each frame has 33.3 ms. The first 10 frames, which include
+opening the file, are left out.
+
+| Layers | Full: median / 95 % / late | 1/2 | 1/4 |
+|---|---:|---:|---:|
+| one layer | 10.1 / 18.9 ms / 0 | 5.7 / 14.6 / 0 | 3.8 / 11.1 / 0 |
+| 65³ LUT | 10.2 / 17.2 ms / 0 | 6.2 / 13.0 / 0 | 4.4 / 11.6 / 0 |
+| blur + sharpen | 12.9 / 20.1 ms / 0 | 7.5 / 14.4 / 0 | 5.2 / 12.3 / 0 |
+| 4 layers of the same file | 26.3 / 33.1 ms / 5 of 110 | 14.8 / 21.3 / 0 | 9.4 / 16.2 / 0 |
+
+What the numbers decided:
+
+- **LUT textures are cached.** Uploading a 65³ LUT every frame cost about 2 ms (12.4 ms at Full before).
+- **Frame textures are not reused.** Reusing them instead of making new ones changed nothing measurable, so
+  that code was dropped.
+- **Auto preview quality** steps down after three late frames in a row and tries the next larger size only
+  after a run of frames that took less than half their time, because a size up costs up to about 1.8×.

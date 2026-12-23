@@ -294,7 +294,7 @@ impl App {
         let sf = clip.source_frame(frame);
         clip.edit_param(prop, |p| p.set(sf, (value as f64).clamp(lo, hi)));
         let layers = self.preview_layers(&seq);
-        let (w, h) = super::preview_size(&seq);
+        let (w, h) = self.preview_size(&seq);
         self.preview.request(layers, w, h);
     }
 

@@ -1,6 +1,6 @@
 import { Theme, Hint } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, TextButton, PanelHeader, Panel, NotImplemented, Chip } from "widgets.slint";
+import { IconButton, TextButton, PanelHeader, Panel, NotImplemented, Chip, KeyActivation } from "widgets.slint";
 import { Timeline, TrackRow, ClipView, KeyMark, Tick, Tools } from "timeline.slint";
 import { ExportWorkspace, ExportUi, OptionRow } from "export.slint";
 import { ParamsPanel, ParamsUi, ParamRow, GraphKey } from "params.slint";
@@ -655,6 +655,12 @@ export global MaskOverlay {
     callback released();
 }
 
+// Resolution of the program monitor; driven from Rust (crates/app/src/app/quality.rs).
+export global PreviewUi {
+    in property <string> quality;
+    callback next-quality();
+}
+
 component Monitor inherits Panel {
     in property <string> title;
     in property <image> frame;
@@ -668,13 +674,22 @@ component Monitor inherits Panel {
         PanelHeader {
             title: root.title;
             if MulticamUi.available: Chip {
-                x: parent.width - self.width - note.width - 16px;
+                x: quality.x - self.width - 6px;
                 y: (parent.height - self.height) / 2;
                 height: 18px;
                 width: 56px;
                 text: "Angles";
                 on: MulticamUi.show;
                 clicked => { MulticamUi.toggle(); }
+            }
+            quality := Chip {
+                x: parent.width - self.width - note.width - 16px;
+                y: (parent.height - self.height) / 2;
+                height: 18px;
+                width: self.min-width;
+                text: PreviewUi.quality;
+                accessible-label: "Preview resolution: " + PreviewUi.quality + ". Activate for the next choice (Auto, Full, 1/2, 1/4)";
+                clicked => { PreviewUi.next-quality(); }
             }
             note := Text {
                 x: parent.width - self.width - 8px;
@@ -904,8 +919,38 @@ component Inspector inherits Panel {
     }
 }
 
+export struct RecentRow {
+    name: string,
+    path: string,
+    missing: bool,
+}
+
+component RecentItem inherits Rectangle {
+    in property <RecentRow> entry;
+    callback clicked;
+    height: 36px;
+    border-radius: 3px;
+    border-width: fs.has-focus ? 1px : 0px;
+    border-color: Theme.text;
+    background: ta.has-hover ? Theme.panel-alt : transparent;
+    accessible-role: button;
+    accessible-label: "Open " + root.entry.name + (root.entry.missing ? ", file not found" : "") + ", " + root.entry.path;
+    accessible-action-default => { root.clicked(); }
+    VerticalLayout {
+        alignment: center;
+        padding-left: 8px;
+        padding-right: 8px;
+        Text { text: root.entry.name; color: root.entry.missing ? Theme.text-faint : Theme.text; font-size: Theme.fs; overflow: elide; }
+        Text { text: root.entry.missing ? "Not found: " + root.entry.path : root.entry.path; color: Theme.text-faint; font-size: 10px; overflow: elide; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    fs := KeyActivation { activated => { root.clicked(); } }
+}
+
 component Home inherits Rectangle {
     in property <[InfoRow]> system;
+    in property <[RecentRow]> recent;
+    callback open-recent(int);
     callback new-project;
     callback open-project;
     background: Theme.bg;
@@ -939,6 +984,17 @@ component Home inherits Rectangle {
                 alignment: start;
                 TextButton { text: "New Project"; primary: true; tip: "Ctrl+N"; clicked => { root.new-project(); } }
                 TextButton { text: "Open Project…"; tip: "Ctrl+O"; clicked => { root.open-project(); } }
+            }
+            if root.recent.length > 0: Text { text: "RECENT PROJECTS"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; letter-spacing: 0.6px; }
+            if root.recent.length > 0: VerticalLayout {
+                for r[i] in root.recent: RecentItem { entry: r; clicked => { root.open-recent(i); } }
+            }
+            if root.recent.length == 0: VerticalLayout {
+                spacing: 4px;
+                Text { text: "FIRST STEPS"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; letter-spacing: 0.6px; }
+                Text { text: "1.  Start a new project and import your clips (Ctrl+I)."; color: Theme.text; font-size: Theme.fs; }
+                Text { text: "2.  Drag them onto the timeline, then trim their edges or cut with the razor (C)."; color: Theme.text; font-size: Theme.fs; wrap: word-wrap; }
+                Text { text: "3.  Open the Export tab, choose a file name and press Export."; color: Theme.text; font-size: Theme.fs; }
             }
             Rectangle { height: 1px; background: Theme.border; }
             Text { text: "SYSTEM"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; letter-spacing: 0.6px; }
@@ -1137,6 +1193,8 @@ export component MainWindow inherits Window {
 
     // Home / settings
     in property <[InfoRow]> system-info;
+    in property <[RecentRow]> recent;
+    callback open-recent(int);
     in property <[Choice]> themes;
     in property <[Choice]> accents;
     in property <int> theme-index;
@@ -1225,6 +1283,8 @@ export component MainWindow inherits Window {
                     system: root.system-info;
                     new-project => { root.command("new"); root.workspace = 2; }
                     open-project => { root.command("open"); }
+                    recent: root.recent;
+                    open-recent(i) => { root.open-recent(i); }
                 }
                 if root.workspace == 1: MediaWorkspace { import => { root.import(); keys.focus(); } }
                 if root.workspace == 2: VerticalLayout {

@@ -28,6 +28,8 @@ pub enum ProjectError {
     TooNew { found: u32 },
     #[error("project file has no format_version field")]
     MissingVersion,
+    #[error("cancelled")]
+    Cancelled,
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> ProjectError + '_ {

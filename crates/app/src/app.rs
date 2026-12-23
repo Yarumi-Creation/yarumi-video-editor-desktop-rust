@@ -30,6 +30,7 @@ mod mixer;
 mod motion;
 mod multicam;
 mod params;
+pub mod quality;
 mod sequences;
 mod subtitles;
 
@@ -164,7 +165,12 @@ pub struct App {
     /// The audio engine is playing and is the master clock.
     audio_clock: bool,
     dropped_frames: u64,
+    auto_level: quality::AutoLevel,
     thumbs: HashMap<AssetId, slint::Image>,
+    /// Counts opened projects, so work started for an earlier one is not applied to this one.
+    loaded: u64,
+    /// Set while files are being collected; storing `true` cancels.
+    collecting: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     offline: HashSet<AssetId>,
     export: export::ExportState,
     /// Displayed master meter levels (dBFS) with decay.
@@ -217,14 +223,6 @@ fn run_posted(f: impl FnOnce(&mut App) + Send + 'static) {
         Ok(mut a) => f(&mut a),
         Err(_) => post(f),
     }
-}
-
-/// Generated preview size: sequence aspect, at most 960 px wide (half resolution for 1080p).
-// shortcut: fixed preview resolution; add the Full/1/2/1/4/Auto selector with the GPU compositor.
-fn preview_size(seq: &Sequence) -> (u32, u32) {
-    let w = seq.width.clamp(16, 960);
-    let h = ((w as u64 * seq.height as u64) / seq.width.max(1) as u64).max(16) as u32;
-    (w & !1, h & !1)
 }
 
 const MEDIA_EXTENSIONS: [&str; 28] = [
@@ -389,7 +387,10 @@ impl App {
             audio,
             audio_clock: false,
             dropped_frames: 0,
+            auto_level: quality::AutoLevel::default(),
             thumbs: HashMap::new(),
+            loaded: 0,
+            collecting: None,
             offline: HashSet::new(),
             clipboard: Vec::new(),
             clipboard_kinds: HashMap::new(),
@@ -699,7 +700,8 @@ impl App {
             self.refresh_subtitles(ui);
         }
         let layers = self.preview_layers(seq);
-        let (w, h) = preview_size(seq);
+        let (w, h) = self.preview_size(seq);
+        self.show_quality(ui);
         self.preview.request(layers, w, h);
         self.refresh_angles(ui);
     }
@@ -748,6 +750,10 @@ impl App {
         }
         if self.transport.is_playing() {
             self.dropped_frames += done.skipped;
+            // Frames of another size were asked for before the last change and say nothing about this one.
+            if (done.width, done.height) == self.preview_size(self.seq()) {
+                self.auto_level.frame(done.render_ms, 1000.0 / self.seq().rate.to_f64());
+            }
         }
         ui.set_monitor_note(
             format!(
@@ -772,10 +778,7 @@ impl App {
         if self.compositor_desc != done.compositor {
             let info = ui.get_system_info();
             if info.row_count() > 3 {
-                let value = format!(
-                    "{} compositor on a background thread, preview up to 960 px wide",
-                    done.compositor
-                );
+                let value = format!("{} compositor on a background thread", done.compositor);
                 info.set_row_data(
                     3,
                     InfoRow {
@@ -1856,6 +1859,7 @@ impl App {
         match self.project.save(&path) {
             Ok(()) => {
                 self.status(format!("Saved {}", path.display()), false);
+                self.add_recent(path.clone());
                 self.path = Some(path);
                 self.mark_saved();
             }
@@ -1873,6 +1877,10 @@ impl App {
         self.parked.clear();
         self.positions.clear();
         self.project = project;
+        self.loaded += 1;
+        if let Some(p) = &path {
+            self.add_recent(p.clone());
+        }
         self.path = path;
         self.mark_saved();
         self.playhead = 0;
@@ -1882,6 +1890,26 @@ impl App {
         self.scan_media();
         self.sequence_changed();
         self.refresh();
+    }
+
+    fn add_recent(&mut self, path: PathBuf) {
+        self.settings.add_recent(path);
+        self.save_settings();
+        if let Some(ui) = self.ui.upgrade() {
+            self.show_recent(&ui);
+        }
+    }
+
+    // shortcut: looks for each file on the UI thread; move to a worker if projects on slow network drives
+    // delay opening or saving.
+    pub fn show_recent(&self, ui: &MainWindow) {
+        let row = |p: &PathBuf| yarumi_ui::RecentRow {
+            name: p.file_stem().unwrap_or_default().to_string_lossy().as_ref().into(),
+            path: p.to_string_lossy().as_ref().into(),
+            missing: !p.is_file(),
+        };
+        let rows: Vec<_> = self.settings.recent.iter().map(row).collect();
+        ui.set_recent(ModelRc::new(VecModel::from(rows)));
     }
 
     fn set_theme(&mut self, theme: Option<usize>, accent: Option<usize>) {
@@ -2285,9 +2313,20 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     mask_tool::wire(ui, app);
     subtitles::wire(ui, app);
     params::wire(ui, app);
+    quality::wire(ui, app);
     graph::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));
+    app.borrow().show_recent(ui);
+    let a = app.clone();
+    ui.on_open_recent(move |i| {
+        let path = usize::try_from(i)
+            .ok()
+            .and_then(|i| a.borrow().settings.recent.get(i).cloned());
+        if let Some(p) = path.filter(|_| confirm_discard(&a)) {
+            open_project(&a, &p);
+        }
+    });
     let a = app.clone();
     ui.on_key(move |text, ctrl, shift, alt| {
         if ctrl {

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.2.0 — unreleased
+
+Editing
+- Blend modes per clip: Normal, Multiply, Screen and Add, in the Inspector.
+- Adjustment layers: a clip whose colour, LUT, wheels, curves, blur and sharpen change every track below it,
+  limited by its mask and opacity.
+- Drag and drop: bin items onto a track, transitions and plugins (the bin's new Effects tab) onto a clip.
+- Paste attributes (Ctrl+Alt+V): give selected clips the copied clip's look and sound in one undo step.
+- Export loudness: −14, −16 or −23 LUFS (EBU R128) with one gain for the whole export. Peaks stay under
+  −1 dBTP, and the result says when that kept it from the target.
+
+Preview and speed
+- Preview quality on the program monitor: Full, 1/2, 1/4 or Auto. It was fixed at 960 px wide.
+- LUT textures stay on the GPU between frames (about 2 ms per frame with a 65³ LUT).
+- A playback benchmark that includes decoding (docs/BENCHMARKS.md).
+
+Ease of use
+- The Home page lists the last eight projects, and first steps while there are none.
+- Multicam sync, relinking and timeline import no longer freeze the window.
+- Collect files shows its progress and can be cancelled; that removes only what it had copied.
+
+Fixes
+- "Open with Yarumi" and files on the command line are opened. The Linux menu entry offered this, but the
+  files were ignored.
+- Linux and macOS: "Open plugins folder" opens the folder (it tried to start Windows Explorer).
+
+Projects are saved as format 2, which 0.1.x cannot open; projects from 0.1.x open as before.
+
 ## 0.1.1 — 2026-12-10
 
 - New application icon (window, Windows programs, Linux menus and packages).

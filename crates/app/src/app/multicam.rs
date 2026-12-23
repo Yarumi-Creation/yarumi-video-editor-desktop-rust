@@ -51,6 +51,41 @@ fn build(base: &Sequence, name: String, angles: &[Angle], starts: &[i64]) -> Seq
     seq
 }
 
+/// Where each camera starts, in frames after the first one: lined up by sound, or as placed on the timeline
+/// when there is no sound to go by. Reads the files, so it runs on a worker thread.
+fn line_up(
+    angles: &[Angle],
+    paths: &[std::path::PathBuf],
+    placed: &[i64],
+    rate: yarumi_core::FrameRate,
+) -> (Vec<i64>, Vec<String>) {
+    let mut starts = vec![0i64];
+    let mut notes = Vec::new();
+    for i in 1..angles.len() {
+        let as_placed = placed[i] - placed[0];
+        if !(angles[0].audio && angles[i].audio) {
+            notes.push(format!("{}: no sound to sync by, kept as placed", angles[i].name));
+            starts.push(as_placed);
+            continue;
+        }
+        match yarumi_audio::sync_offset(&paths[0], &paths[i], 60.0) {
+            Ok(s) if s.confidence >= 0.2 => starts.push((s.offset_s * rate.to_f64()).round() as i64),
+            Ok(s) => {
+                notes.push(format!(
+                    "{}: sound match too weak ({:.2}), kept as placed",
+                    angles[i].name, s.confidence
+                ));
+                starts.push(as_placed);
+            }
+            Err(e) => {
+                notes.push(format!("{}: {e}; kept as placed", angles[i].name));
+                starts.push(as_placed);
+            }
+        }
+    }
+    (starts, notes)
+}
+
 impl App {
     /// Builds a multicam clip from the selected video clips (2 to 9 cameras) and puts it in their place.
     pub(super) fn multicam_selection(&mut self) {
@@ -88,38 +123,40 @@ impl App {
             paths.push(path.clone());
             placed.push(c.start - c.source_in);
         }
+        let picked: Vec<(usize, Clip)> = picked.into_iter().map(|(t, c)| (t, c.clone())).collect();
         if !(2..=9).contains(&angles.len()) {
             return self.status(
                 "Select 2 to 9 video clips from different camera files to make a multicam clip",
                 true,
             );
         }
-        // Line up by sound against the first camera; without sound, keep them as placed.
-        // shortcut: runs on the UI thread (about a second per camera in debug builds); move to a worker if
-        // long files make the UI stall.
-        let mut starts = vec![0i64];
-        let mut notes = Vec::new();
-        for i in 1..angles.len() {
-            let as_placed = placed[i] - placed[0];
-            if !(angles[0].audio && angles[i].audio) {
-                notes.push(format!("{}: no sound to sync by, kept as placed", angles[i].name));
-                starts.push(as_placed);
-                continue;
-            }
-            match yarumi_audio::sync_offset(&paths[0], &paths[i], 60.0) {
-                Ok(s) if s.confidence >= 0.2 => starts.push((s.offset_s * rate.to_f64()).round() as i64),
-                Ok(s) => {
-                    notes.push(format!(
-                        "{}: sound match too weak ({:.2}), kept as placed",
-                        angles[i].name, s.confidence
-                    ));
-                    starts.push(as_placed);
-                }
-                Err(e) => {
-                    notes.push(format!("{}: {e}; kept as placed", angles[i].name));
-                    starts.push(as_placed);
-                }
-            }
+        self.status(format!("Matching the sound of {} cameras…", angles.len()), false);
+        let within = seq.id;
+        std::thread::spawn(move || {
+            let (starts, notes) = line_up(&angles, &paths, &placed, rate);
+            super::post(move |a| a.finish_multicam(within, picked, angles, starts, notes));
+        });
+    }
+
+    /// Puts the multicam clip in place of the cameras, unless they changed while their sound was matched.
+    fn finish_multicam(
+        &mut self,
+        within: yarumi_core::SequenceId,
+        picked: Vec<(usize, Clip)>,
+        angles: Vec<Angle>,
+        starts: Vec<i64>,
+        notes: Vec<String>,
+    ) {
+        let seq = self.seq();
+        let same = |(t, c): &(usize, Clip)| {
+            seq.find_clip(c.id)
+                .is_some_and(|(track, i)| track == *t && seq.tracks[track].clips[i] == *c)
+        };
+        if seq.id != within || !picked.iter().all(same) {
+            return self.status(
+                "No multicam clip was made: the clips changed while their sound was being matched. Select them and try again",
+                true,
+            );
         }
         let taken: Vec<String> = self.project_snapshot().sequences.into_iter().map(|s| s.name).collect();
         let name = (1..)
@@ -230,7 +267,7 @@ impl App {
         g.set_active(i32::from(active));
         g.set_show(self.angle_view);
         if self.angle_view {
-            let (w, h) = super::preview_size(self.seq());
+            let (w, h) = super::quality::size(self.seq(), self.seq().width.div_ceil(960).max(1));
             self.angles.request(layers, w, h);
         }
     }

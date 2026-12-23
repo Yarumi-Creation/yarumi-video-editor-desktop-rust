@@ -2,10 +2,12 @@
 
 A native, cross-platform non-linear video editor written in Rust with a Slint interface.
 
-> **Status: pre-release (0.1.0, not distributed).** Editing, effects, colour, audio, titles, Manim
-> Studio, subtitles with local transcription, multicam, interchange and export all work on Windows, where
-> it is developed and tested; macOS and Linux have not been built or tested yet. Licences for redistribution are
-> not settled. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for exactly what works and how it was
+> **Status: pre-release.** [Downloads](https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust/releases)
+> for Windows and Linux. Editing, effects, colour, audio, titles, Manim Studio, subtitles with local
+> transcription, multicam, interchange and export all work on Windows, where it is developed and tested. The
+> Linux packages are built, installed and started by CI, but have not been used for editing on a real desktop.
+> The code builds and passes its tests on macOS; there is no macOS download. Yarumi's own licence is not chosen
+> yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for exactly what works and how it was
 > checked.
 
 ## What works today
@@ -13,6 +15,8 @@ A native, cross-platform non-linear video editor written in Rust with a Slint in
 - Timeline with V/A tracks, targeting, lock, visibility, mute/solo, add tracks
 - Frame-accurate edits: insert, overwrite, razor, delete, ripple delete, move (across tracks),
   trim, ripple trim, rolling, slip, slide — linked clips follow — with undo/redo
+- Drag and drop from the bin to a track, and transitions or plugins onto a clip
+- Blend modes (Normal, Multiply, Screen, Add), adjustment layers, and paste attributes
 - Snapping, markers, in/out points, timecode (incl. 29.97/59.94 drop-frame)
 - Instant-based playback clock (Space, J/K/L shuttle, frame stepping, edit-point jumps)
 - Media import through FFmpeg (video, audio, images) with thumbnails, metadata and offline detection
@@ -28,6 +32,8 @@ A native, cross-platform non-linear video editor written in Rust with a Slint in
 - Subtitles workspace: cue list with jump, text editing, SRT / WebVTT / ASS import and export (ASS keeps the title look); soft subtitle tracks in exported MP4 / MOV / MKV / WebM (styled ASS in MKV)
 - Color workspace: luma waveform, RGB histogram and vectorscope beside brightness, contrast and saturation
 - Audio playback through CPAL, with the audio device as the master clock at normal speed
+- Preview quality: Full, 1/2, 1/4, or Auto, which follows what playback can keep up with
+- Export loudness targets (−14, −16, −23 LUFS) that keep peaks under −1 dBTP
 - Export to MP4/MOV/MKV/WebM: encoders probed on your machine (incl. AMD AMF / NVENC / Quick Sync when
   they actually work), progress and cancel, two-pass x264, 10-bit HDR (PQ / HLG), presets, and a queue of several exports
 - Filter plugins: JSON manifests wrapping allowlisted FFmpeg filters as clip effects (see docs/PLUGIN_DEVELOPMENT.md)
@@ -76,6 +82,7 @@ once in the Subtitles workspace. Building it needs CMake and a C++ compiler (see
 | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo | Ctrl+N/O/S, Ctrl+Shift+S | Project files |
 | Ctrl+I | Import media | Ctrl+D | Cross dissolve into the selected clip(s) (toggle) |
 | Ctrl+C / Ctrl+X | Copy / cut selected clips | Ctrl+V | Paste at the playhead (same tracks, overwrites) |
+| Ctrl+Alt+V | Paste attributes onto the selected clips | | |
 | 1–9 | Cut to multicam angle | Shift+M | Mask tool |
 | Tab / Shift+Tab | Move between buttons | Space / Enter | Press the focused button |
 
@@ -89,5 +96,5 @@ Mouse: wheel scrolls horizontally, Shift+wheel vertically, Ctrl+wheel zooms at t
 
 ## License
 
-Not chosen yet. Note that bundling FFmpeg with GPL components (x264, x265) would require a GPL-compatible
-license for distributed builds; see THIRD_PARTY_NOTICES.md.
+Not chosen yet. The packages bundle an FFmpeg build with GPL components (x264, x265), which calls for a
+GPL-compatible licence; see THIRD_PARTY_NOTICES.md.

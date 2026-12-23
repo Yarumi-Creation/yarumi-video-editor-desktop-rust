@@ -232,6 +232,10 @@ impl App {
 
     /// Copies the project with its media and LUTs into a folder, in the background.
     fn collect_files(&mut self) {
+        if let Some(c) = &self.collecting {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
         let Some(dir) = rfd::FileDialog::new()
             .set_title("Collect the project and its files into a folder")
             .pick_folder()
@@ -241,15 +245,45 @@ impl App {
         self.sync_project();
         let project = self.project.clone();
         self.status(format!("Collecting {} into {}…", project.name, dir.display()), false);
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.collecting = Some(cancel.clone());
+        self.show_collecting("0 %");
         std::thread::spawn(move || {
-            // shortcut: no progress or cancel while copying; add them if large shows make the wait unclear.
             let allowed = |p: &std::path::Path| {
                 p.extension()
                     .map(|e| e.to_string_lossy().to_lowercase())
                     .is_some_and(|e| e == "cube" || super::MEDIA_EXTENSIONS.contains(&e.as_str()))
             };
-            let result = project.collect(&dir, allowed);
-            super::post(move |a| match result {
+            let mut shown = 0;
+            let result = project.collect(&dir, allowed, |done, total| {
+                let percent = (done * 100).checked_div(total).unwrap_or(100);
+                if percent != shown {
+                    shown = percent;
+                    super::post(move |a| a.show_collecting(&format!("{percent} %")));
+                }
+                !cancel.load(std::sync::atomic::Ordering::Relaxed)
+            });
+            super::post(move |a| {
+                a.collecting = None;
+                a.show_collecting("");
+                a.on_collected(result);
+            });
+        });
+    }
+
+    /// Progress on the Collect button, which cancels while it is shown; "" = idle.
+    fn show_collecting(&self, text: &str) {
+        // Progress that arrives after the end must not bring the Cancel button back.
+        let text = if self.collecting.is_some() { text } else { "" };
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<MediaUi>().set_collecting(text.into());
+        }
+    }
+
+    fn on_collected(&self, result: Result<yarumi_project::Collected, yarumi_project::ProjectError>) {
+        let a = self;
+        {
+            match result {
                 Ok(c) => {
                     let mut missing = match c.missing.len() {
                         0 => String::new(),
@@ -268,9 +302,12 @@ impl App {
                         !c.missing.is_empty() || !c.skipped.is_empty(),
                     );
                 }
+                Err(yarumi_project::ProjectError::Cancelled) => {
+                    a.status("Collecting cancelled; the copies it had made were removed", false)
+                }
                 Err(e) => a.status(format!("Could not collect the project: {e}"), true),
-            });
-        });
+            }
+        }
     }
 
     fn relink(&mut self, i: i32) {
@@ -285,11 +322,22 @@ impl App {
         else {
             return;
         };
-        // shortcut: probes on the UI thread (a local probe takes milliseconds); move to the import thread
-        // if relinking files on slow network shares stalls the window.
-        let result = yarumi_media::probe(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|info| self.project.relink(id, path.clone(), info));
+        self.status(format!("Reading {}…", path.display()), false);
+        std::thread::spawn(move || {
+            let info = yarumi_media::probe(&path).map_err(|e| e.to_string());
+            super::post(move |a| a.on_relink(id, name, path, info));
+        });
+    }
+
+    /// The asset is found by its id, so a project opened meanwhile is left alone.
+    fn on_relink(
+        &mut self,
+        id: yarumi_core::AssetId,
+        name: String,
+        path: std::path::PathBuf,
+        info: Result<yarumi_media::MediaInfo, String>,
+    ) {
+        let result = info.and_then(|info| self.project.relink(id, path.clone(), info));
         match result {
             Ok(()) => {
                 self.assets_dirty = true;
