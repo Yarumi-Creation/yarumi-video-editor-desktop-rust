@@ -40,6 +40,11 @@ export global ParamsUi {
     callback toggle-key(int);
     callback goto-key(int, bool);
     callback reset();
+    // How the selected video clips combine with the tracks below; -1 hides the choice (none, or mixed: -2).
+    in property <[string]> blend-modes;
+    in property <int> blend-mode: -1;
+    callback set-blend-mode(int);
+    callback paste-attributes();
     // Keyframe graph of one animated row (-1 = closed).
     in property <int> graph-row: -1;
     in property <string> graph-title;

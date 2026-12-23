@@ -98,6 +98,7 @@ pub fn write_edl(project: &Project, seq: &Sequence) -> String {
             Some(AssetSource::Media { path, .. }) => out += &format!("* SOURCE FILE: {}\n", path.display()),
             Some(AssetSource::Sequence { .. }) => out += "* NESTED SEQUENCE\n",
             Some(AssetSource::Title {}) => out += &format!("* TITLE: {}\n", c.text.replace(['\r', '\n'], " ")),
+            Some(AssetSource::Adjustment {}) => out += "* ADJUSTMENT LAYER\n",
             _ => out += "* GENERATED COLOUR MATTE\n",
         }
         if c.dissolve_in > 0 {
@@ -160,6 +161,10 @@ pub fn write_otio(project: &Project, seq: &Sequence) -> String {
                     Some(AssetSource::Title {}) => json!({
                         "OTIO_SCHEMA": "GeneratorReference.1", "name": "", "generator_kind": "Title",
                         "parameters": { "text": c.text }, "available_range": null, "metadata": {}
+                    }),
+                    Some(AssetSource::Adjustment {}) => json!({
+                        "OTIO_SCHEMA": "GeneratorReference.1", "name": "", "generator_kind": "Adjustment",
+                        "parameters": {}, "available_range": null, "metadata": {}
                     }),
                     _ => json!({ "OTIO_SCHEMA": "MissingReference.1", "name": "", "available_range": null, "metadata": {} }),
                 };
@@ -505,6 +510,8 @@ pub fn read_otio(
                     Some((b.generated(&name, AssetSource::ColorMatte { rgba }), None))
                 } else if rs.starts_with("GeneratorReference.") && r["generator_kind"] == "Title" {
                     Some((b.generated(&name, AssetSource::Title {}), None))
+                } else if rs.starts_with("GeneratorReference.") && r["generator_kind"] == "Adjustment" {
+                    Some((b.generated(&name, AssetSource::Adjustment {}), None))
                 } else {
                     b.warnings
                         .push(format!("{name}: no media file is referenced; left out"));

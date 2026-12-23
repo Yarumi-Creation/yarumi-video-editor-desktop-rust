@@ -5,12 +5,13 @@
 // conversion to the GPU and display the texture in Slint directly once preview uses a shared device.
 
 use crate::{FrameSource, Layer, OFFLINE, Source, colour_tables, decoded, fit, radii};
-use yarumi_media::VideoFrame;
+use yarumi_timeline::BlendMode;
 
 pub struct GpuCompositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    pipeline: wgpu::RenderPipeline,
+    /// One per blend mode, in `BlendMode::ALL` order.
+    pipelines: Vec<wgpu::RenderPipeline>,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     target: Option<Target>,
@@ -109,10 +110,11 @@ impl GpuCompositor {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let blend = wgpu::BlendState {
+        // The canvas is opaque, so fixed-function blending covers every mode (same maths as `blend_over`).
+        let blend = |src_factor, dst_factor| wgpu::BlendState {
             color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::SrcAlpha,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                src_factor,
+                dst_factor,
                 operation: wgpu::BlendOperation::Add,
             },
             // Canvas stays opaque, like the CPU "over".
@@ -122,31 +124,43 @@ impl GpuCompositor {
                 operation: wgpu::BlendOperation::Add,
             },
         };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("layer"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: FORMAT,
-                    blend: Some(blend),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        use wgpu::BlendFactor as F;
+        let pipeline = |entry, state| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("layer"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: FORMAT,
+                        blend: Some(state),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipelines = BlendMode::ALL
+            .iter()
+            .map(|m| match m {
+                BlendMode::Normal => pipeline("fs", blend(F::SrcAlpha, F::OneMinusSrcAlpha)),
+                BlendMode::Multiply => pipeline("fs_multiply", blend(F::Dst, F::Zero)),
+                BlendMode::Screen => pipeline("fs_light", blend(F::OneMinusDst, F::One)),
+                BlendMode::Add => pipeline("fs_light", blend(F::One, F::One)),
+            })
+            .collect();
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("layer"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -157,7 +171,7 @@ impl GpuCompositor {
         Ok(Self {
             device,
             queue,
-            pipeline,
+            pipelines,
             layout,
             sampler,
             target: None,
@@ -247,18 +261,70 @@ impl GpuCompositor {
         tex
     }
 
-    /// The layer's decoded pixels after key, LUT, colour tables, blur and sharpen, run as compute passes
+    /// Draws the queued layers onto the canvas, clearing it first when `clear`.
+    fn draw(&self, enc: &mut wgpu::CommandEncoder, groups: &[(BlendMode, wgpu::BindGroup)], clear: bool) {
+        let t = self.target.as_ref().expect("created before drawing");
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("composite"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &t.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: if clear {
+                        wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        for (mode, g) in groups {
+            pass.set_pipeline(&self.pipelines[*mode as usize]);
+            pass.set_bind_group(0, g, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
+    /// Draws what is queued, then returns a copy of the canvas for an adjustment layer to work on.
+    fn canvas_copy(&self, groups: &[(BlendMode, wgpu::BindGroup)], clear: bool) -> wgpu::TextureView {
+        let t = self.target.as_ref().expect("created before drawing");
+        let copy = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("canvas copy"),
+            size: t.texture.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.draw(&mut enc, groups, clear);
+        enc.copy_texture_to_texture(t.texture.as_image_copy(), copy.as_image_copy(), t.texture.size());
+        self.queue.submit([enc.finish()]);
+        copy.create_view(&Default::default())
+    }
+
+    /// `input` (`fw`×`fh`) after the layer's key, LUT, colour tables, blur and sharpen, run as compute passes
     /// with the same maths as the CPU reference (`crate::effects`).
-    fn layer_texture(&self, f: &VideoFrame, layer: &Layer, w: u32, h: u32) -> Result<wgpu::TextureView, String> {
-        let input = self.upload(f.width, f.height, &f.rgba);
+    fn effects(
+        &self,
+        input: wgpu::TextureView,
+        (fw, fh): (u32, u32),
+        layer: &Layer,
+        w: u32,
+        h: u32,
+    ) -> Result<wgpu::TextureView, String> {
         let tables = colour_tables(layer);
         let lut = layer.lut.as_deref().map(crate::lut::load).transpose()?;
-        let (blur_px, sharpen_px) = radii(f, layer, w, h);
+        let (blur_px, sharpen_px) = radii((fw, fh), layer, w, h);
         let blur_sigma = (layer.blur > 0.0).then_some(blur_px / 3.0).filter(|s| *s >= 0.3);
         if layer.key.is_none() && lut.is_none() && tables.is_none() && blur_sigma.is_none() && layer.sharpen <= 0.0 {
             return Ok(input);
         }
-        let (fw, fh) = (f.width, f.height);
         let storage = || {
             self.device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -390,15 +456,30 @@ impl GpuCompositor {
     ) -> Result<(Vec<u8>, Vec<String>), String> {
         let mut errors = Vec::new();
         let first = layers.iter().rposition(Layer::is_opaque_full).unwrap_or(0);
+        self.target(w, h);
         let mut groups = Vec::new();
+        let mut clear = true;
         for layer in &layers[first..] {
             let x = &layer.xform;
             let (view, base) = match &layer.source {
                 Source::Matte(c) => (self.upload(1, 1, c), (w as f32, h as f32)),
                 Source::Missing => (self.upload(1, 1, &OFFLINE), (w as f32, h as f32)),
+                Source::Adjustment => {
+                    let below = self.canvas_copy(&groups, clear);
+                    groups.clear();
+                    clear = false;
+                    match self.effects(below, (w, h), layer, w, h) {
+                        Ok(view) => (view, (w as f32, h as f32)),
+                        Err(e) => {
+                            errors.push(e);
+                            continue;
+                        }
+                    }
+                }
                 Source::Media { .. } | Source::MediaBlend { .. } | Source::Text { .. } | Source::Nested { .. } => {
                     match decoded(layer, source, w, h).and_then(|f| {
-                        let view = self.layer_texture(&f, layer, w, h)?;
+                        let input = self.upload(f.width, f.height, &f.rgba);
+                        let view = self.effects(input, (f.width, f.height), layer, w, h)?;
                         Ok((view, fit(f.width, f.height, w, h)))
                     }) {
                         Ok(v) => v,
@@ -473,7 +554,7 @@ impl GpuCompositor {
                 mapped_at_creation: false,
             });
             self.queue.write_buffer(&buffer, 0, &bytes);
-            groups.push(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("layer"),
                 layout: &self.layout,
                 entries: &[
@@ -490,32 +571,13 @@ impl GpuCompositor {
                         resource: wgpu::BindingResource::Sampler(&self.sampler),
                     },
                 ],
-            }));
+            });
+            groups.push((layer.blend, group));
         }
 
-        self.target(w, h);
         let t = self.target.as_ref().expect("created");
         let mut enc = self.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("composite"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            for g in &groups {
-                pass.set_bind_group(0, g, &[]);
-                pass.draw(0..3, 0..1);
-            }
-        }
+        self.draw(&mut enc, &groups, clear);
         enc.copy_texture_to_buffer(
             t.texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {

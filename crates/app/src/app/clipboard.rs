@@ -82,6 +82,38 @@ impl App {
         self.refresh();
     }
 
+    /// Gives the selected clips the look and sound of the copied one: video clips take after the first copied
+    /// video clip, audio clips after the first copied audio clip.
+    pub(super) fn paste_attributes(&mut self) {
+        let source = |kind| self.clipboard.iter().find(|(t, _)| self.clipboard_kind(*t) == kind);
+        let (seq, adjustment) = (self.seq(), yarumi_project::AssetSource::Adjustment {});
+        let mut items = Vec::new();
+        for id in &self.selection {
+            let Some((t, c)) = seq.find_clip(*id) else { continue };
+            let Some((_, from)) = source(seq.tracks[t].kind) else {
+                continue;
+            };
+            let mut from = Box::new(from.clone());
+            // Plugins work on a clip's own picture, which an adjustment layer does not have.
+            let target = &seq.tracks[t].clips[c];
+            if self.project.asset(target.asset).is_some_and(|a| a.source == adjustment) {
+                from.effects.clear();
+            }
+            items.push((*id, from));
+        }
+        if items.is_empty() {
+            return self.status(
+                "Paste attributes: copy a clip (Ctrl+C), then select the clips that should look like it",
+                true,
+            );
+        }
+        let n = items.len();
+        if self.exec(EditCommand::PasteAttributes { items }) {
+            self.status(format!("Pasted attributes onto {n} clip(s)"), false);
+        }
+        self.refresh();
+    }
+
     /// Kind of track clipboard entry `t` was copied from (its clip's track kind at copy time).
     fn clipboard_kind(&self, t: usize) -> yarumi_timeline::TrackKind {
         self.clipboard_kinds

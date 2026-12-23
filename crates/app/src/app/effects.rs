@@ -8,13 +8,14 @@ use yarumi_timeline::{EditCommand, Transition};
 use yarumi_ui::{AppliedPlugin, EffectItem, EffectsUi, MainWindow, PluginParamRow, PluginRow};
 
 /// Built-in effects every clip carries: (heading, name, detail).
-const BUILT_IN: [(&str, &str, &str); 13] = [
+const BUILT_IN: [(&str, &str, &str); 14] = [
     (
         "VIDEO — on every clip, keyframable in the Inspector",
         "Transform",
         "Position, scale and rotation",
     ),
     ("", "Opacity", "Blends the clip over the tracks below"),
+    ("", "Blend mode", "Normal, Multiply, Screen or Add, in the Inspector"),
     (
         "",
         "Brightness & Contrast",
@@ -25,16 +26,8 @@ const BUILT_IN: [(&str, &str, &str); 13] = [
         "Saturation",
         "0 % is greyscale, 400 % the maximum; scopes in the Color workspace",
     ),
-    (
-        "",
-        "Gaussian blur",
-        "Radius in sequence pixels (0 = sharp); computed on the CPU",
-    ),
-    (
-        "",
-        "Sharpen",
-        "Unsharp mask, 4.5 px radius at 1080p; amount in %; computed on the CPU",
-    ),
+    ("", "Gaussian blur", "Radius in sequence pixels (0 = sharp)"),
+    ("", "Sharpen", "Unsharp mask, 4.5 px radius at 1080p; amount in %"),
     (
         "",
         "3D LUT (.cube)",
@@ -43,7 +36,7 @@ const BUILT_IN: [(&str, &str, &str); 13] = [
     (
         "",
         "Chroma key",
-        "Green / blue screen or any colour, in the Color workspace; computed on the CPU",
+        "Green / blue screen or any colour, in the Color workspace",
     ),
     (
         "",
@@ -129,11 +122,6 @@ impl App {
             )
         });
         items.extend(BUILT_IN.iter().map(|(h, n, d)| item(h, n, d)));
-        items.push(item(
-            "NOT AVAILABLE YET",
-            "Stacked GPU effects, bezier and animated masks",
-            "Planned; not implemented in this build",
-        ));
         let g = ui.global::<EffectsUi>();
         g.set_items(ModelRc::from(Rc::new(VecModel::from(items))));
         self.refresh_plugins(ui);
@@ -216,6 +204,17 @@ impl App {
         let Some(id) = self.plugin_target() else {
             return self.status("Plugins: select one video clip", true);
         };
+        let adjustment = yarumi_project::AssetSource::Adjustment {};
+        if self
+            .clip(id)
+            .and_then(|c| self.project.asset(c.asset))
+            .is_some_and(|a| a.source == adjustment)
+        {
+            return self.status(
+                "Plugins work on a clip's own picture; an adjustment layer uses the colour, blur and sharpen settings",
+                true,
+            );
+        }
         let Some(mut effects) = self.clip(id).map(|c| c.effects.clone()) else {
             return;
         };
@@ -226,7 +225,21 @@ impl App {
         self.refresh();
     }
 
-    fn apply_effect(&mut self, i: i32) {
+    pub(super) fn add_plugin(&mut self, i: i32) {
+        let Some(p) = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.plugins.0.get(i))
+            .map(|p| p.effect())
+        else {
+            return;
+        };
+        self.edit_effects(|list| {
+            list.push(p);
+            Ok(())
+        });
+    }
+
+    pub(super) fn apply_effect(&mut self, i: i32) {
         let targets = self.dissolvable(self.selection.iter().copied());
         if targets.is_empty() {
             self.status(
@@ -275,20 +288,7 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     let a = app.clone();
     g.on_apply(move |i| a.borrow_mut().apply_effect(i));
     let a = app.clone();
-    g.on_add_plugin(move |i| {
-        let mut a = a.borrow_mut();
-        let Some(p) = usize::try_from(i)
-            .ok()
-            .and_then(|i| a.plugins.0.get(i))
-            .map(|p| p.effect())
-        else {
-            return;
-        };
-        a.edit_effects(|list| {
-            list.push(p);
-            Ok(())
-        });
-    });
+    g.on_add_plugin(move |i| a.borrow_mut().add_plugin(i));
     let a = app.clone();
     g.on_remove_plugin(move |i| {
         a.borrow_mut().edit_effects(|list| {
@@ -325,8 +325,14 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
         if let Err(e) = std::fs::create_dir_all(&dir) {
             return a.status(format!("Could not create {}: {e}", dir.display()), true);
         }
-        // shortcut: Windows Explorer only; use the platform opener (open / xdg-open) when porting.
-        if let Err(e) = std::process::Command::new("explorer").arg(&dir).spawn() {
+        let opener = if cfg!(windows) {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        if let Err(e) = std::process::Command::new(opener).arg(&dir).spawn() {
             a.status(format!("Could not open {}: {e}", dir.display()), true);
         }
     });

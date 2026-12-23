@@ -14,7 +14,8 @@ use yarumi_core::{AssetId, FrameRate};
 use yarumi_media::MediaInfo;
 use yarumi_timeline::Sequence;
 
-pub const FORMAT_VERSION: u32 = 1;
+/// 2 added adjustment layers and blend modes, which earlier versions cannot read or would draw wrongly.
+pub const FORMAT_VERSION: u32 = 2;
 pub const EXTENSION: &str = "yvproj";
 
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +46,8 @@ pub enum AssetSource {
     Media { path: PathBuf, info: MediaInfo },
     /// Generated text; each clip carries its own text (`Clip::text`). Unbounded length.
     Title {},
+    /// Draws nothing itself: its clips' colour, blur and sharpen settings apply to the picture below them.
+    Adjustment {},
     /// Another sequence of this project used as a clip (nesting); its length is the sequence's length.
     Sequence { id: yarumi_core::SequenceId },
 }
@@ -361,5 +364,31 @@ mod tests {
         assert!(p.nests(ids[1], ids[1]));
         assert!(!p.nests(ids[2], ids[0]));
         assert!(!p.nests(ids[1], ids[0]));
+    }
+
+    #[test]
+    fn version_1_files_open_and_version_2_round_trips_with_the_new_features() {
+        // What 0.1.x wrote: no blend mode on clips, format_version 1.
+        let mut v: serde_json::Value = serde_json::from_str(&sample().to_json().unwrap()).unwrap();
+        v["format_version"] = 1.into();
+        assert!(!v.to_string().contains("blend_mode"));
+        let mut p = Project::from_json(&v.to_string()).unwrap();
+        assert_eq!(p.format_version, FORMAT_VERSION);
+
+        let id = AssetId::new();
+        p.assets.push(Asset {
+            id,
+            name: "Adjustment".into(),
+            source: AssetSource::Adjustment {},
+        });
+        let mut c = Clip::new(id, "Adjustment", 0, 10, None);
+        c.blend_mode = yarumi_timeline::BlendMode::Multiply;
+        let t = p.sequences[0]
+            .tracks
+            .iter_mut()
+            .find(|t| t.kind == yarumi_timeline::TrackKind::Video && t.clips.is_empty())
+            .unwrap();
+        t.clips.push(c);
+        assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
     }
 }

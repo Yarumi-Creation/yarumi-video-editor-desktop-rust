@@ -158,6 +158,8 @@ export component Timeline inherits Rectangle {
     in property <bool> snapping;
     in-out property <int> tool;
 
+    callback can-drop(data-transfer, length, length) -> bool;
+    callback dropped(data-transfer, length, length);
     callback scrub(length);
     callback clip-pressed(int, length, bool, bool); // index, x within lanes, shift, ctrl
     callback clip-dragged(int, string, length, length); // index, zone (head/tail/body), dx, dy
@@ -447,6 +449,24 @@ export component Timeline inherits Rectangle {
                                     }
                                 }
                             }
+                        }
+                        drop := DropArea {
+                            property <length> at-x;
+                            property <bool> fits;
+                            can-drop(e) => {
+                                self.at-x = e.position.x;
+                                self.fits = root.can-drop(e.data, e.position.x, e.position.y);
+                                return self.fits ? DragAction.copy : DragAction.none;
+                            }
+                            dropped(e) => {
+                                root.dropped(e.data, e.position.x, e.position.y);
+                                return DragAction.copy;
+                            }
+                        }
+                        if drop.has-drag && drop.fits: Rectangle {
+                            x: drop.at-x;
+                            width: 2px;
+                            background: Theme.accent;
                         }
                         if lane-ta.boxing && lane-ta.pressed: Rectangle {
                             x: min(lane-ta.box-x, lane-ta.mouse-x);

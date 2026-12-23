@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use yarumi_core::Rational;
 use yarumi_media::VideoFrame;
 use yarumi_project::{AssetSource, Project};
-use yarumi_timeline::{Prop, Sequence, TextStyle, TrackKind};
+use yarumi_timeline::{BlendMode, Prop, Sequence, TextStyle, TrackKind};
 
 /// Pixel content of one layer.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +49,8 @@ pub enum Source {
         width: u32,
         height: u32,
     },
+    /// An adjustment layer: the picture composited so far, with this layer's effects.
+    Adjustment,
     /// Clip whose asset is missing from the project.
     Missing,
 }
@@ -58,7 +60,11 @@ impl Source {
     fn has_pixels(&self) -> bool {
         matches!(
             self,
-            Source::Media { .. } | Source::MediaBlend { .. } | Source::Text { .. } | Source::Nested { .. }
+            Source::Media { .. }
+                | Source::MediaBlend { .. }
+                | Source::Text { .. }
+                | Source::Nested { .. }
+                | Source::Adjustment
         )
     }
 }
@@ -242,6 +248,8 @@ pub struct Layer {
     pub mask: Option<yarumi_timeline::Mask>,
     /// Filter-plugin chains run on the pixels right after decoding (media, text and nested layers).
     pub filters: Vec<String>,
+    /// How the layer combines with those below (adjustment layers always replace).
+    pub blend: BlendMode,
 }
 
 impl Layer {
@@ -259,6 +267,7 @@ impl Layer {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            blend: BlendMode::Normal,
         }
     }
     pub fn media(path: impl Into<PathBuf>, time: Rational) -> Self {
@@ -278,6 +287,7 @@ impl Layer {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            blend: BlendMode::Normal,
         }
     }
     /// Covers the whole canvas with opaque pixels (so everything below can be skipped).
@@ -286,6 +296,7 @@ impl Layer {
             && self.xform.is_identity()
             && self.wipe.is_none()
             && self.mask.is_none()
+            && self.blend == BlendMode::Normal
     }
 }
 
@@ -402,6 +413,7 @@ fn clip_layer(
             text: c.text.clone(),
             style: c.style.clone(),
         },
+        Some(AssetSource::Adjustment {}) => Source::Adjustment,
         Some(AssetSource::Sequence { id }) => match project.sequence(*id) {
             Some(inner) if depth < MAX_NEST_DEPTH => Source::Nested {
                 layers: plan_at(project, inner, c.play_frame(frame), depth + 1, c.angle),
@@ -418,6 +430,16 @@ fn clip_layer(
         scale: p(Prop::Scale) / 100.0,
         rotation: p(Prop::Rotation),
         opacity: (p(Prop::Opacity) / 100.0).clamp(0.0, 1.0) * fade as f32,
+    };
+    let adjustment = source == Source::Adjustment;
+    // An adjustment covers the whole canvas; only its mask limits where it applies.
+    let xform = if adjustment {
+        Xform {
+            opacity: xform.opacity,
+            ..Xform::IDENTITY
+        }
+    } else {
+        xform
     };
     let grade = if source.has_pixels() { grade } else { Grade::IDENTITY };
     let blur = (p(Prop::Blur) / seq.height.max(1) as f32).max(0.0);
@@ -436,7 +458,7 @@ fn clip_layer(
     let curves = Some(c.curves.clone()).filter(|cv| !cv.is_identity() && source.has_pixels());
     let wheels = Some(c.wheels).filter(|w| !w.is_identity() && source.has_pixels());
     let lut = c.lut.clone().filter(|_| source.has_pixels());
-    let filters = if source.has_pixels() {
+    let filters = if source.has_pixels() && !adjustment {
         c.effects.iter().map(|e| e.chain()).collect()
     } else {
         Vec::new()
@@ -454,6 +476,7 @@ fn clip_layer(
         wipe: None,
         mask: c.mask_at(c.source_frame(frame)),
         filters,
+        blend: if adjustment { BlendMode::Normal } else { c.blend_mode },
     })
 }
 
@@ -537,14 +560,29 @@ fn render_over(
     for layer in &layers[first..] {
         let x = &layer.xform;
         let solid = |c: [u8; 4]| [c[0], c[1], c[2], (c[3] as f32 * x.opacity).round() as u8];
-        let (plain, wipe) = (layer.wipe.is_none() && layer.mask.is_none(), layer.wipe.as_ref());
+        let mode = layer.blend;
+        let plain = layer.wipe.is_none() && layer.mask.is_none() && mode == BlendMode::Normal;
+        let wipe = layer.wipe.as_ref();
         let mask = layer.mask.as_ref();
         let full = (w as f32, h as f32);
         match &layer.source {
             Source::Matte(c) if plain && x.is_placement_identity() => fill(&mut canvas, solid(*c)),
             Source::Missing if plain && x.is_placement_identity() => fill(&mut canvas, solid(OFFLINE)),
-            Source::Matte(c) => draw(&mut canvas, w, h, x, full, &Img::Solid(*c), wipe, mask),
-            Source::Missing => draw(&mut canvas, w, h, x, full, &Img::Solid(OFFLINE), wipe, mask),
+            Source::Matte(c) => draw(&mut canvas, w, h, x, full, &Img::Solid(*c), wipe, mask, mode),
+            Source::Missing => draw(&mut canvas, w, h, x, full, &Img::Solid(OFFLINE), wipe, mask, mode),
+            Source::Adjustment => {
+                let below = VideoFrame {
+                    width: w,
+                    height: h,
+                    rgba: canvas.clone(),
+                    time: Rational::ZERO,
+                };
+                match effects(below, layer, w, h) {
+                    Ok(f) => adjust(&mut canvas, w, h, &graded(f, &layer.grade), x.opacity, wipe, mask),
+                    // Without its LUT an adjustment has nothing to show, so the picture stays as it is.
+                    Err(e) => errors.push(e),
+                }
+            }
             Source::Media { .. } | Source::MediaBlend { .. } | Source::Text { .. } | Source::Nested { .. } => {
                 match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
                     Ok(f) if plain && x.is_identity() && matches!(layer.source, Source::Media { .. }) => {
@@ -559,9 +597,10 @@ fn render_over(
                         &Img::Frame(&f),
                         wipe,
                         mask,
+                        mode,
                     ),
                     Err(e) => {
-                        draw(&mut canvas, w, h, x, full, &Img::Solid(OFFLINE), wipe, mask);
+                        draw(&mut canvas, w, h, x, full, &Img::Solid(OFFLINE), wipe, mask, mode);
                         errors.push(e);
                     }
                 }
@@ -577,11 +616,11 @@ fn pixels(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Result
     effects(f, layer, w, h)
 }
 
-/// Blur and sharpen radii in pixels of `f` (the frame may be letterboxed in its decode box).
-fn radii(f: &VideoFrame, layer: &Layer, w: u32, h: u32) -> (f32, f32) {
+/// Blur and sharpen radii in pixels of a `fw`×`fh` frame (the frame may be letterboxed in its decode box).
+fn radii((fw, fh): (u32, u32), layer: &Layer, w: u32, h: u32) -> (f32, f32) {
     let (bw, bh) = decode_box(&layer.xform, w, h);
-    let (_, fitted_h) = fit(f.width, f.height, bw, bh);
-    let to_px = |r: f32| r * bh as f32 * f.height as f32 / fitted_h.max(1.0);
+    let (_, fitted_h) = fit(fw, fh, bw, bh);
+    let to_px = |r: f32| r * bh as f32 * fh as f32 / fitted_h.max(1.0);
     (to_px(layer.blur), to_px(SHARPEN_RADIUS))
 }
 
@@ -668,7 +707,7 @@ fn effects(mut f: VideoFrame, layer: &Layer, w: u32, h: u32) -> Result<VideoFram
         }
     }
     // Radii are relative to the canvas; convert them to the frame's own pixels.
-    let (blur_px, sharpen_px) = radii(&f, layer, w, h);
+    let (blur_px, sharpen_px) = radii((f.width, f.height), layer, w, h);
     if layer.blur > 0.0 {
         f = blur::gaussian(f, blur_px);
     }
@@ -704,6 +743,7 @@ fn draw(
     img: &Img,
     wipe: Option<&Wipe>,
     mask: Option<&yarumi_timeline::Mask>,
+    mode: BlendMode,
 ) {
     let axis = wipe.map(|wp| wp.params(w, h));
     let (bw, bh) = (base.0 * x.scale, base.1 * x.scale);
@@ -739,8 +779,37 @@ fn draw(
             let cov = cov * mask.map_or(1.0, |m| mask_coverage(m, u, v, (bw, bh)));
             let a = (c[3] as f32 * x.opacity * cov).round() as u8;
             let d = ((py * w + px) * 4) as usize;
-            over(&mut canvas[d..d + 4], [c[0], c[1], c[2], a]);
+            blend_over(&mut canvas[d..d + 4], [c[0], c[1], c[2], a], mode);
         }
+    }
+}
+
+/// Moves the canvas towards `fx`, the same picture with an adjustment layer's effects, by the layer's opacity,
+/// wipe and mask. Mixes with alpha, so transparent parts of a nested sequence stay transparent.
+fn adjust(
+    canvas: &mut [u8],
+    w: u32,
+    h: u32,
+    fx: &VideoFrame,
+    opacity: f32,
+    wipe: Option<&Wipe>,
+    mask: Option<&yarumi_timeline::Mask>,
+) {
+    let size = (w as f32, h as f32);
+    let axis = wipe.map(|wp| wp.params(w, h));
+    let px = canvas.as_chunks_mut::<4>().0.iter_mut().zip(fx.rgba.as_chunks::<4>().0);
+    for (i, (d, s)) in px.enumerate() {
+        let (x, y) = ((i as u32 % w) as f32 + 0.5, (i as u32 / w) as f32 + 0.5);
+        let cov = wipe.zip(axis).map_or(1.0, |(wp, ax)| wp.coverage(ax, x, y));
+        let t = opacity * cov * mask.map_or(1.0, |m| mask_coverage(m, x / size.0, y / size.1, size));
+        let (da, sa) = (d[3] as f32 * (1.0 - t), s[3] as f32 * t);
+        let a = da + sa;
+        if a > 0.0 {
+            for c in 0..3 {
+                d[c] = ((d[c] as f32 * da + s[c] as f32 * sa) / a).round() as u8;
+            }
+        }
+        d[3] = a.round() as u8;
     }
 }
 
@@ -851,6 +920,31 @@ fn over(dst: &mut [u8], src: [u8; 4]) {
         }
         dst[3] = oa as u8;
     }
+}
+
+/// `over` with a blend mode, in 0..1 with straight alpha. Where the destination is transparent (inside a
+/// nested sequence) there is nothing to blend with and the source shows as it is.
+fn blend_over(dst: &mut [u8], src: [u8; 4], mode: BlendMode) {
+    if mode == BlendMode::Normal {
+        return over(dst, src);
+    }
+    let (a, da) = (src[3] as f32 / 255.0, dst[3] as f32 / 255.0);
+    let oa = a + da * (1.0 - a);
+    if a <= 0.0 {
+        return;
+    }
+    for i in 0..3 {
+        let (s, d) = (src[i] as f32 / 255.0, dst[i] as f32 / 255.0);
+        let mixed = |b: f32| a * (1.0 - da) * s + (1.0 - a) * da * d + a * da * b;
+        let o = match mode {
+            BlendMode::Normal => mixed(s),
+            BlendMode::Multiply => mixed(s * d),
+            BlendMode::Screen => mixed(s + d - s * d),
+            BlendMode::Add => (s * a + d * da).min(oa),
+        };
+        dst[i] = (o / oa * 255.0).round() as u8;
+    }
+    dst[3] = (oa * 255.0).round() as u8;
 }
 
 fn fill(canvas: &mut [u8], c: [u8; 4]) {
@@ -1579,6 +1673,7 @@ mod tests {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            blend: BlendMode::Normal,
         };
         let (c, _) = render(std::slice::from_ref(&red), &mut Failing, 8, 8);
         assert_eq!(px(&c, 8, 4, 4), [255, 0, 0, 255], "centre covered");
@@ -1633,6 +1728,7 @@ mod tests {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            blend: BlendMode::Normal,
         };
         let (c, errors) = render(std::slice::from_ref(&media), &mut Solid(200), 8, 8);
         assert!(errors.is_empty());
@@ -1685,5 +1781,75 @@ mod tests {
             assert_eq!(px(&c, 8, 4, 4), g);
         }
         assert_eq!(Grade::IDENTITY.apply([12, 34, 56, 78]), [12, 34, 56, 78]);
+    }
+
+    #[test]
+    fn blend_modes_combine_with_the_picture_below() {
+        let at = |mode, opacity: f32, below: [u8; 4]| {
+            let mut top = Layer::matte([200, 100, 0, 255]);
+            top.blend = mode;
+            top.xform.opacity = opacity;
+            let (c, _) = render_over(&[Layer::matte(below), top], &mut Failing, 4, 4, [0; 4]);
+            px(&c, 4, 1, 1)
+        };
+        let base = [100, 200, 50, 255];
+        assert_eq!(at(BlendMode::Normal, 1.0, base), [200, 100, 0, 255], "covers");
+        assert_eq!(at(BlendMode::Multiply, 1.0, base), [78, 78, 0, 255]);
+        assert_eq!(at(BlendMode::Screen, 1.0, base), [222, 222, 50, 255]);
+        assert_eq!(at(BlendMode::Add, 1.0, base), [255, 255, 50, 255], "clips at white");
+        assert_eq!(
+            at(BlendMode::Multiply, 0.5, base),
+            [89, 139, 25, 255],
+            "halfway to the multiplied colour"
+        );
+        // Over nothing (a transparent nest) every mode shows the layer itself.
+        for mode in BlendMode::ALL {
+            let mut top = Layer::matte([200, 100, 0, 255]);
+            top.blend = mode;
+            let (c, _) = render_over(&[top], &mut Failing, 4, 4, [0; 4]);
+            assert_eq!(px(&c, 4, 1, 1), [200, 100, 0, 255], "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn adjustment_layers_change_only_what_is_below_inside_their_mask() {
+        let adj = Layer {
+            source: Source::Adjustment,
+            grade: Grade {
+                saturation: 0.0,
+                ..Grade::IDENTITY
+            },
+            ..Layer::matte([0; 4])
+        };
+        let red = Layer::matte([255, 0, 0, 255]);
+        let run = |layers: &[Layer], bg| render_over(layers, &mut Failing, 8, 8, bg).0;
+        let grey = px(&run(&[red.clone(), adj.clone()], [0, 0, 0, 255]), 8, 2, 2);
+        assert_eq!((grey[0], grey[3]), (grey[1], 255), "desaturated");
+        assert!((50..60).contains(&grey[0]), "{grey:?}");
+        let mut half = adj.clone();
+        half.xform.opacity = 0.5;
+        let h = px(&run(&[red.clone(), half], [0, 0, 0, 255]), 8, 2, 2);
+        assert!(h[0].abs_diff((255 + grey[0] as u16).div_ceil(2) as u8) <= 1, "{h:?}");
+        // A layer above it is untouched.
+        let top = Layer::matte([0, 255, 0, 255]);
+        assert_eq!(
+            px(&run(&[red.clone(), adj.clone(), top], [0, 0, 0, 255]), 8, 2, 2),
+            [0, 255, 0, 255]
+        );
+        // Mask: only the left half changes. In a transparent nest nothing appears out of nowhere.
+        let mut masked = adj.clone();
+        masked.mask = Some(yarumi_timeline::Mask {
+            shape: yarumi_timeline::MaskShape::Rectangle,
+            x: 25.0,
+            y: 50.0,
+            width: 50.0,
+            height: 100.0,
+            feather: 0.0,
+            invert: false,
+        });
+        let c = run(&[red, masked], [0, 0, 0, 255]);
+        assert_eq!(px(&c, 8, 6, 4), [255, 0, 0, 255], "outside the mask");
+        assert_eq!(px(&c, 8, 1, 4), grey, "inside");
+        assert!(run(&[adj], [0; 4]).iter().all(|v| *v == 0), "stays transparent");
     }
 }

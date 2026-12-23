@@ -18,8 +18,8 @@ pub use command::{EQ_RANGE_DB, EditCommand, Editor, PlaceMode};
 pub use edit::{Edge, EditError};
 pub use model::eval as eval_curve;
 pub use model::{
-    AuxSend, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, LinkId, Marker, Mask, MaskShape, Outline,
-    PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign, TextStyle, Track, TrackKind, Transition, Wheel,
+    AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, LinkId, Marker, Mask, MaskShape,
+    Outline, PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign, TextStyle, Track, TrackKind, Transition, Wheel,
     WipeShape, dip_strength, shape_at,
 };
 pub use preset::{Preset, apply as apply_preset};

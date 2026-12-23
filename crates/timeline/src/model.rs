@@ -50,6 +50,35 @@ pub enum Transition {
     BarnDoor,
 }
 
+/// How a clip's colours combine with the picture below it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    /// Darkens: white leaves the picture below unchanged.
+    Multiply,
+    /// Lightens: black leaves the picture below unchanged.
+    Screen,
+    /// Adds light, clipping at white.
+    Add,
+}
+
+impl BlendMode {
+    pub const ALL: [Self; 4] = [Self::Normal, Self::Multiply, Self::Screen, Self::Add];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Multiply => "Multiply",
+            Self::Screen => "Screen",
+            Self::Add => "Add",
+        }
+    }
+    fn is_normal(&self) -> bool {
+        *self == Self::Normal
+    }
+}
+
 /// How a wipe's reveal grows across the frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WipeShape {
@@ -189,6 +218,9 @@ pub struct Clip {
     /// Slow or ramped motion mixes the two nearest media frames instead of repeating one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blend: bool,
+    /// How the clip combines with the tracks below it.
+    #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
+    pub blend_mode: BlendMode,
     /// Filter-plugin effects, applied in order to the clip's pixels.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<PluginEffect>,
@@ -734,6 +766,7 @@ impl Clip {
             speed: 1.0,
             reversed: false,
             blend: false,
+            blend_mode: BlendMode::Normal,
             effects: Vec::new(),
             link: None,
             enabled: true,
@@ -749,6 +782,29 @@ impl Clip {
             curves: Curves::default(),
             angle: None,
         }
+    }
+    /// Takes over how `from` looks and sounds: transform, colour, mask, blend mode, effects and volume with
+    /// their keyframes, which keep their distance from the clip's first frame. Timing, speed, media and text stay.
+    pub fn take_attributes(&mut self, from: &Clip) {
+        let ramp = self.params.ramp.clone();
+        self.params = from.params.clone();
+        self.params.ramp = ramp;
+        let shift = self.source_in - from.source_in;
+        for p in [Prop::Volume].into_iter().chain(Prop::VIDEO).chain(Prop::MASK) {
+            for k in &mut self.params.get_mut(p).keys {
+                k.frame += shift;
+            }
+        }
+        for k in &mut self.params.shape {
+            k.frame += shift;
+        }
+        self.blend_mode = from.blend_mode;
+        self.effects = from.effects.clone();
+        self.lut = from.lut.clone();
+        self.key = from.key;
+        self.mask = from.mask;
+        self.wheels = from.wheels;
+        self.curves = from.curves.clone();
     }
     pub fn end(&self) -> i64 {
         self.start + self.duration
@@ -1378,5 +1434,30 @@ mod tests {
         // A different corner count holds the earlier shape.
         c.params.shape[1].corners = Outline::hexagon();
         assert_eq!(c.mask_at(15).unwrap().corner_points().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn pasted_attributes_keep_timing_and_move_keyframes_with_the_clip() {
+        let mut from = Clip::new(AssetId::new(), "a", 0, 50, None);
+        from.source_in = 10;
+        from.blend_mode = BlendMode::Screen;
+        from.params.opacity.keys = vec![crate::Key {
+            frame: 15, // 5 frames into the clip
+            value: 40.0,
+            interp: crate::Interp::Linear,
+        }];
+        let mut to = Clip::new(AssetId::new(), "b", 200, 30, None);
+        to.source_in = 100;
+        to.speed = 2.0;
+        to.params.ramp.value = 150.0;
+        let (id, asset) = (to.id, to.asset);
+        to.take_attributes(&from);
+        assert_eq!(to.blend_mode, BlendMode::Screen);
+        assert_eq!(to.params.opacity.keys[0].frame, 105, "still 5 frames into the clip");
+        assert_eq!(
+            (to.id, to.asset, to.start, to.duration, to.source_in),
+            (id, asset, 200, 30, 100)
+        );
+        assert_eq!((to.speed, to.params.ramp.value), (2.0, 150.0), "speed stays");
     }
 }

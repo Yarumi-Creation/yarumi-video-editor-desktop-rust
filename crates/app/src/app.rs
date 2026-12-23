@@ -17,6 +17,7 @@ use yarumi_ui::{AssetRow, Choice, ClipView, ColorUi, InfoRow, KeyMark, MainWindo
 
 mod clipboard;
 mod color;
+mod drag;
 mod effects;
 mod export;
 mod graph;
@@ -524,6 +525,7 @@ impl App {
                         slint::Color::from_argb_u8(0, 0, 0, 0)
                     }
                     Some(AssetSource::Title {}) => slint::Color::from_rgb_u8(235, 235, 235),
+                    Some(AssetSource::Adjustment {}) => slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
                     Some(AssetSource::Sequence { id }) if self.project.sequence(*id).is_some() => {
                         slint::Color::from_rgb_u8(0x5B, 0x3D, 0xB8)
                     }
@@ -630,6 +632,11 @@ impl App {
                         AssetSource::Title {} => (
                             slint::Color::from_rgb_u8(235, 235, 235),
                             "Title · text is edited per clip in the Inspector".into(),
+                            false,
+                        ),
+                        AssetSource::Adjustment {} => (
+                            slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
+                            "Adjustment layer · changes the tracks below it".into(),
                             false,
                         ),
                         AssetSource::Sequence { id } => match self.sequence_by_id(*id) {
@@ -1446,6 +1453,31 @@ impl App {
         self.refresh();
     }
 
+    fn new_adjustment(&mut self) {
+        let index = self
+            .project
+            .assets
+            .iter()
+            .position(|a| a.source == AssetSource::Adjustment {});
+        let index = index.unwrap_or_else(|| {
+            self.project.assets.push(Asset {
+                id: AssetId::new(),
+                name: "Adjustment".into(),
+                source: AssetSource::Adjustment {},
+            });
+            self.assets_dirty = true;
+            self.project.assets.len() - 1
+        });
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_selected_asset(index as i32);
+        }
+        self.status(
+            "Adjustment layer: drag it onto a track above your clips, then grade it like any clip",
+            false,
+        );
+        self.refresh();
+    }
+
     fn new_matte(&mut self) {
         let n = self.project.assets.len();
         let (cname, rgb) = MATTE_COLORS[n % MATTE_COLORS.len()];
@@ -1469,14 +1501,25 @@ impl App {
     }
 
     fn place_asset(&mut self, index: usize, mode: PlaceMode) {
+        self.place_asset_at(index, mode, None);
+    }
+
+    /// Places an asset at a frame on a track (its index), or at the playhead on the targeted tracks. The half
+    /// that the track cannot hold (the sound of a video file) goes to its targeted track either way.
+    fn place_asset_at(&mut self, index: usize, mode: PlaceMode, dropped: Option<(i64, usize)>) {
         let Some(asset) = self.project.assets.get(index).cloned() else {
             return;
         };
         let seq = self.seq();
         let rate = seq.rate;
-        let target = |kind| seq.tracks.iter().find(|t| t.kind == kind && t.targeted).map(|t| t.id);
+        let on = dropped.and_then(|(_, t)| seq.tracks.get(t)).map(|t| (t.kind, t.id));
+        let start = dropped.map_or(self.playhead, |(f, _)| f);
+        let target = |kind| {
+            let targeted = || seq.tracks.iter().find(|t| t.kind == kind && t.targeted).map(|t| t.id);
+            on.filter(|(k, _)| *k == kind).map(|(_, id)| id).or_else(targeted)
+        };
         let (wants_video, wants_audio, length) = match &asset.source {
-            AssetSource::ColorMatte { .. } | AssetSource::Title {} => (true, false, None),
+            AssetSource::ColorMatte { .. } | AssetSource::Title {} | AssetSource::Adjustment {} => (true, false, None),
             AssetSource::Sequence { id } => {
                 let here = self.seq().id;
                 let Some(inner) = self.sequence_by_id(*id) else {
@@ -1515,6 +1558,16 @@ impl App {
                 (info.video.is_some(), info.audio.is_some() && !still, len)
             }
         };
+        if let Some((kind, _)) = on
+            && !(if kind == TrackKind::Video {
+                wants_video
+            } else {
+                wants_audio
+            })
+        {
+            let what = if kind == TrackKind::Video { "picture" } else { "sound" };
+            return self.status(format!("{} has no {what} for that track", asset.name), true);
+        }
         // Stills and mattes get a 5 second default; media is placed whole.
         let duration = length.unwrap_or_else(|| rate.seconds_to_frame(yarumi_core::Rational::integer(5)));
         let link = (wants_video && wants_audio).then(yarumi_timeline::LinkId::new);
@@ -1524,7 +1577,7 @@ impl App {
                 continue;
             }
             if let Some(track) = target(kind) {
-                let mut clip = Clip::new(asset.id, asset.name.clone(), self.playhead, duration, length);
+                let mut clip = Clip::new(asset.id, asset.name.clone(), start, duration, length);
                 clip.link = link;
                 if matches!(asset.source, AssetSource::Title {}) {
                     clip.text = "Your title".into();
@@ -1543,11 +1596,12 @@ impl App {
             items[0].1.link = None;
         }
         let ids: HashSet<ClipId> = items.iter().map(|(_, c)| c.id).collect();
-        let end = self.playhead + duration;
         if self.exec(EditCommand::PlaceMany { items, mode }) {
             self.selection = ids;
-            self.playhead = end;
-            self.view.follow(end);
+            if dropped.is_none() {
+                self.playhead = start + duration;
+                self.view.follow(self.playhead);
+            }
         }
         self.refresh();
     }
@@ -1875,6 +1929,7 @@ impl App {
                     self.copy_selection();
                 }
                 "x" => self.cut_selection(),
+                "v" if alt => self.paste_attributes(),
                 "v" => self.paste(),
                 "a" => {
                     self.selection = self.seq().tracks.iter().flat_map(|t| &t.clips).map(|c| c.id).collect();
@@ -1963,6 +2018,46 @@ fn import_files(app: &Rc<RefCell<App>>) {
     else {
         return;
     };
+    import_paths(app, paths);
+}
+
+/// Opens files given on the command line, such as "Open with Yarumi" in a file manager: a project is opened,
+/// anything else imported.
+pub fn open_files(app: &Rc<RefCell<App>>, paths: Vec<PathBuf>) {
+    let (projects, media): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .map(|p| std::path::absolute(&p).unwrap_or(p))
+        .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION)));
+    if let Some(p) = projects.first()
+        && confirm_discard(app)
+    {
+        open_project(app, p);
+    }
+    if !media.is_empty() {
+        if let Some(ui) = app.borrow().ui.upgrade() {
+            ui.set_workspace(2);
+        }
+        import_paths(app, media);
+    }
+}
+
+fn open_project(app: &Rc<RefCell<App>>, path: &std::path::Path) {
+    match Project::load(path) {
+        Ok(p) => {
+            let mut a = app.borrow_mut();
+            a.load(p, Some(path.to_path_buf()));
+            a.status(format!("Opened {}", path.display()), false);
+            if let Some(ui) = a.ui.upgrade() {
+                ui.set_workspace(2);
+            }
+        }
+        Err(e) => app
+            .borrow()
+            .status(format!("Could not open {}: {e}", path.display()), true),
+    }
+}
+
+fn import_paths(app: &Rc<RefCell<App>>, paths: Vec<PathBuf>) {
     let existing: HashSet<PathBuf> = app
         .borrow()
         .project
@@ -2104,19 +2199,7 @@ fn file_command(app: &Rc<RefCell<App>>, cmd: &str) {
             else {
                 return;
             };
-            match Project::load(&path) {
-                Ok(p) => {
-                    let mut a = app.borrow_mut();
-                    a.load(p, Some(path.clone()));
-                    a.status(format!("Opened {}", path.display()), false);
-                    if let Some(ui) = a.ui.upgrade() {
-                        ui.set_workspace(2);
-                    }
-                }
-                Err(e) => app
-                    .borrow()
-                    .status(format!("Could not open {}: {e}", path.display()), true),
-            }
+            open_project(app, &path);
         }
         "save" => {
             save(app, false);
@@ -2190,6 +2273,7 @@ Recover it? Choosing No deletes the autosave.",
 pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     export::wire(ui, app);
     color::wire(ui, app);
+    drag::wire(ui, app);
     effects::wire(ui, app);
     manim_studio::wire(ui, app);
     media::wire(ui, app);
@@ -2231,6 +2315,8 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     ui.on_new_matte(move || a.borrow_mut().new_matte());
     let a = app.clone();
     ui.on_new_title(move || a.borrow_mut().new_title());
+    let a = app.clone();
+    ui.on_new_adjustment(move || a.borrow_mut().new_adjustment());
     let a = app.clone();
     ui.on_insert_asset(move |i| a.borrow_mut().place_asset(i as usize, PlaceMode::Insert));
     let a = app.clone();

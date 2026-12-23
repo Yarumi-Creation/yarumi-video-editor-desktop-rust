@@ -7,12 +7,14 @@
 mod audio;
 mod filter;
 mod hw;
+mod loudness;
 mod probe;
 mod video;
 
 pub use audio::AudioDecoder;
 pub use filter::{apply_chain, validate_chain};
 pub use hw::available as hardware_decoding;
+pub use loudness::{Loudness, LoudnessMeter};
 pub use probe::{AudioInfo, MediaInfo, VideoInfo, probe};
 pub use video::{VideoDecoder, VideoFrame};
 

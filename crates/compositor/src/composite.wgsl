@@ -31,8 +31,26 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
 }
 
+// Screen and Add: the colour already multiplied by its coverage.
+@fragment
+fn fs_light(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let c = shade(pos);
+    return vec4f(c.rgb * c.a, c.a);
+}
+
+// Multiply: white where the layer does not cover.
+@fragment
+fn fs_multiply(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let c = shade(pos);
+    return vec4f(mix(vec3f(1.0), c.rgb, c.a), c.a);
+}
+
 @fragment
 fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    return shade(pos);
+}
+
+fn shade(pos: vec4f) -> vec4f {
     // pos.xy is the pixel centre in framebuffer space (origin top-left, y down).
     let d = pos.xy - layer.center;
     let lx = d.x * layer.rot.y + d.y * layer.rot.x;

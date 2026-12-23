@@ -48,6 +48,62 @@ pub struct Settings {
     pub two_pass: bool,
     /// 10-bit BT.2020 PQ or HLG output (only with an encoder `hdr_format` accepts); `None` = SDR BT.709.
     pub hdr: Option<Hdr>,
+    /// Bring the mix to this integrated loudness (LUFS) with one gain for the whole export, as far as the
+    /// `PEAK_CEILING_DB` true peak allows; `None` leaves the levels as mixed.
+    pub loudness: Option<f64>,
+}
+
+/// Highest true peak loudness normalisation may produce, in dBTP (EBU R128's limit).
+pub const PEAK_CEILING_DB: f64 = -1.0;
+
+/// What loudness normalisation did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Normalised {
+    pub target: f64,
+    /// Integrated loudness as mixed; `None` = silent or too short to measure, so nothing was changed.
+    pub before: Option<f64>,
+    pub gain_db: f64,
+    /// The target needed more gain than the peak ceiling allows.
+    pub peak_limited: bool,
+}
+
+impl Normalised {
+    fn new(target: f64, mix: Option<yarumi_media::Loudness>) -> Self {
+        let wanted = mix.map_or(0.0, |m| target - m.lufs);
+        let allowed = mix.map_or(0.0, |m| PEAK_CEILING_DB - m.peak_db);
+        Self {
+            target,
+            before: mix.map(|m| m.lufs),
+            gain_db: wanted.min(allowed),
+            peak_limited: allowed < wanted - 0.05,
+        }
+    }
+
+    /// Integrated loudness of the exported mix.
+    pub fn reached(&self) -> Option<f64> {
+        self.before.map(|b| b + self.gain_db)
+    }
+}
+
+impl std::fmt::Display for Normalised {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Some(before), Some(reached)) = (self.before, self.reached()) else {
+            return write!(f, "loudness unchanged: the mix is silent or too short to measure");
+        };
+        write!(
+            f,
+            "loudness {reached:.1} LUFS (mixed at {before:.1}, gain {:+.1} dB)",
+            self.gain_db
+        )?;
+        if self.peak_limited {
+            write!(
+                f,
+                "; the {:.0} LUFS target was not reached because peaks would pass {PEAK_CEILING_DB:.0} dBTP",
+                self.target
+            )?;
+        }
+        Ok(())
+    }
 }
 
 impl Settings {
@@ -72,6 +128,7 @@ impl Settings {
             subtitles: Vec::new(),
             two_pass: false,
             hdr: None,
+            loudness: None,
         }
     }
 }
@@ -99,6 +156,7 @@ pub struct Report {
     pub compositor: String,
     /// Media that failed to decode and was exported as the offline colour.
     pub media_errors: Vec<String>,
+    pub loudness: Option<Normalised>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -115,6 +173,8 @@ pub enum ExportError {
     Ffmpeg(&'static str, ffmpeg_next::Error),
     #[error("subtitles: {0}")]
     Subtitles(String),
+    #[error("{0}")]
+    Loudness(String),
     #[error("export cancelled")]
     Cancelled,
     #[error("encoder '{0}' has no 10-bit 4:2:0 input, so it cannot write HDR")]
@@ -472,9 +532,18 @@ fn run(
     } else {
         Compositor::cpu("disabled in export settings")
     };
-    let mut mixer = yarumi_audio::Mixer::new(seq.sample_rate);
-    mixer.set_plan(yarumi_audio::plan(project, seq, seq.sample_rate));
-    mixer.set_limiter(seq.limiter);
+    let loudness = match s.loudness.filter(|_| audio.is_some()) {
+        Some(target) => Some(measure(project, seq, s.range, target, &mut || {
+            progress(Progress {
+                done: 0,
+                total: end - start,
+                elapsed_s: t0.elapsed().as_secs_f64(),
+            })
+        })?),
+        None => None,
+    };
+    let gain = loudness.map_or(1.0, |l| 10f64.powf(l.gain_db / 20.0) as f32);
+    let mut mixer = mixer(project, seq);
     let audio_start = seq.rate.frame_to_sample(start, seq.sample_rate);
     let mut audio_pos = audio_start; // next timeline sample to encode
     let mut media_errors = BTreeSet::new();
@@ -521,6 +590,7 @@ fn run(
             encode_audio(
                 a,
                 &mut mixer,
+                gain,
                 &mut audio_pos,
                 until,
                 audio_start,
@@ -547,6 +617,7 @@ fn run(
         encode_audio(
             a,
             &mut mixer,
+            gain,
             &mut audio_pos,
             until,
             audio_start,
@@ -567,7 +638,41 @@ fn run(
         video_encoder: s.video_encoder.clone(),
         compositor: comp.describe(),
         media_errors: media_errors.into_iter().collect(),
+        loudness,
     })
+}
+
+fn mixer(project: &Project, seq: &Sequence) -> yarumi_audio::Mixer {
+    let mut m = yarumi_audio::Mixer::new(seq.sample_rate);
+    m.set_plan(yarumi_audio::plan(project, seq, seq.sample_rate));
+    m.set_limiter(seq.limiter);
+    m
+}
+
+/// Mixes the range once without encoding it, to find the gain that brings it to `target` LUFS.
+fn measure(
+    project: &Project,
+    seq: &Sequence,
+    (start, end): (i64, i64),
+    target: f64,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<Normalised, ExportError> {
+    let mut mixer = mixer(project, seq);
+    let mut meter = yarumi_media::LoudnessMeter::new(seq.sample_rate).map_err(ExportError::Loudness)?;
+    let mut buf = vec![0f32; seq.sample_rate as usize * 2];
+    let mut pos = seq.rate.frame_to_sample(start, seq.sample_rate);
+    let until = seq.rate.frame_to_sample(end, seq.sample_rate);
+    while pos < until {
+        let n = (until - pos).min(seq.sample_rate as i64) as usize;
+        // Files that fail to decode are reported by the encoding pass, which reads them again.
+        mixer.render(pos, n, &mut buf[..n * 2]);
+        meter.push(&buf[..n * 2]).map_err(ExportError::Loudness)?;
+        pos += n as i64;
+        if !go_on() {
+            return Err(ExportError::Cancelled);
+        }
+    }
+    Ok(Normalised::new(target, meter.finish().map_err(ExportError::Loudness)?))
 }
 
 /// Writes every packet the encoder has ready.
@@ -591,6 +696,7 @@ where
 fn encode_audio(
     a: &mut Stream<encoder::Audio>,
     mixer: &mut yarumi_audio::Mixer,
+    gain: f32,
     pos: &mut i64,
     until: i64,
     origin: i64,
@@ -606,6 +712,7 @@ fn encode_audio(
     while *pos + size <= until || (last && *pos < until) {
         let n = size.min(until - *pos) as usize;
         errors.extend(mixer.render(*pos, n, &mut buf[..n * 2]));
+        buf.iter_mut().for_each(|s| *s *= gain);
         let mut fr = frame::Audio::new(a.enc.format(), n, ffmpeg_next::ChannelLayout::STEREO);
         fr.set_rate(a.enc.rate());
         fill_audio(&mut fr, &buf[..n * 2]);

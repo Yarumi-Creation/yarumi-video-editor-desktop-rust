@@ -185,6 +185,15 @@ pub enum EditCommand {
         clips: Vec<ClipId>,
         on: bool,
     },
+    /// How each clip combines with the picture below it.
+    SetBlendMode {
+        clips: Vec<ClipId>,
+        mode: crate::BlendMode,
+    },
+    /// Gives each clip the look and sound of another one (see `Clip::take_attributes`).
+    PasteAttributes {
+        items: Vec<(ClipId, Box<Clip>)>,
+    },
     /// Filter-plugin effects of a clip (the whole list, in order).
     SetEffects {
         clip: ClipId,
@@ -324,6 +333,8 @@ impl EditCommand {
             SetReversed { on: false, .. } => "Play Forward",
             SetFrameBlend { on: true, .. } => "Frame Blending",
             SetFrameBlend { on: false, .. } => "Frame Sampling",
+            SetBlendMode { .. } => "Blend Mode",
+            PasteAttributes { .. } => "Paste Attributes",
             SetEffects { .. } => "Plugin Effects",
             SetParams { .. } => "Animation",
             SetText { .. } => "Edit Title",
@@ -659,6 +670,29 @@ impl EditCommand {
                     let c = &mut seq.tracks[ti].clips[ci];
                     changed |= c.blend != *on;
                     c.blend = *on;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetBlendMode { clips, mode } => {
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.blend_mode != *mode;
+                    c.blend_mode = *mode;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            PasteAttributes { items } => {
+                let mut changed = false;
+                for (id, from) in items {
+                    let c = clip_mut(seq, *id)?;
+                    let before = c.clone();
+                    c.take_attributes(from);
+                    changed |= *c != before;
                 }
                 if !changed {
                     return Err(EditError::NoOp);

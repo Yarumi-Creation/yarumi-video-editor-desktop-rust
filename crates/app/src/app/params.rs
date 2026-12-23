@@ -141,6 +141,36 @@ impl App {
         self.refresh();
     }
 
+    /// The selected clips that have a blend mode: those on video tracks, except adjustment layers.
+    fn blendable(&self) -> Vec<ClipId> {
+        let seq = self.seq();
+        let adjustment = yarumi_project::AssetSource::Adjustment {};
+        self.selection
+            .iter()
+            .copied()
+            .filter(|id| {
+                seq.find_clip(*id).is_some_and(|(t, c)| {
+                    let track = &seq.tracks[t];
+                    let asset = self.project.asset(track.clips[c].asset);
+                    track.kind == yarumi_timeline::TrackKind::Video && asset.is_none_or(|a| a.source != adjustment)
+                })
+            })
+            .collect()
+    }
+
+    fn set_blend_mode(&mut self, i: i32) {
+        let mode = usize::try_from(i)
+            .ok()
+            .and_then(|i| yarumi_timeline::BlendMode::ALL.get(i).copied());
+        if let Some(mode) = mode {
+            self.exec(EditCommand::SetBlendMode {
+                clips: self.blendable(),
+                mode,
+            });
+            self.refresh();
+        }
+    }
+
     /// The selected clip when it is a title.
     pub(super) fn title_clip(&self) -> Option<ClipId> {
         let (id, _) = *self.param_rows().first()?;
@@ -214,6 +244,17 @@ impl App {
         g.set_in_range(in_range);
         let title = self.title_clip().and_then(|id| self.clip(id)).map(|c| c.text.clone());
         g.set_has_text(title.is_some());
+        let modes: Vec<_> = self
+            .blendable()
+            .iter()
+            .filter_map(|id| self.clip(*id))
+            .map(|c| c.blend_mode)
+            .collect();
+        g.set_blend_mode(match modes.first() {
+            None => -1,
+            Some(m) if modes.iter().all(|x| x == m) => *m as i32,
+            _ => -2,
+        });
         g.set_text(text_to_field(&title.unwrap_or_default()).into());
         // Update in place so an active drag in a row keeps its pointer grab.
         let current = g.get_rows();
@@ -409,4 +450,13 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     g.on_goto_key(move |i, next| a.borrow_mut().param_goto_key(i, next));
     let a = app.clone();
     g.on_reset(move || a.borrow_mut().param_reset());
+    let names: Vec<slint::SharedString> = yarumi_timeline::BlendMode::ALL
+        .iter()
+        .map(|m| m.name().into())
+        .collect();
+    g.set_blend_modes(slint::ModelRc::new(VecModel::from(names)));
+    let a = app.clone();
+    g.on_set_blend_mode(move |i| a.borrow_mut().set_blend_mode(i));
+    let a = app.clone();
+    g.on_paste_attributes(move || a.borrow_mut().paste_attributes());
 }

@@ -542,3 +542,64 @@ fn hdr_exports_are_10_bit_bt2020_with_reference_white_at_bt2408_levels() {
         eprintln!("{name}: HDR10 white at {y}");
     }
 }
+
+/// Integrated loudness and true peak of a file, from the ffmpeg CLI's own summary.
+fn cli_loudness(path: &std::path::Path) -> (f64, f64) {
+    let out = Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-i"])
+        .arg(path)
+        .args(["-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    let summary = text.rsplit("Summary:").next().unwrap();
+    let value = |key: &str| {
+        let rest = summary.split(key).nth(1).unwrap_or_else(|| panic!("{key} in {text}"));
+        rest.split_whitespace().next().unwrap().parse::<f64>().unwrap()
+    };
+    (value("I:"), value("Peak:"))
+}
+
+#[test]
+fn loudness_reaches_the_target_or_reports_the_peak_limit() {
+    let wav = |name: &str, expr: &str| {
+        let p = dir().join(name);
+        Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(format!("aevalsrc='{expr}|{expr}':s=48000:d=4"))
+            .arg(&p)
+            .status()
+            .is_ok_and(|s| s.success())
+            .then_some(p)
+    };
+    let cases = [
+        ("quiet", "0.01*sin(2*PI*997*t)", false),
+        ("loud", "0.95*sin(2*PI*997*t)", false),
+        // Short clicks: little loudness, full-scale peaks.
+        ("clicks", "0.5*sin(2*PI*997*t)*lt(mod(t,0.5),0.004)", true),
+    ];
+    for (name, expr, limited) in cases {
+        let Some(src) = wav(&format!("{name}-src.wav"), expr) else {
+            return eprintln!("SKIPPED: ffmpeg CLI not available");
+        };
+        let info = yarumi_media::probe(&src).unwrap();
+        let (p, seq) = yarumi_export::conversion_project(&src, &info).unwrap();
+        let out = dir().join(format!("{name}-out.wav"));
+        let mut s = Settings::for_sequence(&seq, out.clone());
+        s.loudness = Some(-14.0);
+        let r = export(&p, &seq, &s, |_| true).unwrap().loudness.unwrap();
+        let (lufs, peak) = cli_loudness(&out);
+        eprintln!("{name}: {r} — ffmpeg measures {lufs} LUFS, peak {peak} dBTP");
+        assert_eq!(r.peak_limited, limited, "{name}");
+        assert!(
+            (lufs - r.reached().unwrap()).abs() < 0.5,
+            "{name}: the report matches the file"
+        );
+        assert!(peak <= yarumi_export::PEAK_CEILING_DB + 0.1, "{name}: peak {peak}");
+        if limited {
+            assert!(lufs < -14.5 && r.to_string().contains("not reached"), "{r}");
+        } else {
+            assert!((lufs + 14.0).abs() < 0.5, "{name}: {lufs}");
+        }
+    }
+}

@@ -93,6 +93,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            blend: Default::default(),
         },
         Layer {
             source: Source::Matte([255, 0, 0, 160]),
@@ -113,6 +114,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            blend: Default::default(),
         },
         Layer::media("g", Rational::ZERO), // identity media: CPU fast path vs GPU general path
         Layer {
@@ -205,6 +207,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            blend: Default::default(),
         },
     ];
     for (w, h) in [(160, 90), (320, 180)] {
@@ -309,4 +312,81 @@ fn gpu_effects_match_cpu_one_by_one() {
         assert!(diff < 1.0 && diff < changed / 4.0, "{name}: GPU vs CPU {diff}");
     }
     let _ = std::fs::remove_file(lut);
+}
+
+/// Blend modes and adjustment layers, alone and stacked, match the CPU reference.
+#[test]
+fn gpu_blend_modes_and_adjustments_match_cpu() {
+    use yarumi_timeline::{BlendMode, Mask, MaskShape};
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let base = Layer::media("g", Rational::ZERO);
+    let over = |blend, opacity| Layer {
+        blend,
+        xform: Xform {
+            opacity,
+            ..Xform::IDENTITY
+        },
+        ..Layer::matte([180, 90, 220, 255])
+    };
+    let adjust = Layer {
+        source: Source::Adjustment,
+        grade: Grade {
+            brightness: 0.1,
+            contrast: 1.4,
+            saturation: 0.2,
+        },
+        blur: 0.1,
+        mask: Some(Mask {
+            shape: MaskShape::Ellipse,
+            x: 40.0,
+            y: 50.0,
+            width: 60.0,
+            height: 80.0,
+            feather: 20.0,
+            invert: false,
+        }),
+        xform: Xform {
+            opacity: 0.5,
+            ..Xform::IDENTITY
+        },
+        ..base.clone()
+    };
+    let nest = |layers| Layer {
+        source: Source::Nested {
+            layers,
+            width: 64,
+            height: 36,
+        },
+        ..base.clone()
+    };
+    let mut cases: Vec<(String, Vec<Layer>)> = BlendMode::ALL
+        .iter()
+        .flat_map(|m| [1.0, 0.5].map(|o| (format!("{m:?} at {o}"), vec![base.clone(), over(*m, o)])))
+        .collect();
+    cases.push(("adjustment".into(), vec![base.clone(), adjust.clone()]));
+    cases.push((
+        "adjustment first, twice, then a blend".into(),
+        vec![
+            adjust.clone(),
+            base.clone(),
+            adjust.clone(),
+            adjust.clone(),
+            over(BlendMode::Screen, 0.7),
+        ],
+    ));
+    cases.push((
+        "inside a nest".into(),
+        vec![nest(vec![base.clone(), adjust, over(BlendMode::Multiply, 0.5)])],
+    ));
+    for (name, layers) in cases {
+        let (cpu, e1) = render(&layers, &mut Checker, 64, 36);
+        let (gpu_px, e2) = gpu.render(&layers, &mut Checker, 64, 36).unwrap();
+        assert!(e1.is_empty() && e2.is_empty(), "{name}: {e1:?} {e2:?}");
+        let worst = cpu.iter().zip(&gpu_px).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        eprintln!("{name}: worst {worst}");
+        assert!(worst <= 4, "{name}: GPU and CPU differ by up to {worst}");
+    }
 }

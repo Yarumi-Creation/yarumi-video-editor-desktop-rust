@@ -82,6 +82,12 @@ impl App {
                         String::new(),
                         false,
                     ),
+                    AssetSource::Adjustment {} => (
+                        "Adjustment layer".into(),
+                        "Its colour, blur and sharpen settings apply to the tracks below".into(),
+                        String::new(),
+                        false,
+                    ),
                     AssetSource::Sequence { id } => (
                         "Nested sequence".into(),
                         self.sequence_by_id(*id)

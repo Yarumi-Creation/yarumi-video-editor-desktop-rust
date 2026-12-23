@@ -22,6 +22,8 @@ export global ExportUi {
     in-out property <int> range-index;
     // 0 = no subtitle track, 1 = title clips as a soft subtitle track.
     in-out property <int> subs-index;
+    // Loudness target: 0 off, then the targets listed in the panel.
+    in-out property <int> loudness-index;
     in property <string> path;
     in property <string> summary;
     in property <bool> probing: true;
@@ -271,6 +273,8 @@ export component ExportWorkspace inherits HorizontalLayout {
                 }
                 if !root.converter: Label { text: "RANGE"; }
                 if !root.converter: Segmented { items: ExportUi.ranges; index <=> ExportUi.range-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                if ExportUi.audio-index != 0: Label { text: "LOUDNESS — one gain for the whole export; peaks stay under -1 dBTP"; wrap: word-wrap; }
+                if ExportUi.audio-index != 0: Segmented { items: ["As mixed", "-14 LUFS (streaming)", "-16 LUFS (podcast)", "-23 LUFS (EBU R128)"]; index <=> ExportUi.loudness-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
                 if !root.converter: Label { text: "SUBTITLE TRACK"; }
                 if !root.converter: Segmented { items: ["None", "Title clips as soft subtitles"]; index <=> ExportUi.subs-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
                 if !root.converter && ExportUi.subs-index == 1: Text {

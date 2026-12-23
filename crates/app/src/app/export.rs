@@ -14,6 +14,9 @@ use yarumi_project::{AssetSource, Project};
 use yarumi_timeline::{Sequence, TrackKind};
 use yarumi_ui::{ExportUi, MainWindow, OptionRow};
 
+/// Loudness targets of the export panel, after "Off": streaming, podcasts, European broadcast.
+const LOUDNESS_LUFS: [f64; 3] = [-14.0, -16.0, -23.0];
+
 const BITRATES_MBPS: [usize; 5] = [4, 8, 16, 32, 64];
 
 /// Export presets: (label, video encoder, audio encoder, container extension).
@@ -297,6 +300,9 @@ impl App {
         if self.export.converter && !has_audio {
             s.audio_encoder = None; // no silent track for a video-only input
         }
+        s.loudness = usize::try_from(g.get_loudness_index() - 1)
+            .ok()
+            .and_then(|i| LOUDNESS_LUFS.get(i).copied());
         if g.get_size_index() == 1 {
             s.width = (seq.width / 2) & !1;
             s.height = (seq.height / 2) & !1;
@@ -679,7 +685,11 @@ impl App {
                             } else {
                                 format!(", {} media file(s) failed to decode", r.media_errors.len())
                             };
-                            set(i, format!("done in {:.1} s ({}){warn}", r.elapsed_s, r.compositor));
+                            let loud = r.loudness.map_or(String::new(), |l| format!(", {l}"));
+                            set(
+                                i,
+                                format!("done in {:.1} s ({}){loud}{warn}", r.elapsed_s, r.compositor),
+                            );
                         }
                         Err(yarumi_export::ExportError::Cancelled) => {
                             set(i, "queued".into());
@@ -1000,6 +1010,9 @@ impl App {
                     if r.hardware { " (GPU encoder)" } else { "" },
                     r.compositor
                 );
+                if let Some(l) = r.loudness {
+                    msg += &format!(" Sound: {l}.");
+                }
                 if !r.media_errors.is_empty() {
                     msg += &format!(
                         " Warning: {} media file(s) failed to decode and were exported as the offline colour: {}",

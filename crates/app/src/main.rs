@@ -32,6 +32,9 @@ fn main() -> anyhow::Result<()> {
     app::install(&app);
     app::wire(&ui, &app);
     app::offer_recovery(&app);
+    // "Open with Yarumi" passes files as arguments.
+    let files = std::env::args_os().skip(1).map(std::path::PathBuf::from).collect();
+    app::open_files(&app, files);
 
     // Playback sampling timer. It only reads the Instant-based clock; it is not the clock.
     let timer = slint::Timer::default();
