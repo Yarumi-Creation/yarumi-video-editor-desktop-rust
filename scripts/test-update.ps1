@@ -29,9 +29,16 @@ function Invoke-Button([string]$name, [int]$seconds) {
 $marker = Join-Path $Dir 'yarumi-install.txt'
 $before = (Get-Item $marker).LastWriteTimeUtc
 $server = Start-Process python -ArgumentList "`"$PSScriptRoot\fake-release.py`"", '9.0.0', "`"$Package`"" -PassThru -WindowStyle Hidden
+$log = Join-Path ([IO.Path]::GetTempPath()) 'yarumi-update-test.log'
 try {
     $env:YARUMI_REPO_URL = 'http://127.0.0.1:8765'
-    $old = Start-Process (Join-Path $Dir 'yarumi.exe') -WorkingDirectory $Dir -PassThru
+    # Yarumi asks once, at startup, so the server must be there first.
+    $deadline = (Get-Date).AddSeconds(60)
+    while ($true) {
+        try { Invoke-WebRequest "$env:YARUMI_REPO_URL/releases/latest" -UseBasicParsing | Out-Null; break }
+        catch { if ((Get-Date) -gt $deadline) { throw 'the test server did not start' }; Start-Sleep -Milliseconds 300 }
+    }
+    $old = Start-Process (Join-Path $Dir 'yarumi.exe') -WorkingDirectory $Dir -PassThru -RedirectStandardOutput $log
     Invoke-Button 'Update now' 60
     Invoke-Button 'Restart to update' 120
     if (-not $old.WaitForExit(30000)) { throw 'Yarumi did not close' }
@@ -40,6 +47,9 @@ try {
     if (-not (Get-Yarumi)) { throw 'Yarumi did not open again' }
     if ((Get-Item $marker).LastWriteTimeUtc -le $before) { throw 'the install was not replaced' }
     Write-Host 'Updated and opened again'
+} catch {
+    Get-Content $log -ErrorAction SilentlyContinue | Write-Host
+    throw
 } finally {
     Remove-Item Env:YARUMI_REPO_URL
     Get-Yarumi | Stop-Process -Confirm:$false
