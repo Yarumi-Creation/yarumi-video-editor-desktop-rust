@@ -10,6 +10,24 @@ A native, cross-platform non-linear video editor written in Rust with a Slint in
 > yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for exactly what works and how it was
 > checked.
 
+## Install from a terminal
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Yarumi-Creation/yarumi-video-editor-desktop-rust/main/install.ps1 | iex
+```
+
+Linux x86_64:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Yarumi-Creation/yarumi-video-editor-desktop-rust/main/install.sh | sh
+```
+
+Both install the latest release for your user only, without administrator rights, after checking the download
+against `SHA256SUMS`. Run the line again to update. To remove Yarumi: Settings → Apps on Windows,
+`~/.local/opt/yarumi/bin/yarumi-uninstall` on Linux.
+
 ## What works today
 
 - Timeline with V/A tracks, targeting, lock, visibility, mute/solo, add tracks

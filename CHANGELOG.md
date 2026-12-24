@@ -24,6 +24,7 @@ Ease of use
 Fixes
 - "Open with Yarumi" and files on the command line are opened. The Linux menu entry offered this, but the
   files were ignored.
+- One-line install from a terminal: `irm … | iex` on Windows, `curl … | sh` on Linux (see the README).
 - Linux: the window opens on X11 systems without `libxkbcommon-x11`; the packages now bring it. Before, Yarumi
   stopped at startup there.
 - Linux: Yarumi no longer stops at startup when `libva` is not installed; it decodes in software then.

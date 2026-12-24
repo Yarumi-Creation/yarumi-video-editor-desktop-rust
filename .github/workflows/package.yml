@@ -86,6 +86,16 @@ jobs:
           if (Test-Path $dir) { throw 'folder still there' }
           if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Yarumi') { throw 'Apps entry left' }
 
+      # Installs the latest published release, in Windows PowerShell as most people will.
+      - name: One-line installer (install.ps1)
+        shell: powershell
+        run: |
+          Get-Content install.ps1 -Raw | iex
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Yarumi'
+          if (Get-ChildItem $dir -Filter *.zip) { throw 'the download was installed too' }
+          $v = Start-Process (Join-Path $dir 'yarumi.exe') -ArgumentList '--version' -Wait -PassThru -NoNewWindow
+          if ($v.ExitCode -ne 0) { throw "--version failed ($($v.ExitCode))" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: yarumi-windows-x64
@@ -134,6 +144,15 @@ jobs:
           test ! -e "$dir" && test ! -e "$HOME/.local/bin/yarumi"
           test ! -e "$data/applications/io.github.Yarumi_Creation.Yarumi.desktop"
           echo "CLI install, launch and uninstall OK"
+
+      # Installs the latest published release, from a pipe as people will.
+      - name: One-line installer (install.sh)
+        run: |
+          cat install.sh | sh
+          "$HOME/.local/bin/yarumi" --version
+          "$HOME/.local/opt/yarumi/bin/yarumi-install" --uninstall -y
+          test ! -e "$HOME/.local/opt/yarumi"
+          if YARUMI_VERSION=9.9.9 sh install.sh; then echo "a missing version must fail"; exit 1; fi
 
       - name: AppImage and .deb
         run: |
