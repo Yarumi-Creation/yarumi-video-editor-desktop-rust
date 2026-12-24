@@ -18,6 +18,7 @@ ExclusiveArch:  x86_64
 Requires:       libX11, libX11-xcb, libXcursor, libXi, libwayland-client
 Recommends:     vulkan-loader
 Recommends:     mesa-vulkan-drivers
+Recommends:     libva
 
 %description
 Yarumi is a native video editor: multi-track timeline, GPU compositor, colour tools, masks, titles,

@@ -26,6 +26,7 @@ Fixes
   files were ignored.
 - Linux: the window opens on X11 systems without `libxkbcommon-x11`; the packages now bring it. Before, Yarumi
   stopped at startup there.
+- Linux: Yarumi no longer stops at startup when `libva` is not installed; it decodes in software then.
 - Windows with NVIDIA: Yarumi could hang when answering the "Recover unsaved work?" question at startup.
 - Linux and macOS: "Open plugins folder" opens the folder (it tried to start Windows Explorer).
 

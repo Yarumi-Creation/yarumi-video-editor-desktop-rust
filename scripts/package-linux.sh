@@ -94,7 +94,7 @@ Architecture: amd64
 Maintainer: Yarumi Creation <noreply@github.com>
 Installed-Size: $(du -sk "$sys" | cut -f1)
 Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libfreetype6, libasound2t64 | libasound2, libx11-6, libx11-xcb1, libxcursor1, libxi6, libwayland-client0
-Recommends: libvulkan1, mesa-vulkan-drivers
+Recommends: libvulkan1, mesa-vulkan-drivers, libva2, libva-drm2, libva-x11-2
 Suggests: python3
 Section: video
 Priority: optional

@@ -27,6 +27,30 @@ const TYPES: &[(AVHWDeviceType, &str)] = &[
     (AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA, "CUDA"),
 ];
 
+/// Whether the libraries VA-API (and Quick Sync on Linux) needs are installed. The bundled FFmpeg loads them
+/// on first use and aborts the whole program when one is missing, so ask before touching either.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn vaapi_libraries() -> bool {
+    use std::ffi::{CStr, c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
+    }
+    const RTLD_LAZY: c_int = 1;
+    const LIBS: [&CStr; 5] = [
+        c"libva.so.2",
+        c"libva-drm.so.2",
+        c"libva-x11.so.2",
+        c"libdrm.so.2",
+        c"libX11.so.6",
+    ];
+    // SAFETY: valid C strings; these system libraries stay loaded, as they do when FFmpeg uses them.
+    LIBS.iter().all(|l| unsafe { !dlopen(l.as_ptr(), RTLD_LAZY).is_null() })
+}
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+pub fn vaapi_libraries() -> bool {
+    true
+}
+
 fn disabled() -> bool {
     std::env::var("YARUMI_HWDEC").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no"))
 }
@@ -45,6 +69,10 @@ fn device(i: usize) -> Option<*mut AVBufferRef> {
         .ok()?;
     devices[i]
         .get_or_insert_with(|| {
+            if TYPES[i].1 == "VAAPI" && !vaapi_libraries() {
+                tracing::info!("VAAPI unavailable (libva is not installed)");
+                return None;
+            }
             let mut dev = std::ptr::null_mut();
             // SAFETY: plain FFI call with a valid out-pointer; null device name and options mean defaults.
             let r = unsafe { av_hwdevice_ctx_create(&mut dev, TYPES[i].0, std::ptr::null(), std::ptr::null_mut(), 0) };

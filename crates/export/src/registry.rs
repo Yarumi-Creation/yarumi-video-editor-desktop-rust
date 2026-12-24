@@ -98,6 +98,10 @@ fn probe(name: &'static str, label: &'static str, kind: Kind) -> EncoderInfo {
         return info;
     };
     info.compiled = true;
+    if (name.ends_with("_vaapi") || name.ends_with("_qsv")) && !yarumi_media::vaapi_libraries() {
+        info.note = "libva is not installed".into();
+        return info;
+    }
     let opened = match kind {
         Kind::Video => open_video(codec, 256, 144, (1, 30), 1_000_000, false, None, None, None).map(|_| ()),
         Kind::Audio => open_audio(codec, 48_000, 128_000, false).map(|_| ()),

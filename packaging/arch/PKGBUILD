@@ -11,6 +11,7 @@ license=('unknown')
 depends=('glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'libxkbcommon' 'alsa-lib' 'wayland' 'libx11' 'libxcursor' 'libxi' 'hicolor-icon-theme')
 optdepends=('vulkan-icd-loader: GPU compositor through Vulkan'
             'vulkan-driver: GPU compositor through Vulkan'
+            'libva: hardware video decoding and encoding (VA-API)'
             'python: Manim Studio')
 provides=('yarumi')
 conflicts=('yarumi')
