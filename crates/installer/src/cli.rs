@@ -27,6 +27,7 @@ Options:
   --no-shell-integration    skip the Start menu / Apps entry (Windows) or the menu entry,
                             icon and ~/.local/bin/yarumi link (Linux)
   -y, --yes                 do not ask for confirmation
+  --update                  like -y, keeping the desktop entries as they are (used by Yarumi itself)
 ";
 
 struct Args {
@@ -43,6 +44,7 @@ fn parse() -> Result<Option<Args>, String> {
         yes: false,
         uninstall: false,
     };
+    let mut update = false;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -60,9 +62,14 @@ fn parse() -> Result<Option<Args>, String> {
             }
             "--no-shell-integration" => args.shell = false,
             "-y" | "--yes" => args.yes = true,
+            "--update" => update = true,
             "--uninstall" => args.uninstall = true,
             other => return Err(format!("unknown option {other} (see --help)")),
         }
+    }
+    if update {
+        args.yes = true;
+        args.shell = inst::shell::registered(&args.dir);
     }
     Ok(Some(args))
 }

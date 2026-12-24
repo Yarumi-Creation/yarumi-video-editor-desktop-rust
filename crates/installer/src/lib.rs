@@ -22,6 +22,9 @@ pub mod shell {
         Ok(())
     }
     pub fn unregister(_: &Path) {}
+    pub fn registered(_: &Path) -> bool {
+        false
+    }
     pub fn running_from(_: &Path) -> Option<PathBuf> {
         None
     }
@@ -140,17 +143,66 @@ pub fn install_from(src: &Path, dir: &Path, mut progress: impl FnMut(f32)) -> io
     if std::fs::canonicalize(&d).is_ok_and(|d| d == s || d.starts_with(&s) || s.starts_with(&d)) {
         return Err(refuse(format!("{} is the folder being installed", dir.display())));
     }
+    check_target(dir)?;
+    if let Some(p) = in_use(dir) {
+        return Err(refuse(format!("{} is in use; close Yarumi first", p.display())));
+    }
+    // Copied beside the target and swapped in at the end: a failed update leaves the earlier install working.
     let files = list(&s);
-    prepare(dir, "yarumi-install")?;
-    for (i, rel) in files.iter().enumerate() {
-        let (from, to) = (s.join(rel), dir.join(rel));
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent)?;
+    let new = beside(dir, "new");
+    let copied = prepare(&new, "yarumi-install").and_then(|()| {
+        for (i, rel) in files.iter().enumerate() {
+            let (from, to) = (s.join(rel), new.join(rel));
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            copy_entry(&from, &to)?;
+            progress((i + 1) as f32 / files.len().max(1) as f32);
         }
-        copy_entry(&from, &to)?;
-        progress((i + 1) as f32 / files.len().max(1) as f32);
+        swap(&new, dir)
+    });
+    if let Err(e) = copied {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(e);
     }
     finish(dir, progress)
+}
+
+/// Puts the folder `new` in place of `dir`, or leaves `dir` as it was.
+fn swap(new: &Path, dir: &Path) -> io::Result<()> {
+    let old = beside(dir, "removing");
+    let had = dir.exists();
+    if had {
+        rename(dir, &old)?;
+    }
+    if let Err(e) = rename(new, dir) {
+        if had {
+            rename(&old, dir)?;
+        }
+        return Err(e);
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
+/// Virus scanners hold freshly written files for a moment, and Windows then refuses to rename their folder.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    for _ in 0..20 {
+        if std::fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    std::fs::rename(from, to)
+}
+
+/// A hidden sibling of `dir` for work in progress.
+fn beside(dir: &Path, what: &str) -> PathBuf {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    dir.with_file_name(format!(".{name}-{what}-{}", std::process::id()))
 }
 
 /// Relative paths of the files (and links) under `root`, without an install marker.
@@ -249,11 +301,7 @@ fn discard(dir: &Path) -> io::Result<()> {
     if let Some(p) = in_use(dir) {
         return Err(refuse(format!("{} is in use; close Yarumi first", p.display())));
     }
-    let name = dir
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let trash = dir.with_file_name(format!(".{name}-removing-{}", std::process::id()));
+    let trash = beside(dir, "removing");
     std::fs::rename(dir, &trash)?;
     std::fs::remove_dir_all(&trash)
 }
@@ -307,6 +355,12 @@ mod tests {
         assert!(install(&[], &root.join("y"), |_| {}).is_err());
         assert!(install(&pkg, Path::new("relative"), |_| {}).is_err());
 
+        let portable = root.join("portable");
+        std::fs::create_dir_all(portable.join("licenses")).unwrap();
+        std::fs::create_dir_all(portable.join(APP_EXE).parent().unwrap()).unwrap();
+        std::fs::write(portable.join(APP_EXE), b"exe2").unwrap();
+        std::fs::write(portable.join("licenses/b.txt"), b"lic2").unwrap();
+
         // While a program runs from the install (here a copy of ping or sh standing in for Yarumi)
         // nothing is deleted and the install stays whole.
         #[cfg(any(windows, target_os = "linux"))]
@@ -327,17 +381,13 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(300));
             assert!(remove(&dir).is_err());
             assert!(install(&pkg, &dir, |_| {}).is_err());
+            assert!(install_from(&portable, &dir, |_| {}).is_err());
             assert!(dir.join(MARKER).is_file() && dir.join("licenses/a.txt").is_file());
             running.kill().unwrap();
             running.wait().unwrap();
         }
 
         // The CLI installer's path: copy a portable folder, refusing to copy it onto itself.
-        let portable = root.join("portable");
-        std::fs::create_dir_all(portable.join("licenses")).unwrap();
-        std::fs::create_dir_all(portable.join(APP_EXE).parent().unwrap()).unwrap();
-        std::fs::write(portable.join(APP_EXE), b"exe2").unwrap();
-        std::fs::write(portable.join("licenses/b.txt"), b"lic2").unwrap();
         assert_eq!(
             package_root(&portable.join(APP_EXE)).as_deref(),
             Some(portable.as_path())
@@ -346,6 +396,9 @@ mod tests {
         assert_eq!(std::fs::read(dir.join(APP_EXE)).unwrap(), b"exe2");
         assert!(dir.join("licenses/b.txt").is_file() && !dir.join("licenses/a.txt").exists());
         assert!(install_from(&portable, &portable, |_| {}).is_err());
+        // A swap that cannot finish puts the earlier install back.
+        assert!(swap(&root.join("missing"), &dir).is_err());
+        assert_eq!(std::fs::read(dir.join(APP_EXE)).unwrap(), b"exe2");
         assert!(install_from(&root.join("Documents"), &root.join("z"), |_| {}).is_err());
         std::fs::remove_dir_all(&portable).unwrap();
 

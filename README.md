@@ -25,7 +25,8 @@ curl -fsSL https://raw.githubusercontent.com/Yarumi-Creation/yarumi-video-editor
 ```
 
 Both install the latest release for your user only, without administrator rights, after checking the download
-against `SHA256SUMS`. Run the line again to update. To remove Yarumi: Settings → Apps on Windows,
+against `SHA256SUMS`. Yarumi tells you on its Home page when a new version is out and can update itself; running the line again
+updates it too. To remove Yarumi: Settings → Apps on Windows,
 `~/.local/opt/yarumi/bin/yarumi-uninstall` on Linux.
 
 ## What works today

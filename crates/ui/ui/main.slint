@@ -947,6 +947,20 @@ component RecentItem inherits Rectangle {
     fs := KeyActivation { activated => { root.clicked(); } }
 }
 
+export global UpdateUi {
+    // The newer version on offer; empty when there is none.
+    in property <string> version;
+    // 0 = offered, 1 = downloading, 2 = ready to restart
+    in property <int> state;
+    in property <string> message;
+    in property <bool> enabled;
+    // Yarumi can replace itself; otherwise the button opens the download page.
+    in property <bool> self-update;
+    callback update();
+    callback restart();
+    callback toggle-check();
+}
+
 component Home inherits Rectangle {
     in property <[InfoRow]> system;
     in property <[RecentRow]> recent;
@@ -984,6 +998,23 @@ component Home inherits Rectangle {
                 alignment: start;
                 TextButton { text: "New Project"; primary: true; tip: "Ctrl+N"; clicked => { root.new-project(); } }
                 TextButton { text: "Open Project…"; tip: "Ctrl+O"; clicked => { root.open-project(); } }
+            }
+            if UpdateUi.version != "" || UpdateUi.message != "": Rectangle {
+                background: Theme.panel;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Theme.accent;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    if UpdateUi.version != "": HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Yarumi " + UpdateUi.version + " is available"; color: Theme.text; font-size: Theme.fs; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        if UpdateUi.state != 2: TextButton { text: UpdateUi.self-update ? "Update now" : "Open download page"; primary: true; enabled: UpdateUi.state == 0; clicked => { UpdateUi.update(); } }
+                        if UpdateUi.state == 2: TextButton { text: "Restart to update"; primary: true; clicked => { UpdateUi.restart(); } }
+                    }
+                    if UpdateUi.message != "": Text { text: UpdateUi.message; color: Theme.text-dim; font-size: Theme.fs-small; wrap: word-wrap; }
+                }
             }
             if root.recent.length > 0: Text { text: "RECENT PROJECTS"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; letter-spacing: 0.6px; }
             if root.recent.length > 0: VerticalLayout {
@@ -1071,6 +1102,11 @@ component Settings inherits Rectangle {
             HorizontalLayout {
                 alignment: start;
                 TextButton { text: "Reset layout"; tip: "Default panel sizes"; clicked => { LayoutUi.reset(); } }
+            }
+            Text { text: "UPDATES — asks GitHub for the latest version once a day"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
+            HorizontalLayout {
+                alignment: start;
+                TextButton { text: UpdateUi.enabled ? "Check for updates: on" : "Check for updates: off"; clicked => { UpdateUi.toggle-check(); } }
             }
             Text {
                 text: "Theme, accent, shortcuts and panel sizes are saved in your user config folder (settings.json). Panels resize but cannot be moved to other places. Other settings groups are not implemented yet.";

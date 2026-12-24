@@ -138,6 +138,12 @@ fn strings(v: Vec<String>) -> ModelRc<SharedString> {
     ))
 }
 
+impl ExportState {
+    pub(super) fn running(&self) -> bool {
+        self.cancel.is_some()
+    }
+}
+
 impl App {
     fn on_encoders(&mut self, list: Vec<EncoderInfo>) {
         let (video, audio): (Vec<_>, Vec<_>) = list.into_iter().partition(|e| e.kind == Kind::Video);

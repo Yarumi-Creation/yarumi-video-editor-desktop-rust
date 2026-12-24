@@ -86,6 +86,14 @@ jobs:
           if (Test-Path $dir) { throw 'folder still there' }
           if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Yarumi') { throw 'Apps entry left' }
 
+      - name: Update through the window
+        shell: powershell
+        run: |
+          Expand-Archive (Get-ChildItem dist -Filter *.zip).FullName "$env:RUNNER_TEMP\update-src"
+          $dir = Join-Path $env:RUNNER_TEMP 'Yarumi Update'
+          & "$env:RUNNER_TEMP\update-src\yarumi-install.exe" -y --no-shell-integration --dir $dir
+          ./scripts/test-update.ps1 -Dir $dir -Package (Get-ChildItem dist -Filter *.zip).FullName
+
       # Installs the latest published release, in Windows PowerShell as most people will.
       - name: One-line installer (install.ps1)
         shell: powershell
@@ -145,6 +153,14 @@ jobs:
           test ! -e "$data/applications/io.github.Yarumi_Creation.Yarumi.desktop"
           echo "CLI install, launch and uninstall OK"
 
+      - name: Update through the window
+        run: |
+          sudo apt-get install -y xvfb x11-utils xdotool imagemagick libgl1-mesa-dri
+          "$RUNNER_TEMP"/portable/*/bin/yarumi-install -y
+          bash scripts/test-update.sh dist/*-linux-x86_64.tar.gz
+          "$HOME/.local/bin/yarumi" --version
+          "$HOME/.local/opt/yarumi/bin/yarumi-install" --uninstall -y
+
       # Installs the latest published release, from a pipe as people will.
       - name: One-line installer (install.sh)
         run: |
@@ -185,6 +201,7 @@ jobs:
           path: |
             window.png
             window.log
+            update.png
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4

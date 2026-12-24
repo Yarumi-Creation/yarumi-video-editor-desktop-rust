@@ -33,6 +33,7 @@ mod params;
 pub mod quality;
 mod sequences;
 mod subtitles;
+mod update;
 
 const WORKSPACES: [(&str, Option<&str>); 12] = [
     ("Home", None),
@@ -200,6 +201,8 @@ pub struct App {
     proxies: HashMap<AssetId, media::Proxy>,
     /// The preview reads ready proxies in place of the original files.
     use_proxies: bool,
+    /// Tells a downloaded update to go ahead; dropping it cancels the update.
+    updater: Option<std::process::ChildStdin>,
 }
 
 thread_local! {
@@ -396,6 +399,7 @@ impl App {
             clipboard_kinds: HashMap::new(),
             proxies: HashMap::new(),
             use_proxies: true,
+            updater: None,
             export: export::ExportState::default(),
             meter: [-60.0; 2],
             track_meter: Default::default(),
@@ -2315,6 +2319,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     params::wire(ui, app);
     quality::wire(ui, app);
     graph::wire(ui, app);
+    update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));
     app.borrow().show_recent(ui);

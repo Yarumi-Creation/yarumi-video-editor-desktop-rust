@@ -118,6 +118,13 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     #[serde(default)]
     pub preview_quality: crate::app::quality::Quality,
+    #[serde(default)]
+    pub no_update_check: bool,
+    /// When GitHub was last asked for the latest version (Unix seconds), and its answer.
+    #[serde(default)]
+    pub update_checked: u64,
+    #[serde(default)]
+    pub latest_version: String,
 }
 
 /// Bin and Inspector widths (logical pixels) and the timeline's share of the window height.

@@ -90,9 +90,14 @@ pub fn registered_dir() -> Option<PathBuf> {
     text.lines().find_map(|l| l.strip_prefix(OWNER_KEY)).map(PathBuf::from)
 }
 
+/// Whether the menu entry belongs to the install in `dir`.
+pub fn registered(dir: &Path) -> bool {
+    registered_dir().as_deref() == Some(dir)
+}
+
 /// Removes the menu entry, icon and link, but only when they belong to the install in `dir`.
 pub fn unregister(dir: &Path) {
-    if registered_dir().as_deref() == Some(dir) {
+    if registered(dir) {
         for p in [desktop_file(), icon_file()].into_iter().flatten() {
             let _ = std::fs::remove_file(p);
         }

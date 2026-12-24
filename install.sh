@@ -10,9 +10,12 @@ fail() {
     exit 1
 }
 
+# Yarumi's "Update now" runs this same script with YARUMI_UPDATE_PID and YARUMI_UPDATE_DIR set.
 # In a function, so a download that is cut off runs nothing.
 main() {
-    repo=https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust
+    repo="${YARUMI_REPO_URL:-https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust}"
+    update="${YARUMI_UPDATE_PID:-}"
+    [ -z "$update" ] || exec 2>&1 # Yarumi shows the last line when something fails
     [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || fail "only Linux x86_64 is supported here"
     for tool in curl tar gzip sha256sum; do
         command -v "$tool" >/dev/null || fail "$tool is needed"
@@ -38,7 +41,27 @@ main() {
     sha256sum -c sum >/dev/null || fail "the download is damaged (wrong checksum)"
     tar -xzf "$name.tar.gz"
     cd "$OLDPWD"
-    "$tmp/$name/bin/yarumi-install" -y "$@"
+    if [ -z "$update" ]; then
+        "$tmp/$name/bin/yarumi-install" -y "$@"
+        return
+    fi
+
+    # Yarumi answers "go" when the user restarts it; if it closes without that, nothing is installed.
+    echo ready
+    read -r answer || exit 1
+    [ "$answer" = go ] || exit 1
+    n=0
+    while kill -0 "$update" 2>/dev/null && [ $n -lt 60 ]; do
+        sleep 1
+        n=$((n + 1))
+    done
+    if ! log="$("$tmp/$name/bin/yarumi-install" --update --dir "$YARUMI_UPDATE_DIR" 2>&1)"; then
+        YARUMI_UPDATE_FAILED="$(printf '%s\n' "$log" | tail -n 1 | sed 's/.*yarumi-install: //')"
+        export YARUMI_UPDATE_FAILED
+    fi
+    cd "$HOME"
+    rm -rf "$tmp"
+    exec "$YARUMI_UPDATE_DIR/bin/yarumi" </dev/null >/dev/null 2>&1
 }
 
 main "$@"

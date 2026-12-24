@@ -128,10 +128,14 @@ pub fn registered_dir() -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..chars])))
 }
 
+/// Whether the shortcut and the Apps entry belong to the install in `dir`.
+pub fn registered(dir: &Path) -> bool {
+    registered_dir().is_some_and(|d| same_dir(&d, dir))
+}
+
 /// Removes the shortcut and the Apps entry, but only when they belong to the install in `dir`.
 pub fn unregister(dir: &Path) {
-    let ours = registered_dir().is_some_and(|d| same_dir(&d, dir));
-    if !ours {
+    if !registered(dir) {
         return;
     }
     unsafe {

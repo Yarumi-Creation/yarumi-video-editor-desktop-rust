@@ -283,6 +283,18 @@ impl App {
     }
 }
 
+/// Opens a folder or web page in the system's own program.
+pub(super) fn open_external(what: &std::ffi::OsStr) -> std::io::Result<()> {
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener).arg(what).spawn().map(|_| ())
+}
+
 pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     let g = ui.global::<EffectsUi>();
     let a = app.clone();
@@ -325,14 +337,7 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
         if let Err(e) = std::fs::create_dir_all(&dir) {
             return a.status(format!("Could not create {}: {e}", dir.display()), true);
         }
-        let opener = if cfg!(windows) {
-            "explorer"
-        } else if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        if let Err(e) = std::process::Command::new(opener).arg(&dir).spawn() {
+        if let Err(e) = open_external(dir.as_os_str()) {
             a.status(format!("Could not open {}: {e}", dir.display()), true);
         }
     });

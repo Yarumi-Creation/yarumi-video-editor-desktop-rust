@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-12-24
+
+- Update notice on the Home page: Yarumi asks GitHub for the latest version at most once a day. Settings turns it off.
+- "Update now" for the Windows setup and the one-line installs: downloads and checks the new version while you
+  work, then "Restart to update" closes Yarumi, installs it and opens it again. Other packages get a button to the
+  download page.
+- The terminal installer copies the new version first and swaps it in at the end, so a failed update leaves the
+  earlier version working.
+
 ## 0.2.0 — 2026-12-23
 
 Editing
