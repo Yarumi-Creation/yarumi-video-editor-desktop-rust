@@ -278,7 +278,7 @@ impl VideoDecoder {
         let ow = ((w as f64 * scale).round() as u32).max(2);
         let oh = ((h as f64 * scale).round() as u32).max(2);
         let to = if self.light { Pixel::GBRAPF32LE } else { Pixel::RGBA };
-        // Nothing to convert; for float pictures FFmpeg 6 would then copy only the left half.
+        // Nothing to convert; for float pictures FFmpeg 8.0 would then copy only the left half.
         let as_is = fmt == to && (w, h) == (ow, oh);
         let fresh = !matches!(&self.scaler, Some((f, iw, ih, sw, sh, _)) if *f == fmt && *iw == w && *ih == h && *sw == ow && *sh == oh);
         if fresh && !as_is {

@@ -294,6 +294,12 @@ fn numbered_pictures_are_a_video() {
         assert_eq!((v.still, v.frame_rate, v.width), (false, Some(rate), 64));
         // Exactly, or the last picture would be missing on the timeline.
         assert_eq!(info.duration, Some(rate.frame_to_seconds(12)));
+        // OpenEXR wants light times alpha. ffmpeg 9 writes that, 8.0 the plain light, which is then divided too.
+        let halved = ext == "exr" && {
+            let stored = std::fs::read(d.join("s.007.exr")).unwrap();
+            let twice = [0.025f32.to_le_bytes(); 2].concat();
+            stored.windows(8).any(|w| w == twice)
+        };
         let mut dec = VideoDecoder::open(&path).unwrap();
         for i in [0, 1, 5, 11, 3] {
             let f = dec.frame_at(rate.frame_to_seconds(i), 64, 32).unwrap();
@@ -303,8 +309,8 @@ fn numbered_pictures_are_a_video() {
             let near = |a: u8, b: f64| (a as f64 - b).abs() < 3.0;
             if ext == "exr" {
                 assert!(near(px(50)[0], screen(light)), "{i}: {:?}", px(50));
-                // ffmpeg stores light times alpha, as OpenEXR wants; it comes back undivided.
-                assert!(near(px(10)[0], screen(light)), "{i}: {:?}", px(10));
+                let seen = if halved { light } else { (light * 2.0).min(1.0) };
+                assert!(near(px(10)[0], screen(seen)), "{i}: {:?}", px(10));
             } else {
                 assert!(
                     near(px(50)[0], light * 255.0) && near(px(10)[0], light * 255.0),
