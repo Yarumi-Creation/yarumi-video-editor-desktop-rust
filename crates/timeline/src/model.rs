@@ -1196,6 +1196,9 @@ pub struct Sequence {
     /// Set on compositions, whose tracks are layers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comp: Option<crate::Composition>,
+    /// Node graph of a composition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<crate::NodeGraph>,
 }
 
 /// Audio submix: the tracks routed to it are summed, then its compressor, fader and mute apply.
@@ -1236,6 +1239,7 @@ impl Sequence {
             buses: Vec::new(),
             limiter: false,
             comp: None,
+            graph: None,
         };
         for kind in [
             TrackKind::Video,
@@ -1281,6 +1285,11 @@ impl Sequence {
             .iter()
             .enumerate()
             .find_map(|(ti, t)| t.clips.iter().position(|c| c.id == id).map(|ci| (ti, ci)))
+    }
+
+    /// Whether every clip on the track is another layer's matte.
+    pub fn only_cuts(&self, t: &Track) -> bool {
+        !t.clips.is_empty() && t.clips.iter().all(|c| self.is_matte(c.id))
     }
 
     pub fn clip(&self, id: ClipId) -> Option<&Clip> {

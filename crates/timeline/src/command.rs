@@ -44,6 +44,10 @@ pub enum EditCommand {
     SetComposition {
         comp: crate::Composition,
     },
+    /// Replaces a composition's node graph.
+    SetGraph {
+        graph: Option<crate::NodeGraph>,
+    },
     /// Makes a layer follow another one, or none (see `LayerProps::parent`).
     SetParent {
         clip: ClipId,
@@ -316,6 +320,7 @@ impl EditCommand {
             MoveTrack { .. } => "Reorder Layers",
             AddLayers { .. } => "Add Layer",
             SetComposition { .. } => "Composition Settings",
+            SetGraph { .. } => "Node Graph",
             SetParent { .. } => "Parent Layer",
             SetMatte { matte: None, .. } => "Remove Matte",
             SetMatte { .. } => "Track Matte",
@@ -475,6 +480,19 @@ impl EditCommand {
                     Some(_) => return Err(EditError::NoOp),
                     None => return Err(EditError::Invalid("this sequence is not a composition".into())),
                 }
+            }
+            SetGraph { graph } => {
+                if seq.comp.is_none() {
+                    return Err(EditError::Invalid("this sequence is not a composition".into()));
+                }
+                if seq.graph == *graph {
+                    return Err(EditError::NoOp);
+                }
+                graph
+                    .as_ref()
+                    .map_or(Ok(()), |g| g.check())
+                    .map_err(EditError::Invalid)?;
+                seq.graph = graph.clone();
             }
             SetParent { clip, parent, frame } => seq.set_parent(*clip, *parent, *frame)?,
             SetMatte { clip, matte } => seq.set_matte(*clip, *matte)?,
@@ -1032,6 +1050,9 @@ impl Editor {
     pub fn execute(&mut self, cmd: EditCommand) -> Result<(), EditError> {
         let mut work = self.sequence.clone();
         cmd.apply(&mut work)?;
+        if let Some(g) = &mut work.graph {
+            g.follow(&work.tracks);
+        }
         debug_assert_eq!(work.validate(), Ok(()), "{cmd:?}");
         let before = std::mem::replace(&mut self.sequence, work);
         self.undo.push(Entry {

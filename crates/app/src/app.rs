@@ -29,6 +29,7 @@ mod media;
 mod mixer;
 mod motion;
 mod multicam;
+mod nodes;
 mod params;
 pub mod quality;
 mod sequences;
@@ -162,6 +163,9 @@ pub struct App {
     preview: Preview,
     /// Second renderer (own decoders) for the multicam angle grid, so it never delays the program picture.
     angles: Preview,
+    /// The node selected in the node editor, and the one whose picture the viewer shows instead of the output.
+    node: Option<u32>,
+    viewed_node: Option<u32>,
     /// The program monitor shows every multicam angle.
     angle_view: bool,
     audio: yarumi_audio::AudioEngine,
@@ -388,6 +392,8 @@ impl App {
             plugins: crate::plugins::load(),
             preview: Preview::spawn(|done| post(move |a| a.on_preview(done))),
             angles: Preview::spawn(|done| post(move |a| a.on_angles(done))),
+            node: None,
+            viewed_node: None,
             angle_view: false,
             audio,
             audio_clock: false,
@@ -726,7 +732,8 @@ impl App {
 
     /// The layers at the playhead for the preview: like export's, but reading ready proxies when enabled.
     fn preview_layers(&self, seq: &Sequence) -> Vec<yarumi_compositor::Layer> {
-        let mut layers = yarumi_compositor::plan(&self.project, seq, self.playhead);
+        let viewed = self.viewed_sequence(seq);
+        let mut layers = yarumi_compositor::plan(&self.project, viewed.as_ref().unwrap_or(seq), self.playhead);
         if self.use_proxies {
             let proxies: HashMap<&Path, &Path> = self
                 .project
@@ -883,6 +890,7 @@ impl App {
         self.refresh_media(ui);
         self.refresh_motion(ui);
         self.refresh_vfx(ui);
+        self.refresh_nodes(ui);
     }
 
     // ---------------------------------------------------------------- playback
@@ -1915,6 +1923,7 @@ impl App {
         self.positions.clear();
         self.project = project;
         self.loaded += 1;
+        (self.node, self.viewed_node) = (None, None);
         if let Some(p) = &path {
             self.add_recent(p.clone());
         }
@@ -2348,6 +2357,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     layout::wire(ui, app);
     motion::wire(ui, app);
     vfx::wire(ui, app);
+    nodes::wire(ui, app);
     mask_tool::wire(ui, app);
     subtitles::wire(ui, app);
     params::wire(ui, app);

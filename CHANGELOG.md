@@ -9,6 +9,9 @@
 - Parenting between layers, anchor points for every clip, and alpha or luma track mattes.
 - Keyframe curves: Bézier easing with two handles to drag, ready-made curves (ease in, ease out, overshoot and
   more) for the segment at the playhead, and a large graph in the VFX Studio that also moves the playhead.
+- Node graphs for compositions: every layer is a node, joined by merge and matte nodes in a node editor with zoom,
+  automatic layout and a view of any node's picture. Null objects pass their transform and effects on to whatever
+  is connected to them. Preview and export draw the graph with the same code as layers.
 - Nested sequences and track mattes are drawn on the GPU, about 7 to 8 times faster than before at 1080p.
 - Projects are saved in format 3. Earlier projects open as before; earlier versions of Yarumi cannot open new ones.
 - Yarumi's own code is now under the MIT licence. The packages as a whole are under GPL-3.0 because of FFmpeg.

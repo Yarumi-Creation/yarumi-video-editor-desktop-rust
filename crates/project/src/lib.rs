@@ -183,6 +183,10 @@ impl Project {
         migrate(&mut value, found);
         let mut p: Project = serde_json::from_value(value)?;
         p.format_version = FORMAT_VERSION;
+        for s in &mut p.sequences {
+            // A damaged graph could not be drawn; without it the composition shows its layers.
+            s.graph = s.graph.take().filter(|g| g.check().is_ok());
+        }
         if p.sequences.is_empty() {
             p.sequences
                 .push(Sequence::new("Sequence 01", FrameRate::fps(30), 1920, 1080));
@@ -416,7 +420,19 @@ mod tests {
             let t = s.track_index(t).unwrap();
             s.tracks[t].clips.push(c);
         }
+        let mut g = yarumi_timeline::NodeGraph::from_layers(&s, |_| false);
+        g.add(
+            yarumi_timeline::NodeKind::Merge(yarumi_timeline::BlendMode::Screen),
+            [5.0, 6.0],
+        );
+        s.graph = Some(g);
         p.sequences.push(s);
         assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
+
+        // A graph that runs in a circle is dropped, not followed.
+        let g = p.sequences.last_mut().unwrap().graph.as_mut().unwrap();
+        g.nodes[0].inputs[0] = Some(g.nodes[0].id);
+        let back = Project::from_json(&p.to_json().unwrap()).unwrap();
+        assert!(back.sequences.last().unwrap().graph.is_none());
     }
 }

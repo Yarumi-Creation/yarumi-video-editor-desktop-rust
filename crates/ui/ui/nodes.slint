@@ -1,0 +1,247 @@
+import { Theme, Hint } from "theme.slint";
+import { Chip } from "widgets.slint";
+
+// Node editor of the VFX Studio; driven from Rust (crates/app/src/app/nodes.rs).
+export struct NodeRow {
+    id: int,
+    title: string,
+    // Blend or matte mode, which a click changes; empty for other nodes.
+    mode: string,
+    x: float,
+    y: float,
+    // Names of its inputs.
+    inputs: int,
+    first: string,
+    second: string,
+    // Has something to pass on (everything but the output).
+    output: bool,
+    selected: bool,
+    // The output uses it.
+    used: bool,
+    // Its picture is in the viewer.
+    viewed: bool,
+    color: color,
+}
+
+export struct WireRow {
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    used: bool,
+}
+
+export global NodesUi {
+    in property <bool> on;
+    in property <[NodeRow]> nodes;
+    in property <[WireRow]> wires;
+    // Place and size of the whole graph.
+    in property <float> left;
+    in property <float> top;
+    in property <float> wide: 1;
+    in property <float> high: 1;
+    // Size of a node, shared with the Rust side: width, title bar, one input row.
+    out property <float> node-w: 150;
+    out property <float> node-title: 22;
+    out property <float> node-row: 18;
+    // "on", "merge", "matte", "arrange", "delete", "view"
+    callback action(string);
+    callback select(int);
+    callback cycle-mode(int);
+    callback move(int, float, float);
+    // Node, and the place in the graph its output was dropped on.
+    callback connect(int, float, float);
+    callback disconnect(int, int);
+}
+
+component Port inherits Rectangle {
+    in property <float> zoom;
+    width: 9px * root.zoom;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: Theme.text-dim;
+}
+
+export component NodeEditor inherits Rectangle {
+    callback done;
+    clip: true;
+    background: Theme.panel-alt;
+    property <float> zoom: 1;
+    property <length> pan-x: 20px;
+    property <length> pan-y: 20px;
+    // The connection being drawn: its node (-1 for none), start and end.
+    property <int> from: -1;
+    property <length> from-x;
+    property <length> from-y;
+    property <length> to-x;
+    property <length> to-y;
+    public function fit() {
+        root.zoom = max(0.3, min(1, min((root.width - 40px) / (NodesUi.wide * 1px), (root.height - 40px) / (NodesUi.high * 1px))));
+        root.pan-x = 20px - NodesUi.left * root.zoom * 1px;
+        root.pan-y = 20px - NodesUi.top * root.zoom * 1px;
+    }
+    function zoom-at(z: float, x: length, y: length) {
+        root.pan-x = x - (x - root.pan-x) * (z / root.zoom);
+        root.pan-y = y - (y - root.pan-y) * (z / root.zoom);
+        root.zoom = z;
+    }
+    pan := TouchArea {
+        property <length> start-x;
+        property <length> start-y;
+        mouse-cursor: self.pressed ? grabbing : default;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.start-x = root.pan-x;
+                self.start-y = root.pan-y;
+            }
+            if e.kind == PointerEventKind.up { root.done(); }
+        }
+        moved => {
+            root.pan-x = self.start-x + self.mouse-x - self.pressed-x;
+            root.pan-y = self.start-y + self.mouse-y - self.pressed-y;
+        }
+        scroll-event(e) => {
+            root.zoom-at(max(0.3, min(2, root.zoom * (e.delta-y > 0 ? 1.15 : 1 / 1.15))), self.mouse-x, self.mouse-y);
+            accept
+        }
+    }
+    for w in NodesUi.wires: Path {
+        property <float> ax: root.pan-x / 1px + w.x1 * root.zoom;
+        property <float> ay: root.pan-y / 1px + w.y1 * root.zoom;
+        property <float> bx: root.pan-x / 1px + w.x2 * root.zoom;
+        property <float> by: root.pan-y / 1px + w.y2 * root.zoom;
+        property <float> bend: max(20, abs(self.bx - self.ax) / 2);
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        stroke: w.used ? Theme.accent : Theme.text-faint;
+        stroke-width: 2px;
+        MoveTo { x: ax; y: ay; }
+        CubicTo { control-1-x: ax + bend; control-1-y: ay; control-2-x: bx - bend; control-2-y: by; x: bx; y: by; }
+    }
+    for n[i] in NodesUi.nodes: Rectangle {
+        x: root.pan-x + n.x * root.zoom * 1px + title.off-x;
+        y: root.pan-y + n.y * root.zoom * 1px + title.off-y;
+        width: NodesUi.node-w * root.zoom * 1px;
+        height: (NodesUi.node-title + max(1, n.inputs) * NodesUi.node-row) * root.zoom * 1px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: n.selected ? Theme.text : (n.viewed ? Theme.accent : Theme.border);
+        background: Theme.panel;
+        opacity: n.used ? 1 : 0.6;
+        accessible-role: button;
+        accessible-label: n.title + " node";
+        accessible-action-default => { NodesUi.select(n.id); }
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: NodesUi.node-title * root.zoom * 1px;
+            background: n.color.with-alpha(0.45);
+            Text {
+                x: 8px * root.zoom;
+                width: parent.width - 16px * root.zoom;
+                text: n.title;
+                color: Theme.text;
+                font-size: 12px * root.zoom;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        title := TouchArea {
+            // The node follows the pointer while the drag lasts; the graph changes when it ends.
+            property <length> off-x;
+            property <length> off-y;
+            moved => {
+                self.off-x += self.mouse-x - self.pressed-x;
+                self.off-y += self.mouse-y - self.pressed-y;
+            }
+            mouse-cursor: move;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    if abs(self.off-x) >= 2px || abs(self.off-y) >= 2px {
+                        NodesUi.move(n.id, self.off-x / (root.zoom * 1px), self.off-y / (root.zoom * 1px));
+                    } else {
+                        NodesUi.select(n.id);
+                    }
+                    self.off-x = 0px;
+                    self.off-y = 0px;
+                    root.done();
+                }
+                if e.kind == PointerEventKind.cancel {
+                    self.off-x = 0px;
+                    self.off-y = 0px;
+                }
+            }
+            changed has-hover => { Hint.text = self.has-hover ? "Drag to move the node; drag from the dot on its right to another node to connect them" : ""; }
+        }
+        for k in n.inputs: Rectangle {
+            x: 0px;
+            y: (NodesUi.node-title + k * NodesUi.node-row) * root.zoom * 1px;
+            width: 60px * root.zoom;
+            height: NodesUi.node-row * root.zoom * 1px;
+            Port { x: -self.width / 2; zoom: root.zoom; }
+            Text { x: 9px * root.zoom; text: k == 0 ? n.first : n.second; color: Theme.text-dim; font-size: 10px * root.zoom; vertical-alignment: center; }
+            TouchArea {
+                x: -8px;
+                width: 20px;
+                clicked => { NodesUi.disconnect(n.id, k); root.done(); }
+                changed has-hover => { Hint.text = self.has-hover ? "Click to remove this input's connection" : ""; }
+            }
+        }
+        if n.mode != "": Chip {
+            x: 66px * root.zoom;
+            y: (NodesUi.node-title + 9) * root.zoom * 1px;
+            width: 72px * root.zoom;
+            height: 18px * root.zoom;
+            text: n.mode;
+            clicked => { NodesUi.cycle-mode(n.id); root.done(); }
+        }
+        if n.output: Rectangle {
+            x: parent.width - 8px * root.zoom;
+            y: NodesUi.node-title * root.zoom * 1px;
+            width: 16px * root.zoom;
+            height: NodesUi.node-row * root.zoom * 1px;
+            Port { zoom: root.zoom; background: Theme.accent; }
+            TouchArea {
+                mouse-cursor: crosshair;
+                function follow() {
+                    root.to-x = self.absolute-position.x - root.absolute-position.x + self.mouse-x;
+                    root.to-y = self.absolute-position.y - root.absolute-position.y + self.mouse-y;
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        self.follow();
+                        root.from-x = root.to-x;
+                        root.from-y = root.to-y;
+                        root.from = n.id;
+                    }
+                    if e.kind == PointerEventKind.cancel { root.from = -1; }
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                        self.follow();
+                        root.from = -1;
+                        NodesUi.connect(n.id, (root.to-x - root.pan-x) / (root.zoom * 1px), (root.to-y - root.pan-y) / (root.zoom * 1px));
+                        root.done();
+                    }
+                }
+                moved => { self.follow(); }
+                changed has-hover => { Hint.text = self.has-hover ? "Drag to the node that should take this picture" : ""; }
+            }
+        }
+    }
+    if root.from >= 0: Path {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        stroke: Theme.text;
+        stroke-width: 2px;
+        MoveTo { x: root.from-x / 1px; y: root.from-y / 1px; }
+        LineTo { x: root.to-x / 1px; y: root.to-y / 1px; }
+    }
+}

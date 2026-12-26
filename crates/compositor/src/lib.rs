@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use yarumi_core::Rational;
 use yarumi_media::VideoFrame;
 use yarumi_project::{AssetSource, Project};
-use yarumi_timeline::{BlendMode, MatteMode, Prop, Sequence, TextStyle, TrackKind};
+use yarumi_timeline::{BlendMode, MatteMode, NodeGraph, NodeKind, Prop, Sequence, TextStyle, Track, TrackKind};
 
 /// Pixel content of one layer.
 #[derive(Debug, Clone, PartialEq)]
@@ -354,36 +354,155 @@ fn plan_at(project: &Project, seq: &Sequence, frame: i64, depth: u32, angle: Opt
     let background = background.filter(|l| !matches!(l.source, Source::Matte([.., 0])));
     let video = || seq.tracks.iter().filter(|t| t.kind == TrackKind::Video);
     let any_solo = video().any(|t| t.solo);
+    let shown = |t: &Track| !t.hidden && (!any_solo || t.solo);
+    if let Some(graph) = seq.graph.as_ref().filter(|g| g.on && angle.is_none()) {
+        let at = At {
+            project,
+            seq,
+            frame,
+            depth,
+        };
+        return graph.output().map_or(Vec::new(), |out| {
+            node_layers(&at, graph, out.id, background.as_ref(), &shown)
+        });
+    }
     let layers = video()
         .enumerate()
-        .filter(|(i, t)| angle.map_or(!t.hidden && (!any_solo || t.solo), |a| *i == a as usize))
-        .map(|(_, t)| t)
-        .flat_map(|t| {
-            let clips = t.clips_at(frame).into_iter();
-            let clips = clips.filter(|(c, _)| c.enabled && !seq.is_matte(c.id));
-            let wipe = t.wipe_at(frame);
-            // A dip draws its colour over the track's clip(s), so lower tracks are covered at the cut.
-            let dip = t.dip_at(frame).map(|(colour, k)| {
-                let mut l = Layer::matte(colour);
-                l.xform.opacity = k as f32;
-                l
-            });
-            clips
-                .filter_map(move |(c, fade)| {
-                    let mut l = clip_layer(project, seq, frame, c, fade, depth)?;
-                    if l.source != Source::Adjustment {
-                        l = matted(project, seq, frame, c, l, depth);
-                    }
-                    l.wipe = wipe.filter(|(id, ..)| *id == c.id).map(|(_, shape, p)| Wipe {
-                        shape,
-                        progress: p as f32,
-                    });
-                    Some(l)
-                })
-                .chain(dip)
-        })
-        .filter(|l| l.xform.opacity > 0.0);
+        .filter(|(i, t)| angle.map_or(shown(t), |a| *i == a as usize))
+        .flat_map(|(_, t)| track_layers(project, seq, frame, t, depth, &|c| !seq.is_matte(c.id)));
     background.into_iter().chain(layers).collect()
+}
+
+/// The clips of a track that `keep` lets through, at `frame`, with its transition.
+fn track_layers(
+    project: &Project,
+    seq: &Sequence,
+    frame: i64,
+    t: &Track,
+    depth: u32,
+    keep: &dyn Fn(&yarumi_timeline::Clip) -> bool,
+) -> Vec<Layer> {
+    let clips = t.clips_at(frame).into_iter();
+    let clips = clips.filter(|(c, _)| c.enabled && keep(c));
+    let wipe = t.wipe_at(frame);
+    // A dip draws its colour over the track's clip(s), so lower tracks are covered at the cut.
+    let dip = t.dip_at(frame).map(|(colour, k)| {
+        let mut l = Layer::matte(colour);
+        l.xform.opacity = k as f32;
+        l
+    });
+    clips
+        .filter_map(|(c, fade)| {
+            let mut l = clip_layer(project, seq, frame, c, fade, depth)?;
+            if l.source != Source::Adjustment {
+                l = matted(project, seq, frame, c, l, depth);
+            }
+            l.wipe = wipe.filter(|(id, ..)| *id == c.id).map(|(_, shape, p)| Wipe {
+                shape,
+                progress: p as f32,
+            });
+            Some(l)
+        })
+        .chain(dip)
+        .filter(|l| l.xform.opacity > 0.0)
+        .collect()
+}
+
+/// Where a node graph is evaluated.
+struct At<'a> {
+    project: &'a Project,
+    seq: &'a Sequence,
+    frame: i64,
+    depth: u32,
+}
+
+/// The picture of a node as layers over nothing. Only what the node uses is visited.
+// shortcut: a node used twice is drawn twice (`NodeGraph::check` limits how often); draw shared nodes once
+// and keep their texture if such graphs get slow.
+fn node_layers(
+    at: &At,
+    graph: &NodeGraph,
+    id: u32,
+    background: Option<&Layer>,
+    shown: &dyn Fn(&Track) -> bool,
+) -> Vec<Layer> {
+    let Some(node) = graph.node(id) else { return Vec::new() };
+    let input = |i: usize| node.inputs[i].map_or(Vec::new(), |n| node_layers(at, graph, n, background, shown));
+    match node.kind {
+        NodeKind::Output => input(0),
+        NodeKind::Background => background.cloned().into_iter().collect(),
+        NodeKind::Layer(track) => {
+            let mut below = input(0);
+            let Some(t) = at.seq.tracks.iter().find(|t| t.id == track && shown(t)) else {
+                return below;
+            };
+            let null = t.clips.iter().find(|c| {
+                let asset = at.project.asset(c.asset);
+                c.enabled && c.contains(at.frame) && asset.is_some_and(|a| a.source == AssetSource::Null {})
+            });
+            if let Some(c) = null {
+                // A null draws nothing itself: its transform and effects apply to what it is given.
+                return if below.is_empty() {
+                    below
+                } else {
+                    let source = nested(at.seq, below);
+                    dressed(at.seq, at.frame, c, 1.0, source).into_iter().collect()
+                };
+            }
+            let only_cuts = at.seq.only_cuts(t);
+            let keep = |c: &yarumi_timeline::Clip| only_cuts || !at.seq.is_matte(c.id);
+            below.extend(track_layers(at.project, at.seq, at.frame, t, at.depth, &keep));
+            below
+        }
+        NodeKind::Merge(mode) => {
+            let (mut below, above) = (input(0), input(1));
+            let plain = |l: &Layer| l.blend == BlendMode::Normal && l.source != Source::Adjustment;
+            if mode == BlendMode::Normal && above.iter().all(plain) {
+                below.extend(above);
+            } else if let Some(l) = one_layer(at.seq, above) {
+                below.push(Layer { blend: mode, ..l });
+            }
+            below
+        }
+        NodeKind::Matte(mode) => {
+            let Some(fill) = one_layer(at.seq, input(0)) else {
+                return Vec::new();
+            };
+            let source = Source::Matted {
+                fill: Box::new(fill),
+                matte: one_layer(at.seq, input(1)).map(Box::new),
+                mode,
+            };
+            vec![Layer {
+                source,
+                ..Layer::matte([0; 4])
+            }]
+        }
+    }
+}
+
+/// Layers drawn into a picture of their own, the size of the sequence.
+fn nested(seq: &Sequence, layers: Vec<Layer>) -> Source {
+    Source::Nested {
+        layers,
+        width: seq.width,
+        height: seq.height,
+    }
+}
+
+/// `layers` as a single one, to be blended or cut out as a whole.
+fn one_layer(seq: &Sequence, mut layers: Vec<Layer>) -> Option<Layer> {
+    match layers.as_slice() {
+        [] => None,
+        [l] if l.source != Source::Adjustment => layers.pop().map(|l| Layer {
+            blend: BlendMode::Normal,
+            ..l
+        }),
+        _ => Some(Layer {
+            source: nested(seq, layers),
+            ..Layer::matte([0; 4])
+        }),
+    }
 }
 
 /// `fill`, the layer of clip `c`, cut out by the clip's track matte if it has one.
@@ -428,14 +547,8 @@ fn clip_layer(
     fade: f64,
     depth: u32,
 ) -> Option<Layer> {
-    let p = |prop| c.param(prop, frame) as f32;
-    let grade = Grade {
-        brightness: p(Prop::Brightness) / 100.0,
-        contrast: p(Prop::Contrast) / 100.0,
-        saturation: p(Prop::Saturation) / 100.0,
-    };
     let source = match project.asset(c.asset).map(|a| &a.source) {
-        Some(AssetSource::ColorMatte { rgba }) => Source::Matte(grade.apply(*rgba)),
+        Some(AssetSource::ColorMatte { rgba }) => Source::Matte(clip_grade(c, frame).apply(*rgba)),
         Some(AssetSource::Media { path, info }) if info.video.is_some() => {
             let mf = c.media_frame(frame);
             let fps = info.video.as_ref().and_then(|v| v.frame_rate).map(|r| r.to_f64());
@@ -474,6 +587,21 @@ fn clip_layer(
         },
         None => Source::Missing,
     };
+    dressed(seq, frame, c, fade, source)
+}
+
+fn clip_grade(c: &yarumi_timeline::Clip, frame: i64) -> Grade {
+    let p = |prop| c.param(prop, frame) as f32 / 100.0;
+    Grade {
+        brightness: p(Prop::Brightness),
+        contrast: p(Prop::Contrast),
+        saturation: p(Prop::Saturation),
+    }
+}
+
+/// `source` with the transform and effects of clip `c`; `None` when that draws nothing.
+fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, source: Source) -> Option<Layer> {
+    let p = |prop| c.param(prop, frame) as f32;
     let mut xform = clip_xform(seq, c, frame);
     xform.opacity *= fade as f32;
     let adjustment = source == Source::Adjustment;
@@ -486,7 +614,11 @@ fn clip_layer(
     } else {
         xform
     };
-    let grade = if source.has_pixels() { grade } else { Grade::IDENTITY };
+    let grade = if source.has_pixels() {
+        clip_grade(c, frame)
+    } else {
+        Grade::IDENTITY
+    };
     let blur = (p(Prop::Blur) / seq.height.max(1) as f32).max(0.0);
     let blur = if source.has_pixels() { blur } else { 0.0 };
     let sharpen = if source.has_pixels() {
@@ -1175,6 +1307,49 @@ mod tests {
             plan(&p, ed.sequence(), 5).is_empty(),
             "nothing after the composition's end"
         );
+    }
+
+    #[test]
+    fn node_graphs_draw_through_the_layer_list() {
+        let (red, green) = ([200, 0, 0, 255], [0, 200, 0, 255]);
+        let (mut p, mut ed, _) = comp(&[(red, 100.0), (green, 50.0), ([0; 4], 50.0)]);
+        // The third layer is a null at half size.
+        p.assets[2].source = AssetSource::Null {};
+        let last = ed.sequence().tracks[2].id;
+        let mut g = NodeGraph::from_layers(ed.sequence(), |t| t.id == last);
+        let shot = |ed: &mut Editor, g: &NodeGraph| {
+            ed.execute(EditCommand::SetGraph { graph: Some(g.clone()) }).unwrap();
+            let (c, errors) = render(&plan(&p, ed.sequence(), 0), &mut Failing, 4, 4);
+            assert!(errors.is_empty(), "{errors:?}");
+            (px(&c, 4, 0, 0), px(&c, 4, 1, 1))
+        };
+        let black = [0, 0, 0, 255];
+        let (one, two, null, out) = (1, 2, 3, 4);
+        // The null starts unconnected, so the graph draws the layer stack.
+        let stack = shot(&mut ed, &g);
+        assert_eq!(stack, (red, green));
+        g.on = false;
+        assert_eq!(shot(&mut ed, &g), stack);
+        g.on = true;
+        // The null scales everything given to it.
+        g.link(Some(one), null, 0).unwrap();
+        g.link(Some(null), out, 0).unwrap();
+        assert_eq!(shot(&mut ed, &g), (black, red));
+        // Added together, and one cut out by the other.
+        g.link(None, two, 0).unwrap();
+        let add = g.add(NodeKind::Merge(BlendMode::Add), [0.0; 2]);
+        g.link(Some(one), add, 0).unwrap();
+        g.link(Some(two), add, 1).unwrap();
+        g.link(Some(add), out, 0).unwrap();
+        assert_eq!(shot(&mut ed, &g), (red, [200, 200, 0, 255]));
+        let cut = g.add(NodeKind::Matte(MatteMode::Alpha), [0.0; 2]);
+        g.link(Some(one), cut, 0).unwrap();
+        g.link(Some(two), cut, 1).unwrap();
+        g.link(Some(cut), out, 0).unwrap();
+        assert_eq!(shot(&mut ed, &g), (black, red));
+        // Nothing connected, nothing drawn.
+        g.link(None, out, 0).unwrap();
+        assert_eq!(shot(&mut ed, &g), (black, black));
     }
 
     #[test]

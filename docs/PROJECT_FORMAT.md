@@ -27,6 +27,10 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
 - Optional track fields: `volume` (dB), `pan` (-1..1) `eq` (`[low, mid, high]` in dB, ±18; omitted when flat) and `comp` (`threshold_db`, `ratio`, `attack_ms`, `release_ms`, `makeup_db`; omitted when the ratio is 1 and there is no makeup) for audio tracks.
 - Optional sequence field `limiter` (`true` = master peak limiter at −1 dBFS; omitted when off).
 - Optional sequence field `buses` (omitted when empty): `[{ id, name, volume (dB), muted, comp }]`, `comp` shaped like a track's; optional audio track field `bus` (a bus `id`; omitted = master) and `send` (`{ bus, level }`, level in dB; omitted = no aux send).
+- Optional composition field `graph`: `{ on, nodes: [{ id, kind, at: [x, y], inputs: [id or null, id or null] }] }`.
+  `kind` is `"Output"` (exactly one), `"Background"`, `{ "Layer": track id }`, `{ "Merge": blend mode }` or
+  `{ "Matte": matte mode }`. With `on` false the layers are drawn from bottom to top. A graph with loops, missing
+  nodes or too much reuse is dropped when the project is opened.
 - Optional sequence field `comp` (makes the sequence a composition): `{ background: [r, g, b, a], duration }`, the
   duration in frames. Its picture ends there, whatever its clips' lengths.
 - Optional clip field `layer` (omitted when default): `{ parent, matte: { layer, mode }, label }`. `parent` and

@@ -10,8 +10,8 @@ and what comes next. Nothing listed under "Next" exists yet.
   without a second implementation.
 - **A layer is a clip.** `clip.layer` adds a parent, a track matte and a label colour. Other sequences ignore the
   VFX Studio but still draw these fields, so nesting a composition never changes how it looks.
-- **Nodes will describe, not replace.** The node graph in phase 2 is to be compiled into the compositor's layer
-  list, so the CPU reference and the GPU path stay the only two renderers.
+- **Nodes describe, they don't replace.** A composition's node graph (`timeline/src/nodes.rs`) is compiled into the
+  compositor's layer list (`node_layers` in `compositor/src/lib.rs`), so the CPU reference and the GPU path stay the only two renderers.
 
 ## Phase 1: compositions and layers — done
 
@@ -33,11 +33,19 @@ and what comes next. Nothing listed under "Next" exists yet.
 - The layer timeline always shows the whole composition; it has no zoom.
 - Layers that share a track (only after "From clips") go by their clip's name, which cannot be changed there.
 
+## Phase 2: GPU nesting, curves and nodes — done, with limits
+
+- Mattes and nested compositions on the GPU; Bézier curves and a large keyframe graph.
+- Node graph: each layer is a node drawing over its input, so an adjustment layer is an effect node, and a null
+  applies its transform and effects to what it is given. Merge nodes blend two branches, matte nodes cut one out by
+  another. Only nodes the output uses are evaluated.
+- Limits: a node used twice is drawn twice (graphs that would exceed 512 node visits are refused); a new layer has
+  to be connected by hand; no node groups, comments, copy and paste, multi-selection, search or thumbnails yet.
+
 ## Next
 
 | Phase | Content |
 |---|---|
-| 2 | Mattes and nested compositions on the GPU *(done)*; graph editor *(done)*; node graph compiled to layers |
 | 3 | Expressions, shape and gradient generators, templates, custom WGSL effects |
 | 4 | Point tracking, stabilization, animated roto masks, better keying |
 | 5 | 3D layers, cameras, lights, particles |

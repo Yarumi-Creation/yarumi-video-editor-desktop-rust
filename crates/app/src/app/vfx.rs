@@ -13,7 +13,7 @@ use yarumi_timeline::{
 use yarumi_ui::{LayerKey, LayerRow, MainWindow, SequenceRow, TimeTick, VfxUi};
 
 /// Layer label colours, by `LayerProps::label`.
-const LABELS: [(u8, u8, u8); LayerProps::LABELS as usize] = [
+pub(super) const LABELS: [(u8, u8, u8); LayerProps::LABELS as usize] = [
     (0x8B, 0x5C, 0xF6),
     (0x3B, 0x82, 0xF6),
     (0x14, 0xB8, 0xA6),
@@ -28,7 +28,7 @@ const LABELS: [(u8, u8, u8); LayerProps::LABELS as usize] = [
 const NEW_SECONDS: i64 = 10;
 
 /// Replaces a list shown by the UI only when it changed, so open fields and drags survive refreshes.
-fn put<T: Clone + PartialEq + 'static>(cur: ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+pub(super) fn put<T: Clone + PartialEq + 'static>(cur: ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
     if cur.row_count() != new.len() {
         set(ModelRc::from(Rc::new(VecModel::from(new))));
     } else {
@@ -53,7 +53,7 @@ fn rows(seq: &Sequence) -> Vec<(usize, usize)> {
 }
 
 /// A layer goes by its track's name; clips sharing a track by their own.
-fn layer_name(seq: &Sequence, (t, c): (usize, usize)) -> &str {
+pub(super) fn layer_name(seq: &Sequence, (t, c): (usize, usize)) -> &str {
     let track = &seq.tracks[t];
     if track.clips.len() == 1 {
         &track.name
@@ -258,6 +258,12 @@ impl App {
         let ids = items.iter().map(|(_, _, c)| c.id).collect();
         if self.exec(EditCommand::AddLayers { items, above }) {
             self.selection = ids;
+            if self.seq().graph.as_ref().is_some_and(|g| g.on) {
+                self.status(
+                    "Added. Connect its node to see it: this composition is drawn by its node graph",
+                    false,
+                );
+            }
         }
         self.refresh();
     }

@@ -9,6 +9,7 @@ mod command;
 mod edit;
 mod layer;
 mod model;
+mod nodes;
 mod preset;
 mod snap;
 mod srt;
@@ -24,6 +25,7 @@ pub use model::{
     Outline, PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign, TextStyle, Track, TrackKind, Transition, Wheel,
     WipeShape, dip_strength, shape_at,
 };
+pub use nodes::{Node, NodeGraph, NodeKind};
 pub use preset::{Preset, apply as apply_preset};
 pub use snap::snap;
 pub use srt::{Cue, parse_srt, parse_vtt, write_srt, write_vtt};

@@ -12,6 +12,6 @@
    templates, render cache, timeline clips linked to scripts, trust prompts.
 6. **File converter** — capability registry, media/image/archive conversion queue.
 7. **Advanced** — subtitles, local transcription, multicam, plugins, OTIO/EDL interchange.
-8. **VFX Studio** — compositions and layers *(done)*, then nodes, expressions, tracking, 3D and more; see
+8. **VFX Studio** — compositions, layers, curves and nodes *(done)*, then expressions, tracking, 3D and more; see
    [docs/VFX_PLAN.md](docs/VFX_PLAN.md).
 9. **Release** — packaging (MSI/zip, AppImage/deb/rpm, dmg), benchmarks, accessibility and security review.

@@ -114,6 +114,7 @@ impl App {
         self.transport.stop();
         self.preview.invalidate();
         self.selection.clear();
+        (self.node, self.viewed_node) = (None, None);
         // Back where this sequence was left; a sequence not shown yet starts at 0 with the current zoom.
         let (playhead, ppf, scroll, scroll_y) =
             self.positions
