@@ -186,6 +186,18 @@ impl App {
         let AssetSource::Media { path, info } = &asset.source else {
             return;
         };
+        // Proxies are H.264, which has no alpha.
+        let see_through = |f: &str| {
+            ["argb", "rgba", "abgr", "bgra", "yuva", "gbrap", "ya"]
+                .iter()
+                .any(|a| f.starts_with(a))
+        };
+        if info.video.as_ref().is_some_and(|v| see_through(&v.pixel_format)) {
+            return self.status(
+                "Files with transparency get no proxy: it would lose the transparency",
+                true,
+            );
+        }
         let (id, name) = (asset.id, asset.name.clone());
         match self.proxies.get(&id) {
             Some(Proxy::Making { cancel, .. }) => cancel.store(true, Ordering::Relaxed),

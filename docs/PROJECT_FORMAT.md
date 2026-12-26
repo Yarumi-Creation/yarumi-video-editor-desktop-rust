@@ -88,7 +88,8 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
 - Media and LUT paths inside the project file's folder are stored relative to it (`media/clip.mp4`) and
   resolved against the folder on load, so a folder made by "Collect files" can be moved; other paths stay
   absolute.
-- Optional project field `manim_links` (omitted when empty): `[{ asset, scene, script, draft }]`, the Manim
+- Optional project field `manim_links` (omitted when empty): `[{ asset, scene, script, draft, transparent }]`
+  (`transparent` only when true), the Manim
   scene each rendered asset came from, for "Edit in Manim".
 - Optional clip field `angle` (multicam clips: the angle, 1–9, whose video track draws). A freeform mask's
   outline is either a corner list or `{ "points": [[x, y], …], "smooth": true }` for a curved mask, and

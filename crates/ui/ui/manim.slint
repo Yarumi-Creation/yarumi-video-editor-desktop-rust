@@ -1,5 +1,13 @@
 import { Theme } from "theme.slint";
-import { TextButton, PanelHeader, Panel, Chip, CodeEditor, CodeToken } from "widgets.slint";
+import { TextButton, PanelHeader, Panel, Chip, Field, CodeEditor, CodeToken } from "widgets.slint";
+
+// A setting a scene offers.
+export struct SceneSetting {
+    label: string,
+    // 0 text, 1 number, 2 on/off ("True" or "False"), 3 color, 4 a file, 5 the sequence's sound.
+    kind: int,
+    value: string,
+}
 
 // Manim Studio; driven from Rust (crates/app/src/app/manim_studio.rs).
 export global ManimUi {
@@ -35,6 +43,75 @@ export global ManimUi {
     // Name of the bin asset a render re-points (empty: renders are imported as new assets).
     in property <string> target;
     callback detach();
+    // Settings of the scene in the editor.
+    in property <[SceneSetting]> settings;
+    callback set-setting(int, string);
+    callback choose-file(int);
+    in-out property <bool> transparent;
+    pure callback color(string) -> color;
+    // The open sequence is a composition, which can take the render as a layer.
+    in property <bool> can-layer;
+    callback render-layer();
+    // The selected clip's scene in the Inspector.
+    in property <bool> has-clip;
+    in property <string> clip-scene;
+    in property <[SceneSetting]> clip-settings;
+    in property <bool> clip-changed;
+    callback set-clip-setting(int, string);
+    callback choose-clip-file(int);
+    callback update-clip();
+    callback edit-clip();
+}
+
+component SceneSettings inherits VerticalLayout {
+    in property <[SceneSetting]> settings;
+    callback set(int, string);
+    callback choose(int);
+    callback done;
+    spacing: 4px;
+    for s[i] in root.settings: HorizontalLayout {
+        spacing: 4px;
+        height: 22px;
+        Text { text: s.label; width: 110px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; overflow: elide; }
+        if s.kind == 3: Rectangle { width: 22px; border-radius: 2px; border-width: 1px; border-color: Theme.border; background: ManimUi.color(s.value); }
+        if s.kind == 2: Chip { horizontal-stretch: 1; height: 22px; text: s.value == "True" ? "On" : "Off"; on: s.value == "True"; clicked => { root.set(i, s.value == "True" ? "False" : "True"); root.done(); } }
+        if s.kind == 5: Text { horizontal-stretch: 1; text: "measured sound of the sequence"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; }
+        if s.kind != 2 && s.kind != 5: Field { horizontal-stretch: 1; height: 22px; value: s.value; label: s.label; accepted(t) => { root.set(i, t); } done => { root.done(); } }
+        if s.kind == 4: TextButton { height: 22px; text: "…"; tip: "Choose a file"; clicked => { root.choose(i); root.done(); } }
+    }
+}
+
+// The selected clip's Manim scene, in the Inspector.
+export component ClipScene inherits VerticalLayout {
+    callback done;
+    spacing: 4px;
+    padding-bottom: 4px;
+    Text { text: "MANIM SCENE — " + ManimUi.clip-scene; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; overflow: elide; }
+    SceneSettings {
+        settings: ManimUi.clip-settings;
+        set(i, t) => { ManimUi.set-clip-setting(i, t); }
+        choose(i) => { ManimUi.choose-clip-file(i); }
+        done => { root.done(); }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        if !ManimUi.rendering: TextButton {
+            horizontal-stretch: 1;
+            text: "Render again";
+            primary: ManimUi.clip-changed;
+            enabled: ManimUi.available;
+            tip: "Runs the scene's script with Manim; every clip that uses it then shows the new render";
+            clicked => { ManimUi.update-clip(); root.done(); }
+        }
+        if ManimUi.rendering: TextButton { horizontal-stretch: 1; text: "Cancel render"; clicked => { ManimUi.cancel(); root.done(); } }
+        TextButton { horizontal-stretch: 1; text: "Edit in Manim"; clicked => { ManimUi.edit-clip(); root.done(); } }
+    }
+    Text {
+        text: !ManimUi.available && ManimUi.checked ? "Manim is not set up on this computer; see Manim Studio." : (ManimUi.rendering ? "Rendering. The clip shows the last render until this one is done." : (ManimUi.clip-changed ? "Changed. Render again to see it; unrendered changes are not saved." : "Every clip of this render changes with it."));
+        color: ManimUi.clip-changed && !ManimUi.rendering ? Theme.accent : Theme.text-faint;
+        font-size: Theme.fs-small;
+        wrap: word-wrap;
+    }
 }
 
 export component ManimWorkspace inherits HorizontalLayout {
@@ -107,6 +184,14 @@ export component ManimWorkspace inherits HorizontalLayout {
                     Chip { text: "Sequence size & rate"; on: ManimUi.quality == 1; clicked => { ManimUi.quality = 1; } }
                     Chip { text: "Draft 480p15"; on: ManimUi.quality == 0; clicked => { ManimUi.quality = 0; } }
                 }
+                Chip { text: "Transparent background"; on: ManimUi.transparent; clicked => { ManimUi.transparent = !ManimUi.transparent; } }
+                if ManimUi.settings.length > 0: Text { text: "SETTINGS"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+                if ManimUi.settings.length > 0: SceneSettings {
+                    settings: ManimUi.settings;
+                    set(i, t) => { ManimUi.set-setting(i, t); }
+                    choose(i) => { ManimUi.choose-file(i); }
+                    done => { root.done(); }
+                }
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
@@ -116,6 +201,12 @@ export component ManimWorkspace inherits HorizontalLayout {
                         enabled: ManimUi.available && !ManimUi.rendering && ManimUi.scenes.length > 0;
                         tip: ManimUi.target == "" ? "Renders the scene with Manim, then imports the video into the project bin" : "Renders the scene with Manim and points " + ManimUi.target + " at the new video";
                         clicked => { ManimUi.render(); root.done(); }
+                    }
+                    if ManimUi.can-layer && ManimUi.target == "": TextButton {
+                        text: "Render & add layer";
+                        enabled: ManimUi.available && !ManimUi.rendering && ManimUi.scenes.length > 0;
+                        tip: "Renders the scene, then adds it to the open composition at the playhead";
+                        clicked => { ManimUi.render-layer(); root.done(); }
                     }
                     if ManimUi.rendering: TextButton { text: "Cancel"; clicked => { ManimUi.cancel(); } }
                 }
@@ -131,10 +222,16 @@ export component ManimWorkspace inherits HorizontalLayout {
                     TextButton { text: "Render as new"; tip: "Stop updating the asset; renders are imported as new assets"; clicked => { ManimUi.detach(); } }
                 }
                 Text { text: "START FROM A TEMPLATE"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
-                HorizontalLayout {
-                    spacing: 6px;
+                // Two rows: six names are wider than the panel.
+                for r in 2: HorizontalLayout {
                     alignment: start;
-                    for t[i] in ManimUi.templates: Chip { text: t; clicked => { ManimUi.use-template(i); } }
+                    for t[i] in ManimUi.templates: Rectangle {
+                        property <bool> here: i >= r * 3 && i < r * 3 + 3;
+                        visible: self.here;
+                        width: self.here ? c.min-width + 6px : 0px;
+                        height: 24px;
+                        c := Chip { x: 0; width: self.min-width; text: t; clicked => { ManimUi.use-template(i); } }
+                    }
                 }
                 if ManimUi.can-restore: TextButton {
                     text: "Restore my previous script";
@@ -142,7 +239,7 @@ export component ManimWorkspace inherits HorizontalLayout {
                     clicked => { ManimUi.restore(); }
                 }
                 Text {
-                    text: "Renders go to " + ManimUi.output-dir + "; each render is a new file. Clips change only when you render from a bin asset's Edit in Manim.";
+                    text: "Renders go to " + ManimUi.output-dir + "; unchanged scenes use their last render again. Clips change only when you render from a bin asset's Edit in Manim.";
                     color: Theme.text-faint;
                     font-size: Theme.fs-small;
                     wrap: word-wrap;

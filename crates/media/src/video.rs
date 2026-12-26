@@ -55,6 +55,8 @@ pub struct VideoDecoder {
     hw_used: bool,
     /// Semi-planar to planar repacking of downloaded hardware frames.
     repack: Option<(Pixel, u32, u32, scaling::Context)>,
+    /// Colours in the file are already multiplied by their alpha.
+    premultiplied: bool,
 }
 
 impl VideoDecoder {
@@ -71,6 +73,8 @@ impl VideoDecoder {
     fn open_with(path: &Path, hardware: bool) -> Result<Self> {
         init();
         let input = ffmpeg_next::format::input(path).map_err(ff(path))?;
+        // Nothing in these formats says so; Manim's transparent renders are, and carry its name.
+        let premultiplied = (input.metadata().get("comment")).is_some_and(|c| c.starts_with("Rendered with Manim"));
         let s = input
             .streams()
             .best(Type::Video)
@@ -105,6 +109,7 @@ impl VideoDecoder {
             hw,
             hw_used: false,
             repack: None,
+            premultiplied,
         })
     }
 
@@ -279,6 +284,17 @@ impl VideoDecoder {
         let mut rgba = Vec::with_capacity(row * oh as usize);
         for y in 0..oh as usize {
             rgba.extend_from_slice(&data[y * stride..y * stride + row]);
+        }
+        if self.premultiplied {
+            // After scaling, so that edges do not mix with the black of empty places.
+            for px in rgba.as_chunks_mut::<4>().0 {
+                let a = px[3] as u32;
+                if a > 0 && a < 255 {
+                    for c in &mut px[..3] {
+                        *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                    }
+                }
+            }
         }
         Ok(VideoFrame {
             width: ow,

@@ -74,15 +74,15 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Still to do: open-ended Bézier masks, variable feather, difference
   keys, light wrap, true camera solving, optional AI selection.
 
-## Phase 6: rigging, deformation, time, sound, Manim — in progress
+## Phase 6: rigging, deformation, time, sound, Manim — done, with limits
 
 - Sound (`audio/src/analyse.rs`, `timeline/src/sound.rs`): an audio clip is measured once, in the background and with a
   Stop button: loudness, 16 frequency bands (Fourier transform, 40 Hz to 14 kHz) and sudden rises. The numbers are kept
   in the project by time in the media, so trims, speed and reversing stay in step, and preview and export read the same
   ones. Smoothing and sensitivity are formulas (`average(0.2, bass) * 50`).
 - Limits of sound: `beat` marks hits, it does not work out a tempo. The file is measured as it is, before volume, EQ and
-  compressor. Only media files, not nested sequences, and their first 30 minutes. Text letters and Manim scenes cannot
-  read it yet, and there is no waveform graphic.
+  compressor. Only media files, not nested sequences, and their first 30 minutes. Text letters cannot read
+  it yet, and there is no waveform graphic.
 
 - Rigging (`timeline/src/rig.rs`): ties are worked out inside `Sequence::placement`, so masks, tracking, particles, matte
   layers, preview and export all see them. Reach is the exact two-bone solution, not an iteration. Ties that would make a
@@ -115,6 +115,13 @@ and what comes next. Nothing listed under "Next" exists yet.
   Movement inside a video is not blurred. Denoise compares places and does not follow what moves. The numbers have no
   keyframes yet.
 
+- Manim scenes as layers (`app/src/manim.rs`, `app/src/app/manim_studio.rs`): the settings are literals in the script
+  itself, read and rewritten without running Python, so the project format only gained `transparent`. A render is named by
+  a hash of script, settings, data, sound and size and found again by it. Manim's colours are multiplied by their alpha;
+  the decoder undoes that after scaling for files that carry Manim's name.
+- Limits of Manim layers: a setting has one value per render, so it takes no keyframes or formulas. A changed scene must
+  not get shorter. One scene renders at a time. Renders are never deleted. Settings are outside undo.
+
 ## Phase 5: 3D layers, cameras, lights, particles — done, with limits
 
 - `timeline/src/space.rs` places clips in space (a 3×4 matrix per clip, parents included). `compositor/src/space.rs` turns
@@ -142,5 +149,5 @@ and what comes next. Nothing listed under "Next" exists yet.
 | 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
 | 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked and combined masks *(done)*, better keying *(partly)*, roto masks |
 | 5 | 3D layers, cameras, lights, particles *(done)* |
-| 6 | Rigging *(done)*, puppet pins *(done)*, time effects, audio-driven parameters *(done)*, Manim as layers |
+| 6 | Rigging *(done)*, puppet pins *(done)*, time effects *(done)*, audio-driven parameters *(done)*, Manim as layers *(done)* |
 | 7 | Plugin nodes, interchange, optimization, documentation |

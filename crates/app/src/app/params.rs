@@ -375,6 +375,7 @@ impl App {
         self.refresh_hearing(&g);
         self.refresh_rig(&g);
         self.refresh_time_fx(&g);
+        self.refresh_clip_scene(ui);
         let modes: Vec<_> = self
             .blendable()
             .iter()

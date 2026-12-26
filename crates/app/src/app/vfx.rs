@@ -295,7 +295,7 @@ impl App {
     }
 
     /// Adds a bin item at the playhead: its picture and its sound, linked, as a layer each.
-    fn add_asset_layer(&mut self, index: usize) {
+    pub(super) fn add_asset_layer(&mut self, index: usize) {
         let Some(asset) = self.project.assets.get(index).cloned() else {
             return;
         };

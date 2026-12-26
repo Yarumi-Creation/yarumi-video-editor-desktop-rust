@@ -2,17 +2,18 @@
 //! process, and import the result into the project bin.
 
 use super::{App, post};
-use crate::manim::{self, Quality};
+use crate::manim::{self, ParamKind, Quality};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use yarumi_core::AssetId;
+use yarumi_core::{AssetId, ClipId};
 use yarumi_project::ManimLink;
-use yarumi_ui::{CodeToken, MainWindow, ManimUi};
+use yarumi_ui::{CodeToken, MainWindow, ManimUi, SceneSetting};
 
 const LOG_LINES: usize = 200;
 
@@ -33,6 +34,21 @@ pub(super) struct ManimState {
     previous: Option<String>,
     /// Bin asset whose scene is being edited: a render re-points it instead of importing a new asset.
     target: Option<AssetId>,
+    /// The script in the editor came with a project or an earlier version, and was never allowed to run here.
+    unknown: bool,
+    /// Scripts of bin assets with settings changed in the Inspector, until they are rendered.
+    changed: HashMap<AssetId, String>,
+}
+
+/// What to render, and what to do with it.
+struct Order {
+    link: ManimLink,
+    /// Point this asset at the render instead of importing it.
+    target: Option<AssetId>,
+    /// Add the imported render to the open composition.
+    layer: bool,
+    /// Sequence frame the scene starts at, for its sound.
+    start: i64,
 }
 
 // shortcut: one script per machine (not per project); store it in the project when scenes need to
@@ -44,6 +60,80 @@ fn studio_dir() -> Option<PathBuf> {
 /// The virtual environment "Set up Manim" creates.
 fn env_dir() -> Option<PathBuf> {
     studio_dir().map(|d| d.join("env"))
+}
+
+/// Scripts, without their settings' values, that may run on this computer.
+fn trusted_file() -> Option<PathBuf> {
+    studio_dir().map(|d| d.join("trusted.json"))
+}
+
+fn trusted() -> Vec<String> {
+    trusted_file()
+        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn is_trusted(script: &str) -> bool {
+    let code = manim::code_only(script);
+    let ours = [manim::DEFAULT_SCRIPT]
+        .into_iter()
+        .chain(manim::TEMPLATES.iter().map(|t| t.1));
+    ours.map(manim::code_only).any(|t| t == code) || trusted().contains(&code)
+}
+
+fn trust(script: &str) {
+    if is_trusted(script) {
+        return;
+    }
+    let mut all = trusted();
+    all.push(manim::code_only(script));
+    // Every version of a script that is being written ends up here; old ones are only asked about again.
+    all.drain(..all.len().saturating_sub(300));
+    if let (Some(file), Ok(json)) = (trusted_file(), serde_json::to_vec(&all)) {
+        let _ = file.parent().map(std::fs::create_dir_all);
+        if let Err(e) = std::fs::write(&file, json) {
+            tracing::warn!("could not write {}: {e}", file.display());
+        }
+    }
+}
+
+/// Asks before a script that came with a project runs for the first time. No borrow is held: the dialog keeps the
+/// window's timers running.
+fn may_run(script: &str, unknown: bool) -> bool {
+    let ok = !unknown
+        || is_trusted(script)
+        || rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("Run this script?")
+            .set_description(
+                "This scene's Python script has not run on this computer before. It can do anything you can: read, \
+                 change and send files.\n\nRun it only if you trust whoever wrote it. You can read it with Edit in Manim.",
+            )
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show()
+            == rfd::MessageDialogResult::Yes;
+    if ok {
+        trust(script);
+    }
+    ok
+}
+
+fn rows(script: &str) -> Vec<SceneSetting> {
+    manim::params(script)
+        .into_iter()
+        .map(|p| SceneSetting {
+            label: p.label.into(),
+            kind: p.kind as i32,
+            value: p.value.into(),
+        })
+        .collect()
+}
+
+/// `None` when nothing changed: replacing the rows would take the keyboard from the field being typed in.
+fn new_rows(shown: &ModelRc<SceneSetting>, script: &str) -> Option<ModelRc<SceneSetting>> {
+    let rows = rows(script);
+    (!shown.iter().eq(rows.iter().cloned())).then(|| ModelRc::from(Rc::new(VecModel::from(rows))))
 }
 
 /// Runs each (program, args) in turn in `cwd`, streaming its output to the log, until one fails or the run is
@@ -123,6 +213,9 @@ impl App {
             .collect();
         g.set_tokens(ModelRc::from(Rc::new(VecModel::from(tokens))));
         g.set_line_count(self.manim.script.matches('\n').count() as i32 + 1);
+        if let Some(rows) = new_rows(&g.get_settings(), &self.manim.script) {
+            g.set_settings(rows);
+        }
         let names: Vec<SharedString> = manim::scene_names(&self.manim.script)
             .into_iter()
             .map(Into::into)
@@ -176,6 +269,7 @@ impl App {
 
     /// After the script is replaced from outside the editor: show, save and rescan it.
     fn manim_script_changed(&mut self) {
+        self.manim.unknown = !is_trusted(&self.manim.script);
         let text = self.manim.script.clone();
         if let Some(ui) = self.ui.upgrade() {
             let g = ui.global::<ManimUi>();
@@ -302,9 +396,10 @@ impl App {
 
     /// Loads a rendered asset's scene into the studio; the next render re-points that asset.
     pub(super) fn edit_manim(&mut self, asset: AssetId) {
-        let Some(link) = self.project.manim_link(asset).cloned() else {
+        let Some(mut link) = self.project.manim_link(asset).cloned() else {
             return;
         };
+        link.script = self.manim.changed.get(&asset).cloned().unwrap_or(link.script);
         if self.manim.script != link.script {
             self.manim.previous = Some(std::mem::replace(&mut self.manim.script, link.script.clone()));
         }
@@ -316,6 +411,7 @@ impl App {
                 g.set_scene(i as i32);
             }
             g.set_quality(if link.draft { 0 } else { 1 });
+            g.set_transparent(link.transparent);
             ui.set_workspace(7);
         }
         self.refresh_manim_target();
@@ -332,19 +428,80 @@ impl App {
         }
     }
 
-    /// A finished render: re-points the asset being edited, or imports a new linked asset.
+    /// The selected clip and the scene it was rendered from, with the changes not rendered yet.
+    fn scene_clip(&self) -> Option<(ClipId, ManimLink, bool)> {
+        let id = *self.selection.iter().next().filter(|_| self.selection.len() == 1)?;
+        let mut link = self.project.manim_link(self.clip(id)?.asset)?.clone();
+        let changed = self.manim.changed.get(&link.asset);
+        let is_changed = changed.is_some();
+        link.script = changed.cloned().unwrap_or(link.script);
+        Some((id, link, is_changed))
+    }
+
+    pub(super) fn refresh_clip_scene(&self, ui: &MainWindow) {
+        let g = ui.global::<ManimUi>();
+        g.set_can_layer(self.seq().comp.is_some());
+        let clip = self.scene_clip();
+        g.set_has_clip(clip.is_some());
+        let Some((_, link, changed)) = clip else { return };
+        g.set_clip_scene(link.scene.as_str().into());
+        g.set_clip_changed(changed);
+        if let Some(rows) = new_rows(&g.get_clip_settings(), &link.script) {
+            g.set_clip_settings(rows);
+        }
+    }
+
+    fn set_studio_setting(&mut self, i: usize, value: &str) {
+        match manim::with_param(&self.manim.script, i, value) {
+            Ok(new) => {
+                self.manim.script = new;
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.global::<ManimUi>().set_script(self.manim.script.as_str().into());
+                }
+                let text = self.manim.script.clone();
+                self.manim_edited(&text);
+            }
+            Err(e) => self.status(e, true),
+        }
+    }
+
+    fn set_clip_setting(&mut self, i: usize, value: &str) {
+        let Some((_, link, _)) = self.scene_clip() else { return };
+        match manim::with_param(&link.script, i, value) {
+            Ok(new) => {
+                let rendered = self.project.manim_link(link.asset).is_some_and(|l| l.script == new);
+                if rendered {
+                    self.manim.changed.remove(&link.asset);
+                } else {
+                    self.manim.changed.insert(link.asset, new);
+                }
+            }
+            Err(e) => self.status(e, true),
+        }
+        self.refresh();
+    }
+
+    /// A finished render: re-points the asset it was made for, or imports a new linked asset.
     fn manim_rendered(
         &mut self,
         path: PathBuf,
         probed: Result<yarumi_media::MediaInfo, String>,
         thumb: Option<super::Thumb>,
-        link: ManimLink,
+        order: Order,
     ) {
-        let target = self.manim.target.filter(|id| self.project.asset(*id).is_some());
-        if let (Some(id), Ok(info)) = (target, &probed) {
-            let name = self.project.asset(id).map(|a| a.name.clone()).unwrap_or_default();
+        let link = order.link;
+        if let (Some(id), Ok(info)) = (order.target, &probed) {
+            let Some(name) = self.project.asset(id).map(|a| a.name.clone()) else {
+                return self.status(
+                    "The render is done, but what it was for is no longer in the project",
+                    true,
+                );
+            };
             match self.project.relink(id, path.clone(), info.clone()) {
                 Ok(()) => {
+                    if self.manim.changed.get(&id).is_some_and(|s| *s == link.script) {
+                        self.manim.changed.remove(&id);
+                    }
                     let link = ManimLink { asset: id, ..link };
                     self.project.manim_links.retain(|l| l.asset != id);
                     self.project.manim_links.push(link);
@@ -369,32 +526,93 @@ impl App {
         }
         let before = self.project.assets.len();
         self.on_imported(path, probed, thumb);
-        if let Some(a) = self.project.assets.get(before) {
+        if let Some(a) = self.project.assets.get_mut(before) {
+            // The file's name also says what it was made from.
+            a.name.clone_from(&link.scene);
             self.project.manim_links.push(ManimLink { asset: a.id, ..link });
+            if order.layer {
+                self.add_asset_layer(before);
+            }
+            self.refresh();
         }
     }
 
-    fn manim_render(&mut self) {
-        let Some(ui) = self.ui.upgrade() else { return };
+    /// The scene chosen in the studio.
+    fn studio_order(&mut self, layer: bool) -> Option<Order> {
+        let ui = self.ui.upgrade()?;
         let g = ui.global::<ManimUi>();
-        if !self.manim.available || self.manim.running.is_some() {
-            return;
-        }
         let Some(scene) = usize::try_from(g.get_scene())
             .ok()
             .and_then(|i| g.get_scenes().row_data(i))
         else {
-            return self.status("Manim: the script has no scene to render", true);
+            self.status("Manim: the script has no scene to render", true);
+            return None;
         };
+        let target = self
+            .manim
+            .target
+            .filter(|id| !layer && self.project.asset(*id).is_some());
+        let shows = |c: &&yarumi_timeline::Clip| Some(c.asset) == target;
+        let clip = self.seq().tracks.iter().flat_map(|t| &t.clips).find(shows);
+        Some(Order {
+            link: ManimLink {
+                asset: AssetId::new(),
+                scene: scene.to_string(),
+                script: self.manim.script.clone(),
+                draft: g.get_quality() == 0,
+                transparent: g.get_transparent(),
+            },
+            target,
+            layer,
+            start: match clip {
+                Some(c) => c.start - c.source_in,
+                None if layer => self.playhead,
+                None => 0,
+            },
+        })
+    }
+
+    /// Writes the measured sound from frame `start` on, one value per frame, and returns the text.
+    fn sound_data(&self, start: i64) -> Result<String, String> {
+        let seq = self.seq();
+        if !seq.has_sound() {
+            return Err("this scene follows sound: select the clip with the sound and use Measure sound first".into());
+        }
+        let end = seq.comp.map_or(seq.duration(), |c| c.duration);
+        // Half an hour is as far as sound is measured.
+        let end = end.min(start + (seq.rate.to_f64() * 1800.0) as i64);
+        let levels: Vec<_> = (start..end).map(|f| seq.sound_at(f)).collect();
+        let of = |get: fn(&yarumi_timeline::Levels) -> f32| levels.iter().map(get).collect::<Vec<_>>();
+        Ok(serde_json::json!({
+            "fps": seq.rate.to_f64(),
+            "loudness": of(|l| l.loudness),
+            "bass": of(|l| l.bass()),
+            "mids": of(|l| l.mids()),
+            "treble": of(|l| l.treble()),
+            "beat": of(|l| l.beat),
+        })
+        .to_string())
+    }
+
+    fn manim_render(&mut self, order: Order) {
+        if !self.manim.available || self.manim.running.is_some() {
+            return;
+        }
         let Some(dir) = studio_dir() else {
             return self.status("Manim: no data folder for renders on this system", true);
         };
-        let script = dir.join("scene.py");
-        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&script, &self.manim.script)) {
-            return self.status(format!("Manim: could not write {}: {e}", script.display()), true);
-        }
+        let link = &order.link;
+        let settings = manim::params(&link.script);
+        let sound = if settings.iter().any(|p| p.kind == ParamKind::Sound) {
+            match self.sound_data(order.start) {
+                Ok(s) => Some(s),
+                Err(e) => return self.status(format!("Manim: {e}"), true),
+            }
+        } else {
+            None
+        };
         let seq = self.seq();
-        let quality = if g.get_quality() == 0 {
+        let quality = if link.draft {
             Quality::Draft
         } else {
             Quality::Sequence {
@@ -403,40 +621,28 @@ impl App {
                 fps: seq.rate.to_f64(),
             }
         };
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let out_name = format!("{scene}_{stamp}");
-        let media_dir = dir.join("media");
+        let current = order.target.and_then(|id| match &self.project.asset(id)?.source {
+            yarumi_project::AssetSource::Media { path, .. } => Some(path.clone()),
+            _ => None,
+        });
         let python = self.manim_python();
-        let args = manim::render_args(&script, &scene, quality, &media_dir, &out_name);
-        let link = ManimLink {
-            asset: AssetId::new(),
-            scene: scene.to_string(),
-            script: self.manim.script.clone(),
-            draft: quality == Quality::Draft,
-        };
         self.manim.log.clear();
         let run = self.start_run();
-        self.status(format!("Rendering {scene} with Manim…"), false);
+        self.status(format!("Rendering {} with Manim…", link.scene), false);
 
         std::thread::Builder::new()
             .name("manim".into())
             .spawn(move || {
-                let result = run_steps(&run, &dir, &[(python, args)]).and_then(|()| {
-                    manim::find_render(&media_dir, &out_name)
-                        .ok_or_else(|| "Manim finished but its video file was not found".to_string())
-                });
-                match result {
-                    Ok(path) => {
-                        let probed = yarumi_media::probe(&path).map_err(|e| e.to_string());
+                let made = rendered(&run, &dir, python, &order.link, quality, sound, current.as_deref());
+                match made {
+                    Ok((path, probed)) => {
                         let thumb = match &probed {
                             Ok(info) if info.video.is_some() => super::make_thumb(&path, info.duration),
                             _ => None,
                         };
                         post(move |a| {
                             a.manim_finished(None);
-                            a.manim_rendered(path, probed, thumb, link);
+                            a.manim_rendered(path, probed, thumb, order);
                         });
                     }
                     Err(e) => post(move |a| a.manim_finished(Some(e))),
@@ -469,6 +675,66 @@ impl App {
     }
 }
 
+type Rendered = (PathBuf, Result<yarumi_media::MediaInfo, String>);
+
+/// Renders a scene, or finds the render made from the same script, settings, data and size. Asking again for the one
+/// that is shown already (`current`) renders anew, for scripts that read something Yarumi does not know of.
+fn rendered(
+    run: &Mutex<Run>,
+    dir: &Path,
+    python: String,
+    link: &ManimLink,
+    quality: Quality,
+    sound: Option<String>,
+    current: Option<&Path>,
+) -> Result<Rendered, String> {
+    let settings = manim::params(&link.script);
+    let mut hash = std::hash::DefaultHasher::new();
+    let format = format!("{quality:?} {}", link.transparent);
+    (&link.script, format, &sound).hash(&mut hash);
+    for p in settings
+        .iter()
+        .filter(|p| p.kind == ParamKind::File && !p.value.is_empty())
+    {
+        let data = std::fs::read(&p.value).map_err(|e| format!("could not read {}: {e}", p.value))?;
+        data.hash(&mut hash);
+    }
+    let name = format!("{}_{:016x}_", link.scene, hash.finish());
+    let media = dir.join("media");
+    if let Some(path) = manim::find_render(&media, &name).filter(|p| Some(p.as_path()) != current)
+        // One cut short by a cancelled render cannot be read.
+        && let Ok(info) = yarumi_media::probe(&path)
+    {
+        post(|a| a.manim_log("Nothing changed since an earlier render; using that one."));
+        return Ok((path, Ok(info)));
+    }
+
+    let mut script = link.script.clone();
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    let write = |file: &Path, text: &str| {
+        std::fs::write(file, text).map_err(|e| format!("could not write {}: {e}", file.display()))
+    };
+    if let Some(sound) = sound {
+        let file = dir.join("sound.json");
+        write(&file, &sound)?;
+        for (i, _) in settings.iter().enumerate().filter(|(_, p)| p.kind == ParamKind::Sound) {
+            script = manim::with_param(&script, i, &file.display().to_string())?;
+        }
+    }
+    // Beside scene.py, which holds what the studio's editor shows.
+    let file = dir.join("render.py");
+    write(&file, &script)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let name = format!("{name}{stamp}");
+    let args = manim::render_args(&file, &link.scene, quality, link.transparent, &media, &name);
+    run_steps(run, dir, &[(python, args)])?;
+    let path = manim::find_render(&media, &name).ok_or("Manim finished but its video file was not found")?;
+    let probed = yarumi_media::probe(&path).map_err(|e| e.to_string());
+    Ok((path, probed))
+}
+
 /// Forwards a pipe to the output panel line by line (progress bars redraw with `\r`).
 fn stream(mut r: Box<dyn Read + Send>) {
     let mut buf = [0u8; 4096];
@@ -498,6 +764,7 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
         a.manim.script = studio_dir()
             .and_then(|d| std::fs::read_to_string(d.join("scene.py")).ok())
             .unwrap_or_else(|| manim::DEFAULT_SCRIPT.to_string());
+        a.manim.unknown = !is_trusted(&a.manim.script);
         g.set_script(a.manim.script.as_str().into());
         a.set_scenes(ui);
     }
@@ -518,8 +785,77 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     g.on_use_template(move |i| a.borrow_mut().manim_template(i.max(0) as usize));
     let a = app.clone();
     g.on_restore(move || a.borrow_mut().manim_restore());
+    let studio = |app: &Rc<std::cell::RefCell<App>>, layer: bool| {
+        let a = app.clone();
+        move || {
+            let (script, unknown) = {
+                let a = a.borrow();
+                (a.manim.script.clone(), a.manim.unknown)
+            };
+            if may_run(&script, unknown) {
+                let mut a = a.borrow_mut();
+                a.manim.unknown = false;
+                if let Some(order) = a.studio_order(layer) {
+                    a.manim_render(order);
+                }
+            }
+        }
+    };
+    g.on_render(studio(app, false));
+    g.on_render_layer(studio(app, true));
     let a = app.clone();
-    g.on_render(move || a.borrow_mut().manim_render());
+    g.on_update_clip(move || {
+        let Some((id, link, _)) = a.borrow().scene_clip() else {
+            return;
+        };
+        // Scripts in a project can come from anyone.
+        if !may_run(&link.script, true) {
+            return;
+        }
+        let mut a = a.borrow_mut();
+        let start = a.clip(id).map_or(0, |c| c.start - c.source_in);
+        let target = Some(link.asset);
+        a.manim_render(Order {
+            link,
+            target,
+            layer: false,
+            start,
+        });
+    });
+    let a = app.clone();
+    g.on_edit_clip(move || {
+        let mut a = a.borrow_mut();
+        if let Some((_, link, _)) = a.scene_clip() {
+            a.edit_manim(link.asset);
+        }
+    });
+    let a = app.clone();
+    g.on_set_setting(move |i, t| a.borrow_mut().set_studio_setting(i.max(0) as usize, &t));
+    let a = app.clone();
+    g.on_set_clip_setting(move |i, t| a.borrow_mut().set_clip_setting(i.max(0) as usize, &t));
+    let pick = || {
+        let dialog = rfd::FileDialog::new().set_title("Data for the scene");
+        let dialog = dialog
+            .add_filter("Data", &["csv", "json"])
+            .add_filter("All files", &["*"]);
+        dialog.pick_file().map(|p| p.display().to_string())
+    };
+    let a = app.clone();
+    g.on_choose_file(move |i| {
+        if let Some(p) = pick() {
+            a.borrow_mut().set_studio_setting(i.max(0) as usize, &p);
+        }
+    });
+    let a = app.clone();
+    g.on_choose_clip_file(move |i| {
+        if let Some(p) = pick() {
+            a.borrow_mut().set_clip_setting(i.max(0) as usize, &p);
+        }
+    });
+    g.on_color(|t| {
+        let c = u32::from_str_radix(t.trim_start_matches('#'), 16).unwrap_or(0);
+        slint::Color::from_argb_encoded(0xff00_0000 | c)
+    });
     let a = app.clone();
     g.on_cancel(move || a.borrow_mut().manim_cancel());
 

@@ -35,19 +35,19 @@ updates it too. To remove Yarumi: Settings → Apps on Windows,
 - Frame-accurate edits: insert, overwrite, razor, delete, ripple delete, move (across tracks),
   trim, ripple trim, rolling, slip, slide — linked clips follow — with undo/redo
 - Drag and drop from the bin to a track, and transitions or plugins onto a clip
-- VFX Studio: compositions with layers, null objects, parenting, anchor points, track mattes, Bézier keyframe curves, formulas, shader effects, templates, a node editor, motion tracking, corner pinning, stabilization, 3D layers with cameras and lights, and particles (in progress; see [docs/VFX_PLAN.md](docs/VFX_PLAN.md))
+- VFX Studio: compositions with layers, null objects, parenting, anchor points, track mattes, Bézier keyframe curves, formulas, shader effects, templates, a node editor, motion tracking, corner pinning, stabilization, 3D layers with cameras and lights, particles, rigging, puppet pins, motion blur, time effects, parameters that follow sound, and Manim scenes as layers (in progress; see [docs/VFX_PLAN.md](docs/VFX_PLAN.md))
 - Blend modes (Normal, Multiply, Screen, Add), adjustment layers, and paste attributes
 - Snapping, markers, in/out points, timecode (incl. 29.97/59.94 drop-frame)
 - Instant-based playback clock (Space, J/K/L shuttle, frame stepping, edit-point jumps)
 - Media import through FFmpeg (video, audio, images) with thumbnails, metadata and offline detection
 - Program monitor with decoded frames from a background renderer (WGPU compositor, CPU fallback, frame dropping); hardware decoding where available (D3D11VA, VideoToolbox, VAAPI), shown per frame
 - Clip position / scale / rotation / opacity / volume in the Inspector, with keyframes
-- Clip speed (10–1000 %) from the Inspector or the Rate stretch tool, reverse playback, keyframed speed ramps and frame blending
+- Clip speed (10–1000 %) from the Inspector or the Rate stretch tool, reverse playback, keyframed speed ramps, frame blending and optical flow
 - Transitions: cross dissolve, dip to black, dip to white, wipes in four directions, diagonal, box, barn door, iris and clock wipes (video and audio), from the Effects workspace or Ctrl+D; brightness / contrast / saturation colour wheels (lift / gamma / gain), curves, Gaussian blur, sharpen, chroma key, rectangle / ellipse / freeform polygon masks (keyframable, drawn and dragged on the monitor with the Mask tool) and 3D LUTs (.cube) per clip
 - Several sequences per project (tabs above the timeline: new, duplicate, delete, switch, rename), nestable in each other (or nest selected clips)
 - Audio mixer: track volume, balance, mute/solo, 3-band EQ, compressor, submix buses with routing and aux sends, master limiter, per-track, bus and master peak meters
 - Motion Graphics: styled titles (font, weight, size, colour, alignment) with keyframable transform; one-click animation presets (fade, slide, rise, pop, slow zoom) for any video clip
-- Manim Studio: edit a scene script (or start from a template), render it with Manim at the sequence size and rate (or draft), import the result
+- Manim Studio: edit a scene script (or start from a template), render it with Manim at the sequence size and rate (or draft), with or without a background; settings of a scene are editable in the Inspector
 - Media workspace: asset details, offline detection and relinking of moved files; preview proxies (540p copies in the app data folder, never used by export)
 - Subtitles workspace: cue list with jump, text editing, SRT / WebVTT / ASS import and export (ASS keeps the title look); soft subtitle tracks in exported MP4 / MOV / MKV / WebM (styled ASS in MKV)
 - Color workspace: luma waveform, RGB histogram and vectorscope beside brightness, contrast and saturation

@@ -55,6 +55,10 @@
   alike, and Displace shows earlier moments where another layer is dark.
 - Optical flow for slow and ramped clips: new frames in between that follow what moves, instead of fading. Across a cut it
   shows one shot or the other.
+- Manim scenes as composition layers: transparent renders, settings that a scene offers (text, numbers, colours, switches,
+  data files) shown as fields in the Inspector and in Manim Studio, scenes that move with the measured sound, and
+  templates for a bar chart from CSV or JSON and for sound. Unchanged scenes use their last render again.
+- A Manim script that came with a project asks before it runs on this computer for the first time.
 - Media in nested sequences uses proxies too when they are on.
 - Solids have their colour in the Inspector.
 - Fixed: template settings for a mask's place, size or feather had no effect.

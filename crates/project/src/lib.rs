@@ -81,6 +81,9 @@ pub struct ManimLink {
     pub script: String,
     /// Rendered with Manim's 480p15 draft preset rather than the sequence's size and rate.
     pub draft: bool,
+    /// Rendered with an alpha channel instead of a background.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transparent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

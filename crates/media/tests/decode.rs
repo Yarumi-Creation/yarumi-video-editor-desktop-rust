@@ -241,3 +241,32 @@ fn hardware_and_software_decoding_agree() {
         ),
     }
 }
+
+#[test]
+fn manims_colours_lose_the_alpha_they_were_multiplied_by() {
+    let make = |name: &str, comment: &str| {
+        let p = dir().join(name);
+        let comment = format!("comment={comment}");
+        let picture = "color=c=0x804000@0.5:s=64x48:r=5:d=1,format=argb";
+        let args = ["-f", "lavfi", "-i", picture, "-c:v", "qtrle", "-metadata", &comment];
+        ffmpeg(&[&args[..], &[p.to_str().unwrap()]].concat()).then_some(p)
+    };
+    let files = [
+        make("manim.mov", "Rendered with Manim Community v0.22.1"),
+        make("other.mov", "Something else"),
+    ];
+    let [Some(manim), Some(other)] = files else {
+        return eprintln!("SKIPPED: ffmpeg CLI not available to generate test media");
+    };
+    let first = |p: &Path| {
+        VideoDecoder::open(p)
+            .unwrap()
+            .frame_at(Rational::ZERO, 32, 24)
+            .unwrap()
+            .rgba[..4]
+            .to_vec()
+    };
+    let near = |a: &[u8], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+    assert!(near(&first(&manim), [255, 128, 0, 128]), "{:?}", first(&manim));
+    assert!(near(&first(&other), [128, 64, 0, 128]), "{:?}", first(&other));
+}
