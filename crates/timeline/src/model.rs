@@ -954,19 +954,19 @@ impl Clip {
     /// Takes over how `from` looks and sounds: transform, colour, mask, blend mode, effects and volume with
     /// their keyframes, which keep their distance from the clip's first frame. Timing, speed, media and text stay.
     pub fn take_attributes(&mut self, from: &Clip) {
-        let ramp = self.params.ramp.clone();
-        self.params = from.params.clone();
-        self.masks = from.masks.clone();
         let shift = self.source_in - from.source_in;
-        self.map_keys(|f| f + shift);
-        self.params.ramp = ramp;
+        let mut from = from.clone();
+        from.map_keys(|f| f + shift);
+        from.params.ramp = self.params.ramp.clone();
+        self.params = from.params;
+        self.masks = from.masks;
         self.blend_mode = from.blend_mode;
-        self.effects = from.effects.clone();
-        self.lut = from.lut.clone();
+        self.effects = from.effects;
+        self.lut = from.lut;
         self.key = from.key;
         self.mask = from.mask;
         self.wheels = from.wheels;
-        self.curves = from.curves.clone();
+        self.curves = from.curves;
         self.pattern = from.pattern;
         self.particles = from.particles;
     }
@@ -1051,6 +1051,9 @@ impl Clip {
                 all(&mut p.keys, |k| &mut k.frame, &to);
             }
             all(&mut m.shape, |k| &mut k.frame, &to);
+        }
+        for p in self.effects.iter_mut().flat_map(|e| &mut e.params) {
+            all(&mut p.value.keys, |k| &mut k.frame, &to);
         }
     }
 
@@ -1626,34 +1629,37 @@ pub struct PluginParam {
     pub label: String,
     pub min: f64,
     pub max: f64,
-    pub value: f64,
+    /// In the file its fields stand beside the others. Formulas are not used here.
+    #[serde(flatten)]
+    pub value: crate::anim::Param,
     /// Written as a whole number (for filter options that only take integers).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub integer: bool,
 }
 
 impl PluginParam {
-    /// The value within its limits, whole when it has to be.
-    fn fitted(&self) -> f64 {
+    /// The value at source frame `f` within its limits, whole when it has to be.
+    pub fn at(&self, f: i64) -> f64 {
+        let v = self.value.at(f);
         let v = if self.min <= self.max {
-            self.value.clamp(self.min, self.max)
+            v.clamp(self.min, self.max)
         } else {
-            self.value
+            v
         };
         if self.integer { v.round() } else { v }
     }
 }
 
 impl PluginEffect {
-    /// Parameter names and values for a shader.
-    pub fn values(&self) -> Vec<(String, f32)> {
-        self.params.iter().map(|p| (p.id.clone(), p.fitted() as f32)).collect()
+    /// Parameter names and values at source frame `f`, for a shader.
+    pub fn values(&self, f: i64) -> Vec<(String, f32)> {
+        self.params.iter().map(|p| (p.id.clone(), p.at(f) as f32)).collect()
     }
 
-    /// The filter chain with every `{param}` replaced by its (clamped) value.
-    pub fn chain(&self) -> String {
+    /// The filter chain with every `{param}` replaced by its (clamped) value at source frame `f`.
+    pub fn chain(&self, f: i64) -> String {
         self.params.iter().fold(self.filter.clone(), |s, p| {
-            let v = (p.fitted() * 10_000.0).round() / 10_000.0;
+            let v = (p.at(f) * 10_000.0).round() / 10_000.0;
             s.replace(&format!("{{{}}}", p.id), &format!("{v}"))
         })
     }
@@ -1662,6 +1668,39 @@ impl PluginEffect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effect_settings_take_keyframes_that_stay_with_the_clip() {
+        // As projects without keyframes have it.
+        let old = r#"{"id":"r","label":"R","min":0.0,"max":10.0,"value":4.0}"#;
+        let mut p: PluginParam = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&p).unwrap(), old);
+        p.value.set_animated(10, true);
+        p.value.set(20, 30.0);
+        assert_eq!([0, 10, 12, 15, 99].map(|f| p.at(f)), [4.0, 4.0, 9.2, 10.0, 10.0]);
+        assert_eq!(
+            serde_json::from_str::<PluginParam>(&serde_json::to_string(&p).unwrap()).unwrap(),
+            p
+        );
+        let mut c = Clip::new(AssetId::new(), "c", 0, 40, Some(100));
+        c.effects.push(PluginEffect {
+            id: "blur".into(),
+            name: "Blur".into(),
+            filter: "gblur={r}".into(),
+            shader: String::new(),
+            params: vec![p],
+        });
+        assert_eq!(
+            (c.effects[0].chain(10), c.effects[0].chain(15)),
+            ("gblur=4".into(), "gblur=10".into())
+        );
+        let mut later = Clip::new(AssetId::new(), "d", 0, 40, Some(100));
+        later.source_in = 50;
+        later.take_attributes(&c);
+        assert_eq!(later.effects[0].params[0].value.keys[0].frame, 60);
+        c.set_speed(2.0);
+        assert_eq!(c.effects[0].params[0].value.keys[1].frame, 10);
+    }
 
     #[test]
     fn freeform_masks_save_as_point_lists_and_reject_bad_ones() {

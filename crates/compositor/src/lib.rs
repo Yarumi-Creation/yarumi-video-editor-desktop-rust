@@ -862,7 +862,7 @@ fn dressed(
     let lut = c.lut.clone().filter(|_| source.has_pixels());
     let filters = if source.has_pixels() && !adjustment {
         let chains = c.effects.iter().filter(|e| e.shader.is_empty());
-        chains.map(|e| e.chain()).collect()
+        chains.map(|e| e.chain(c.source_frame(frame))).collect()
     } else {
         Vec::new()
     };
@@ -871,7 +871,7 @@ fn dressed(
     let shaders = shaders.map(|e| shader::ShaderPass {
         name: e.name.clone(),
         code: e.shader.clone(),
-        params: e.values(),
+        params: e.values(c.source_frame(frame)),
         time: time as f32,
     });
     let shaders = shaders.collect();

@@ -128,7 +128,7 @@ without the effect and the error is reported.
 ## Limits
 
 - A new FFmpeg filter graph is built for every frame, so heavy filters slow playback.
-- Parameters are not keyframable.
+- Parameters take keyframes (◇ beside each setting) with straight lines between them; no formulas or curves.
 - There are no plugins for transitions, trackers, masks, particles, 3D or formula functions, and no audio plugins.
 - There are no native-code (DLL / shared library) plugins. That is also why OpenFX is not supported: its plugins are
   native libraries, which would run with every right the user has. After Effects plugins do not work either.

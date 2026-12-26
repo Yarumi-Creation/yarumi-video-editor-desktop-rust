@@ -379,7 +379,7 @@ export component FormulaBox inherits VerticalLayout {
     if !root.large: Text { text: "Press Enter to apply; empty removes it. VFX Studio > Formula lists what it can use."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
 }
 
-component KeyButton inherits Rectangle {
+export component KeyButton inherits Rectangle {
     in property <string> glyph;
     in property <bool> on;
     in property <bool> enabled: true;

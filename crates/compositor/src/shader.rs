@@ -131,7 +131,7 @@ fn param(text: &str, integer: bool) -> Result<PluginParam, String> {
         },
         min,
         max,
-        value,
+        value: yarumi_timeline::Param::constant(value),
         integer,
     })
 }
@@ -295,7 +295,7 @@ mod tests {
             format!("// @name Gain\n// @version 1\n// @about Brighter\n// @param gain 0 4 1.5 How much\n{PLAIN}");
         let (e, about) = parse("gain", &code).unwrap();
         assert_eq!((e.name.as_str(), about.as_str()), ("Gain", "Brighter"));
-        assert_eq!((e.params[0].label.as_str(), e.params[0].value), ("How much", 1.5));
+        assert_eq!((e.params[0].label.as_str(), e.params[0].at(0)), ("How much", 1.5));
         for (code, why) in [
             (PLAIN.to_string(), "@name"),
             (

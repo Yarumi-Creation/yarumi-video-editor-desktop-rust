@@ -28,6 +28,9 @@
   posterize, CRT screen, digital glitch, plasma, directional blur, zoom and spin blur, lens blur, wave, VHS tape and
   old film. They work on footage, solids and adjustment layers. The VFX Studio
   has an editor for their code (WGSL) with colours, mistakes by line and a live picture, and saves your own effects.
+- Effect settings take keyframes: ◇ beside each setting in Effects adds one at the playhead, ◀ and ▶ go between them.
+  The effects of the selected clip now stand at the top of that panel.
+- Fixed: "Paste attributes" moved the puppet poses of the clip that was pasted onto.
   Shader effects need a GPU; without one they are left out and reported.
 - Motion tracking in the VFX Studio: one, two or four points, or a flat region in perspective, followed through a video
   layer forwards, backwards or both, with the match shown for every frame. It stops and says so where something is

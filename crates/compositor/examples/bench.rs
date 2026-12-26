@@ -176,7 +176,7 @@ fn main() {
             shaders: vec![yarumi_compositor::shader::ShaderPass {
                 name: e.name.clone(),
                 code,
-                params: e.values(),
+                params: e.values(0),
                 time: 1.0,
             }],
             ..on.clone()

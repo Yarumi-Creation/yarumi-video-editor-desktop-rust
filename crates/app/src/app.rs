@@ -775,6 +775,7 @@ impl App {
         ui.set_duration(format_timecode(seq.duration(), seq.rate).into());
         ui.set_playing(self.transport.is_playing());
         self.refresh_params(ui);
+        self.refresh_applied(ui);
         self.refresh_mask_values(ui);
         self.refresh_mask_overlay(ui);
         self.refresh_track(ui);

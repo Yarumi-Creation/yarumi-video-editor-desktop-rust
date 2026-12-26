@@ -2,7 +2,7 @@
 //! effects, which are edited in the Inspector.
 
 use super::App;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
 use yarumi_timeline::{EditCommand, Transition};
 use yarumi_ui::{AppliedPlugin, EffectItem, EffectsUi, MainWindow, PluginParamRow, PluginRow};
@@ -172,26 +172,7 @@ impl App {
         ));
         let target = self.plugin_target();
         g.set_can_add_plugin(target.is_some());
-        let applied = target.and_then(|id| self.clip(id)).map_or(Vec::new(), |c| {
-            c.effects
-                .iter()
-                .map(|e| AppliedPlugin {
-                    name: e.name.as_str().into(),
-                    shader: !e.shader.is_empty(),
-                    params: model(
-                        e.params
-                            .iter()
-                            .map(|p| PluginParamRow {
-                                label: p.label.as_str().into(),
-                                value: format!("{}", p.value).into(),
-                                range: format!("{}–{}", p.min, p.max).into(),
-                            })
-                            .collect(),
-                    ),
-                })
-                .collect()
-        });
-        g.set_applied(model(applied));
+        self.refresh_applied(ui);
         let folder = crate::plugins::folder().map_or("no user config folder on this system".into(), |p| {
             p.display().to_string()
         });
@@ -202,6 +183,53 @@ impl App {
             note.push_str(&format!("\nRefused {e}"));
         }
         g.set_plugin_note(note.into());
+    }
+
+    /// The selected clip's effects with their values at the playhead.
+    pub(super) fn refresh_applied(&self, ui: &MainWindow) {
+        let g = ui.global::<EffectsUi>();
+        let clip = self.plugin_target().and_then(|id| self.clip(id));
+        let effects = clip.map_or(&[][..], |c| &c.effects);
+        let rows = clip.map_or(Vec::new(), |c| {
+            let f = c.source_frame(self.playhead);
+            // Keyframes in the part that is cut off cannot be gone to.
+            let shown = c.source_in..c.source_in + c.duration;
+            let row = |p: &yarumi_timeline::PluginParam| {
+                let any = |is: &dyn Fn(i64) -> bool| p.value.keys.iter().any(|k| is(k.frame));
+                PluginParamRow {
+                    label: p.label.as_str().into(),
+                    value: format!("{}", (p.at(f) * 10_000.0).round() / 10_000.0).into(),
+                    range: format!("{}–{}", p.min, p.max).into(),
+                    animated: p.value.animated(),
+                    has_key: any(&|k| k == f),
+                    has_prev: any(&|k| k < f && shown.contains(&k)),
+                    has_next: any(&|k| k > f && shown.contains(&k)),
+                }
+            };
+            effects.iter().map(|e| e.params.iter().map(row).collect()).collect()
+        });
+        let shown = g.get_applied();
+        let same = |(a, e, r): (AppliedPlugin, &yarumi_timeline::PluginEffect, &Vec<PluginParamRow>)| {
+            a.name == e.name.as_str() && a.shader != e.shader.is_empty() && a.params.row_count() == r.len()
+        };
+        let all = || shown.iter().zip(effects).zip(&rows).map(|((a, e), r)| (a, e, r));
+        if shown.row_count() == effects.len() && all().all(same) {
+            // In place, as this runs for every frame that is played.
+            for (a, _, r) in all() {
+                for (i, r) in r.iter().enumerate() {
+                    if a.params.row_data(i).as_ref() != Some(r) {
+                        a.params.set_row_data(i, r.clone());
+                    }
+                }
+            }
+            return;
+        }
+        let list = effects.iter().zip(rows).map(|(e, r)| AppliedPlugin {
+            name: e.name.as_str().into(),
+            shader: !e.shader.is_empty(),
+            params: ModelRc::new(VecModel::from(r)),
+        });
+        g.set_applied(ModelRc::new(VecModel::from_iter(list)));
     }
 
     /// Replaces the target clip's plugin list through one undoable command.
@@ -236,6 +264,54 @@ impl App {
         }
         self.exec(EditCommand::SetEffects { clip: id, effects });
         self.refresh();
+    }
+
+    /// A setting of the target clip's effects, and the source frame at the playhead (held to the clip).
+    fn plugin_param(&self, e: i32, p: i32) -> Option<(&yarumi_timeline::PluginParam, &yarumi_timeline::Clip, i64)> {
+        let c = self.clip(self.plugin_target()?)?;
+        let at = |i: i32| usize::try_from(i).ok();
+        let p = c.effects.get(at(e)?)?.params.get(at(p)?)?;
+        let f = c.source_frame(self.playhead.clamp(c.start, c.end() - 1));
+        Some((p, c, f))
+    }
+
+    fn change_plugin_param(&mut self, e: i32, p: i32, change: impl FnOnce(&mut yarumi_timeline::Param, i64)) {
+        let Some((_, _, f)) = self.plugin_param(e, p) else {
+            return;
+        };
+        self.edit_effects(|list| {
+            change(&mut list[e as usize].params[p as usize].value, f);
+            Ok(())
+        });
+    }
+
+    /// Adds or takes away the keyframe at the playhead ("key"), or goes to the one before or after it.
+    fn plugin_param_key(&mut self, e: i32, p: i32, what: &str) {
+        let Some((param, c, f)) = self.plugin_param(e, p) else {
+            return;
+        };
+        let keys = &param.value.keys;
+        let to = match what {
+            "prev" => keys.iter().rev().find(|k| k.frame < f),
+            "next" => keys.iter().find(|k| k.frame > f),
+            _ => {
+                let (v, has) = (param.at(f), keys.iter().any(|k| k.frame == f));
+                return self.change_plugin_param(e, p, |q, f| {
+                    if has {
+                        q.remove_key(f);
+                    } else {
+                        q.set_animated(f, true);
+                        q.set(f, v);
+                    }
+                });
+            }
+        };
+        if let Some(t) = to.map(|k| c.start + k.frame - c.source_in).filter(|t| c.contains(*t)) {
+            self.transport.stop();
+            self.sync_audio();
+            self.playhead = t;
+            self.refresh();
+        }
     }
 
     pub(super) fn add_plugin(&mut self, i: i32) {
@@ -339,20 +415,18 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     });
     let a = app.clone();
     g.on_set_plugin_param(move |e, p, text| {
-        a.borrow_mut().edit_effects(|list| {
-            let param = usize::try_from(e)
-                .ok()
-                .and_then(|e| list.get_mut(e))
-                .and_then(|eff| usize::try_from(p).ok().and_then(|p| eff.params.get_mut(p)))
-                .ok_or("no such parameter")?;
-            let v: f64 = text.trim().parse().map_err(|_| format!("\"{text}\" is not a number"))?;
-            if !v.is_finite() {
-                return Err("not a number".into());
-            }
-            param.value = v.clamp(param.min, param.max);
-            Ok(())
-        });
+        let mut a = a.borrow_mut();
+        let Some((param, ..)) = a.plugin_param(e, p) else {
+            return;
+        };
+        let (min, max) = (param.min, param.max);
+        match text.trim().parse::<f64>() {
+            Ok(v) if v.is_finite() => a.change_plugin_param(e, p, |q, f| q.set(f, v.clamp(min, max))),
+            _ => a.status(format!("\"{text}\" is not a number"), true),
+        }
     });
+    let a = app.clone();
+    g.on_key_plugin_param(move |e, p, what| a.borrow_mut().plugin_param_key(e, p, &what));
     let a = app.clone();
     g.on_open_plugin_folder(move || {
         let a = a.borrow();

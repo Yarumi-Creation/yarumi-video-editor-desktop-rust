@@ -36,7 +36,7 @@ updates it too. To remove Yarumi: Settings → Apps on Windows,
   trim, ripple trim, rolling, slip, slide — linked clips follow — with undo/redo
 - Drag and drop from the bin to a track, and transitions or plugins onto a clip
 - VFX Studio: compositions with layers, null objects, parenting, anchor points, track mattes, Bézier keyframe curves, formulas, shader effects, templates, a node editor, motion tracking, corner pinning, stabilization, 3D layers with cameras and lights, particles, rigging, puppet pins, motion blur, time effects, parameters that follow sound, and Manim scenes as layers (in progress; see [docs/VFX_PLAN.md](docs/VFX_PLAN.md))
-- Blend modes (Normal, Multiply, Screen, Add), adjustment layers, and paste attributes
+- 18 blend modes (Multiply, Screen, Overlay, Soft light and more), adjustment layers, and paste attributes
 - Snapping, markers, in/out points, timecode (incl. 29.97/59.94 drop-frame)
 - Instant-based playback clock (Space, J/K/L shuttle, frame stepping, edit-point jumps)
 - Media import through FFmpeg (video, audio, images) with thumbnails, metadata and offline detection

@@ -138,7 +138,7 @@ fn parse(id: &str, text: &str, builtin: bool) -> Result<Plugin, String> {
                     label: p.label,
                     min: p.min,
                     max: p.max,
-                    value: p.default,
+                    value: yarumi_timeline::Param::constant(p.default),
                     integer: p.integer,
                 })
                 .collect(),
@@ -211,11 +211,11 @@ mod tests {
     fn built_ins_are_valid_and_bad_manifests_are_refused() {
         for (id, text) in BUILT_IN {
             let p = parse(id, text, true).unwrap();
-            yarumi_media::validate_chain(&p.effect().chain()).unwrap();
+            yarumi_media::validate_chain(&p.effect().chain(0)).unwrap();
         }
         let ok =
             r#"{"name":"Mono","filter":"hue=s={sat}","params":[{"id":"sat","label":"S","min":0,"max":2,"default":0}]}"#;
-        assert_eq!(parse("mono", ok, false).unwrap().effect().chain(), "hue=s=0");
+        assert_eq!(parse("mono", ok, false).unwrap().effect().chain(0), "hue=s=0");
         for (bad, why) in [
             (r#"{"version":2,"name":"x","filter":"hue"}"#, "plugin version 2"),
             (r#"{"name":"x","filter":"movie=a.mp4"}"#, "not allowed"),

@@ -77,6 +77,11 @@ pub fn motion_table(project: &Project, seq: &Sequence) -> Option<String> {
             for p in own.iter().filter(|p| !placed(p) && !(camera && **p == Prop::ViewAngle)) {
                 line(p.label(), seq.param(c, *p, f));
             }
+            for e in &c.effects {
+                for p in e.params.iter().filter(|p| p.value.animated()) {
+                    line(&format!("{}: {}", e.name, p.label), p.at(c.source_frame(f)));
+                }
+            }
             for t in &c.trackers {
                 let points = seq.tracked(c, t, base, f).unwrap_or_default();
                 for (i, [x, y]) in points.into_iter().enumerate() {

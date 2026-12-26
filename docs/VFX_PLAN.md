@@ -184,7 +184,8 @@ What the specification asks for and Yarumi does not have. The limits above say m
 - **Characters:** bones that bend a mesh, lip synchronization.
 - **Time:** keyframes for the numbers of time effects, denoise that follows motion.
 - **Effects:** lens flare, heat distortion, liquify, mesh warp, datamosh, pixel sorting, blur and compositing by depth.
-- **Shaders:** a second picture, the mouse, use as transitions or generators; keyframes for effect parameters.
+- **Shaders:** a second picture, the mouse, use as transitions or generators; curves, formulas and
+  timeline marks for the keyframes of effect settings.
 - **Sound:** waveform graphics, tempo.
 - **Speed:** frames kept on disk or drawn ahead, tiles, a limit for graphics memory, a restart after the graphics driver
   fails.

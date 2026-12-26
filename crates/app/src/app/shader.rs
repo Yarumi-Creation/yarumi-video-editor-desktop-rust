@@ -86,7 +86,8 @@ impl Draft {
 fn keep_values(mut new: PluginEffect, old: &PluginEffect) -> PluginEffect {
     for p in &mut new.params {
         if let Some(q) = old.params.iter().find(|q| q.id == p.id) {
-            p.value = q.value.clamp(p.min, p.max);
+            // Values outside the new limits are held to them when drawn.
+            p.value = q.value.clone();
         }
     }
     new
@@ -254,10 +255,10 @@ mod tests {
     #[test]
     fn the_starter_is_valid_and_edits_keep_the_values() {
         let (mut old, _) = yarumi_compositor::shader::parse("custom", STARTER).unwrap();
-        old.params[0].value = 0.9;
+        old.params[0].value.value = 0.9;
         let code = STARTER.replace("strength 0 1 0.5", "strength 0 0.8 0.5");
         let (new, _) = yarumi_compositor::shader::parse("custom", &code).unwrap();
-        assert_eq!(keep_values(new, &old).params[0].value, 0.8);
+        assert_eq!(keep_values(new, &old).params[0].at(0), 0.8);
         assert_eq!(slug("Söft / glow 2!"), "söft-glow-2");
         assert_eq!(slug("../.."), "");
     }

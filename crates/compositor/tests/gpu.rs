@@ -574,7 +574,7 @@ fn with_shader(code: &str) -> Layer {
         shaders: vec![yarumi_compositor::shader::ShaderPass {
             name: e.name.clone(),
             code: e.shader.clone(),
-            params: e.values(),
+            params: e.values(0),
             time: 0.4,
         }],
         ..Layer::media("g", Rational::ZERO)

@@ -103,7 +103,7 @@ impl Control {
             Field::Param(p) => Setting::Number(c.params.get(*p).at(c.source_in)),
             Field::Effect(i, id) => {
                 let p = c.effects.get(*i)?.params.iter().find(|p| p.id == *id)?;
-                Setting::Number(p.value)
+                Setting::Number(p.at(c.source_in))
             }
         })
     }
@@ -164,7 +164,7 @@ impl Control {
                     .get_mut(*i)
                     .and_then(|e| e.params.iter_mut().find(|p| p.id == *id))
                 {
-                    p.value = v;
+                    p.value = Param::constant(v);
                 }
             }
             _ => {}
