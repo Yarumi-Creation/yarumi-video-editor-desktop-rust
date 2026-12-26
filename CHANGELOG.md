@@ -56,6 +56,9 @@
   alike, and Displace shows earlier moments where another layer is dark.
 - Optical flow for slow and ramped clips: new frames in between that follow what moves, instead of fading. Across a cut it
   shows one shot or the other.
+- Numbered pictures (`shot_0001.exr`, …) import as one video: "Image sequence…" in the Media workspace. OpenEXR, DPX and
+  TGA pictures can be chosen too.
+- Fixed: 23.976 and 29.97 fps files could lose their last frame on the timeline.
 - "+ Effect" in the node editor adds an effect node after the selected one.
 - Transparent export: ProRes 4444, FFV1, VP9 (WebM) and PNG, TIFF or WebP pictures keep the places no clip covers
   transparent.

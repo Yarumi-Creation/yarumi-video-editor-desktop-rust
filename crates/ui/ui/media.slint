@@ -35,6 +35,7 @@ export global MediaUi {
     // The preview reads ready proxies instead of the originals (export never does).
     in property <bool> use-proxies;
     callback set-use-proxies(bool);
+    callback import-sequence();
     // Make, cancel or delete the proxy of row i, by its state.
     callback proxy(int);
 }
@@ -50,6 +51,7 @@ export component MediaWorkspace inherits VerticalLayout {
                 spacing: 6px;
                 alignment: start;
                 TextButton { text: "Import…"; tip: "Import video, audio, image and subtitle files (Ctrl+I)"; clicked => { root.import(); } }
+                TextButton { text: "Image sequence…"; tip: "Import numbered pictures (shot_0001.exr, shot_0002.exr, …) as one video at the sequence's frame rate: choose any of them"; clicked => { MediaUi.import-sequence(); } }
                 TextButton { text: "Check files"; tip: "Look for moved or deleted media files again"; clicked => { MediaUi.rescan(); } }
                 TextButton { text: MediaUi.collecting == "" ? "Collect files…" : "Cancel collecting · " + MediaUi.collecting; tip: MediaUi.collecting != "" ? "Stop and remove the copies made so far" : "Copy the project, every media file and LUT it uses into one folder that can be moved or handed on; the originals are only read"; clicked => { MediaUi.collect(); } }
                 Chip {

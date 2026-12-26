@@ -57,6 +57,10 @@ pub struct VideoDecoder {
     repack: Option<(Pixel, u32, u32, scaling::Context)>,
     /// Colours in the file are already multiplied by their alpha.
     premultiplied: bool,
+    /// OpenEXR: the colours are amounts of light, multiplied by alpha.
+    light: bool,
+    /// A sequence of pictures.
+    numbered: bool,
 }
 
 impl VideoDecoder {
@@ -72,7 +76,7 @@ impl VideoDecoder {
 
     fn open_with(path: &Path, hardware: bool) -> Result<Self> {
         init();
-        let input = ffmpeg_next::format::input(path).map_err(ff(path))?;
+        let input = crate::numbered::input(path)?;
         // Nothing in these formats says so; Manim's transparent renders are, and carry its name.
         let premultiplied = (input.metadata().get("comment")).is_some_and(|c| c.starts_with("Rendered with Manim"));
         let s = input
@@ -92,6 +96,7 @@ impl VideoDecoder {
         let mut threading = ffmpeg_next::codec::threading::Config::kind(ffmpeg_next::codec::threading::Type::Frame);
         threading.count = if hw.is_some() { 1 } else { 0 };
         ctx.set_threading(threading);
+        let light = ctx.id() == ffmpeg_next::codec::Id::EXR;
         let decoder = ctx.decoder().video().map_err(ff(path))?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -110,6 +115,8 @@ impl VideoDecoder {
             hw_used: false,
             repack: None,
             premultiplied,
+            light,
+            numbered: !path.is_file() && crate::Numbered::parse(path).is_some(),
         })
     }
 
@@ -195,12 +202,17 @@ impl VideoDecoder {
     /// Frame displayed at `time` seconds, scaled to fit `max_w`×`max_h` with its aspect ratio preserved.
     pub fn frame_at(&mut self, time: Rational, max_w: u32, max_h: u32) -> Result<VideoFrame> {
         let target = self.seconds_to_pts(time.max(Rational::ZERO));
-        let one_sec = self.tb.1 / self.tb.0.max(1);
+        // Numbered pictures count time in pictures and each stands alone, so going to one beats reading up to it.
+        let reach = if self.numbered {
+            3
+        } else {
+            2 * (self.tb.1 / self.tb.0.max(1))
+        };
         let use_prev = matches!((&self.prev, &self.cur), (Some(p), Some(c)) if p.pts <= target && target < c.pts);
         let need_seek = !use_prev
             && match &self.cur {
                 None => self.next.as_ref().is_none_or(|n| target < n.pts),
-                Some(c) => target < c.pts || target > c.pts + 2 * one_sec,
+                Some(c) => target < c.pts || target > c.pts + reach,
             };
         if need_seek && !(self.cur.is_none() && self.next.is_none() && !self.eof_sent && target <= self.start_pts) {
             self.seek(target)?;
@@ -267,8 +279,8 @@ impl VideoDecoder {
         let oh = ((h as f64 * scale).round() as u32).max(2);
         let fresh = !matches!(&self.scaler, Some((f, iw, ih, sw, sh, _)) if *f == fmt && *iw == w && *ih == h && *sw == ow && *sh == oh);
         if fresh {
-            let ctx = scaling::Context::get(fmt, w, h, Pixel::RGBA, ow, oh, scaling::Flags::BILINEAR)
-                .map_err(ff(&self.path))?;
+            let to = if self.light { Pixel::GBRAPF32LE } else { Pixel::RGBA };
+            let ctx = scaling::Context::get(fmt, w, h, to, ow, oh, scaling::Flags::BILINEAR).map_err(ff(&self.path))?;
             self.scaler = Some((fmt, w, h, ow, oh, ctx));
         }
         let mut out = frame::Video::empty();
@@ -278,12 +290,25 @@ impl VideoDecoder {
             .5
             .run(src, &mut out)
             .map_err(ff(&self.path))?;
-        let stride = out.stride(0);
         let row = ow as usize * 4;
-        let data = out.data(0);
         let mut rgba = Vec::with_capacity(row * oh as usize);
+        let screen = screen_values();
         for y in 0..oh as usize {
-            rgba.extend_from_slice(&data[y * stride..y * stride + row]);
+            let line = |plane: usize| &out.data(plane)[y * out.stride(plane)..][..row];
+            if self.light {
+                // shortcut: light brighter than white is cut off here; needs a pipeline of more than 8 bits.
+                let [g, b, r, a] = [0, 1, 2, 3].map(|i| line(i).as_chunks::<4>().0);
+                for x in 0..ow as usize {
+                    let [r, g, b, a] = [r[x], g[x], b[x], a[x]].map(f32::from_le_bytes);
+                    let through = if a > 0.0 { a } else { 1.0 };
+                    // The cast turns what is no number, or below 0, into 0.
+                    let at = |c: f32| (c / through * 16383.0 + 0.5) as usize;
+                    rgba.extend([r, g, b].map(|c| screen[at(c).min(16383)]));
+                    rgba.push((a * 255.0).round() as u8);
+                }
+            } else {
+                rgba.extend_from_slice(line(0));
+            }
         }
         if self.premultiplied {
             // After scaling, so that edges do not mix with the black of empty places.
@@ -303,4 +328,20 @@ impl VideoDecoder {
             time: self.pts_to_seconds(pts),
         })
     }
+}
+
+/// Amounts of light from 0 to 1 as sRGB values. So many steps because sRGB is steepest near black.
+fn screen_values() -> &'static [u8; 16384] {
+    static TABLE: std::sync::OnceLock<Box<[u8; 16384]>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        Box::new(std::array::from_fn(|i| {
+            let v = i as f32 / 16383.0;
+            let v = if v <= 0.0031308 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            };
+            (v * 255.0).round() as u8
+        }))
+    })
 }

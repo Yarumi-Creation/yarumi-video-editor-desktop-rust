@@ -62,10 +62,10 @@ const STILL_DEMUXERS: [&str; 3] = ["image2", "_pipe", "webp"];
 
 pub fn probe(path: &Path) -> Result<MediaInfo> {
     init();
-    let ictx = ffmpeg_next::format::input(path).map_err(ff(path))?;
+    let ictx = crate::numbered::input(path)?;
     let container = ictx.format().name().to_string();
     let dur = ictx.duration();
-    let duration = (dur > 0)
+    let mut duration = (dur > 0)
         .then(|| Rational::new(dur, ffmpeg_next::ffi::AV_TIME_BASE as i64).ok())
         .flatten();
 
@@ -75,10 +75,18 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         let ctx = ffmpeg_next::codec::context::Context::from_parameters(s.parameters()).map_err(ff(path))?;
         let codec = ctx.id().name().to_string();
         let dec = ctx.decoder().video().map_err(ff(path))?;
-        let still = STILL_DEMUXERS.iter().any(|d| container.contains(d)) && s.frames() <= 1;
+        let sequence = !path.is_file() && crate::Numbered::parse(path).is_some();
+        let still = !sequence && STILL_DEMUXERS.iter().any(|d| container.contains(d)) && s.frames() <= 1;
         let frame_rate = rational(s.avg_frame_rate())
             .or_else(|| rational(s.rate()))
             .and_then(|r| FrameRate::new(r.num(), r.den()).ok());
+        // Durations come cut to whole microseconds, which would cost 23.976 fps media its last frame.
+        if let (Some(d), Some(r), false) = (duration, frame_rate, still) {
+            let whole = r.frame_to_seconds((d * r.0).round());
+            if (whole.to_f64() - d.to_f64()).abs() < 2e-6 {
+                duration = Some(whole);
+            }
+        }
         video = Some(VideoInfo {
             codec,
             width: dec.width(),

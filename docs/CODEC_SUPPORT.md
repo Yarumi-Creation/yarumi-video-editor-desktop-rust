@@ -10,6 +10,10 @@ Any video or audio file the linked FFmpeg can open is importable; probing reads 
 rate, duration and audio layout. Video is decoded frame-accurately (`crates/media/src/video.rs`), audio
 is resampled to the sequence rate (`crates/media/src/audio.rs`). Source files are only ever read.
 
+Numbered pictures (`crates/media/src/numbered.rs`) open as one video at the frame rate they were imported with; the
+run ends at the first missing number. OpenEXR light is shown as sRGB with straight alpha. Yarumi works with 8 bits per
+channel, so light brighter than white is cut off, and only the main picture of a file is read, not its other layers.
+
 Hardware decoding is described in [GPU_SUPPORT.md](GPU_SUPPORT.md).
 
 ## Encoding (export and the File Converter)

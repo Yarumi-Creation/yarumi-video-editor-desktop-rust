@@ -150,6 +150,8 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Effect nodes: "+ Effect" adds an adjustment layer and puts its node into the chain (`NodeGraph::insert`). It takes
   shader effects, colour, blur and masks, but no FFmpeg filters. Adding one is two undo steps.
 - Eighteen shader effects ship; new ones are directional, zoom/spin and lens blur, wave, VHS tape and old film.
+- Numbered pictures as clips, OpenEXR included, through import, relinking, collecting, proxies and OpenTimelineIO
+  (`media/src/numbered.rs`).
 - Timeline export names what is lost (`left_out` in `project/src/interchange.rs`).
 - One test goes the whole way: track, follow, effect, nodes, nest, save, open, export
   (`a_composition_goes_from_tracking_to_the_exported_video`).

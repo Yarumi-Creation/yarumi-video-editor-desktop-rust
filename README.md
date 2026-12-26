@@ -66,6 +66,7 @@ updates it too. To remove Yarumi: Settings → Apps on Windows,
 - Masks: rectangle, ellipse, freeform and curved, with keyframed box and animated shape
 - Multicam: cameras synced by their sound, angles cut with keys 1–9 or from an angle grid on the monitor
 - Local transcription with whisper.cpp into subtitle cues (your model file; nothing is uploaded)
+- Numbered pictures, OpenEXR included, as video clips
 - Transparent export: ProRes 4444, FFV1, VP9 and PNG pictures
 - Export to animated GIF and numbered image sequences
 - Collect files: the project with its media and LUTs in one movable folder

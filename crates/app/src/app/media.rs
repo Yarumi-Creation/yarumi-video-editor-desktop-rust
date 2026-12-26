@@ -366,6 +366,14 @@ impl App {
         else {
             return;
         };
+        // One picture stands for its sequence when a sequence is replaced.
+        let rate = match &asset.source {
+            AssetSource::Media { path, .. } => yarumi_media::Numbered::parse(path).map(|n| n.rate),
+            _ => None,
+        };
+        let path = rate
+            .and_then(|r| yarumi_media::Numbered::find(&path, r))
+            .map_or(path, |n| n.path());
         self.status(format!("Reading {}…", path.display()), false);
         std::thread::spawn(move || {
             let info = yarumi_media::probe(&path).map_err(|e| e.to_string());
@@ -400,6 +408,8 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     let g = ui.global::<MediaUi>();
     let a = app.clone();
     g.on_relink(move |i| a.borrow_mut().relink(i));
+    let a = app.clone();
+    g.on_import_sequence(move || super::import_sequence(&a));
     let a = app.clone();
     g.on_collect(move || a.borrow_mut().collect_files());
     let a = app.clone();

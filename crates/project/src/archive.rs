@@ -83,6 +83,7 @@ impl Project {
         let total = sources
             .iter()
             .filter(|p| allowed(p))
+            .flat_map(|p| files(p))
             .filter_map(|p| p.metadata().ok())
             .filter(|m| m.is_file())
             .map(|m| m.len())
@@ -112,7 +113,7 @@ impl Project {
             if let Some(rel) = copied.get(src) {
                 return Some(rel.clone());
             }
-            if !src.is_file() {
+            if !yarumi_media::present(src) {
                 if !out.missing.iter().any(|m| m == src) {
                     out.missing.push(src.to_path_buf());
                 }
@@ -131,6 +132,15 @@ impl Project {
                 .extension()
                 .map(|e| format!(".{}", e.to_string_lossy()))
                 .unwrap_or_default();
+            // Numbered pictures get a folder of their own, so their numbers never clash.
+            let numbered = yarumi_media::Numbered::parse(src).filter(|_| !src.is_file());
+            let (stem, ext) = match &numbered {
+                Some(n) => match n.prefix.trim_matches(['_', '-', '.', ' ']) {
+                    "" => ("sequence".into(), String::new()),
+                    p => (p.to_string(), String::new()),
+                },
+                None => (stem, ext),
+            };
             let rel = (1..)
                 .map(|n| {
                     let name = if n == 1 {
@@ -143,13 +153,25 @@ impl Project {
                 .find(|rel| !taken.contains(&rel.to_string_lossy().to_lowercase()) && !dir.join(rel).exists())?;
             let to = dir.join(&rel);
             let before = out.bytes;
-            let result =
-                make_dir(&dir.join(sub), made).and_then(|_| copy(src, &to, made, &mut |n| progress(before + n, total)));
+            let result = make_dir(&dir.join(sub), made).and_then(|_| match &numbered {
+                None => copy(src, &to, made, &mut |n| progress(before + n, total)),
+                Some(n) => {
+                    make_dir(&to, made)?;
+                    n.files().try_fold(0, |done, from| {
+                        let to = to.join(from.file_name().unwrap_or_default());
+                        Ok(done + copy(&from, &to, made, &mut |n| progress(before + done + n, total))?)
+                    })
+                }
+            });
             match result {
                 Ok(n) => {
                     out.copied += 1;
                     out.bytes += n;
                     taken.insert(rel.to_string_lossy().to_lowercase());
+                    let rel = match numbered {
+                        Some(_) => rel.join(src.file_name().unwrap_or_default()),
+                        None => rel,
+                    };
                     copied.insert(src.to_path_buf(), rel.clone());
                     Some(rel)
                 }
@@ -186,6 +208,14 @@ impl Project {
         make_dir(dir, made).map_err(io(dir))?;
         p.save(&file)?;
         Ok(out)
+    }
+}
+
+/// The files a stored path stands for: itself, or the pictures of a sequence.
+fn files(path: &Path) -> Vec<PathBuf> {
+    match yarumi_media::Numbered::parse(path) {
+        Some(n) if !path.is_file() => n.files().collect(),
+        _ => vec![path.to_path_buf()],
     }
 }
 
@@ -270,6 +300,40 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn collect_copies_numbered_pictures() {
+        let root = std::env::temp_dir().join(format!("yarumi-collect-numbered-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (folder, text) in [("a", "one"), ("b", "three")] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+            for i in 1..=3 {
+                std::fs::write(root.join(folder).join(format!("shot_{i:02}.png")), text).unwrap();
+            }
+        }
+        let mut p = Project::new("Show");
+        media(&mut p, root.join("a/shot_[01-03@24].png"));
+        media(&mut p, root.join("b/shot_[01-03@24].png"));
+        media(&mut p, root.join("b/shot_[01-04@24].png"));
+        let to = root.join("out");
+        let png = |f: &std::path::Path| f.extension().is_some_and(|e| e == "png");
+        // Stopped in the second sequence: nothing stays.
+        assert!(p.collect(&to, png, |done, _| done < 12).is_err() && !to.exists());
+        let mut most = (0, 0);
+        let done = p.collect(&to, png, |a, b| {
+            most = (a, b);
+            true
+        });
+        let done = done.unwrap();
+        assert_eq!((done.copied, done.bytes, done.missing.len()), (2, 24, 1));
+        assert_eq!(most.0, 24);
+        assert_eq!(std::fs::read(to.join("media/shot-2/shot_03.png")).unwrap(), b"three");
+        let copy = Project::load(&done.project).unwrap();
+        for p in &paths(&copy)[..2] {
+            assert!(p.starts_with(&to) && yarumi_media::present(p), "{p:?}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

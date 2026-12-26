@@ -270,3 +270,52 @@ fn manims_colours_lose_the_alpha_they_were_multiplied_by() {
     assert!(near(&first(&manim), [255, 128, 0, 128]), "{:?}", first(&manim));
     assert!(near(&first(&other), [128, 64, 0, 128]), "{:?}", first(&other));
 }
+
+/// Numbered pictures play as a video at the rate asked for; OpenEXR light is shown as sRGB, with straight alpha.
+#[test]
+fn numbered_pictures_are_a_video() {
+    let d = dir().join("50% [x]");
+    std::fs::create_dir_all(&d).unwrap();
+    // Twelve pictures from number 7, each a little brighter; the left half is half transparent.
+    let graph =
+        "color=black:s=64x32:r=24:d=0.5,format=gbrapf32le,geq=r='0.05*(N+1)':g='0.05*(N+1)':b=0:a='if(lt(X,32),0.5,1)'";
+    for (ext, codec) in [("exr", "exr"), ("png", "png")] {
+        let to = d.join(format!("s.%03d.{ext}"));
+        let to = to.to_str().unwrap().replace("50%", "50%%");
+        if !ffmpeg(&["-f", "lavfi", "-i", graph, "-c:v", codec, "-start_number", "7", &to]) {
+            return eprintln!("SKIPPED: ffmpeg CLI not available");
+        }
+        let rate = yarumi_core::FrameRate::ntsc(24);
+        let n = yarumi_media::Numbered::find(&d.join(format!("s.010.{ext}")), rate).unwrap();
+        assert_eq!((n.first, n.last), (7, 18));
+        let path = n.path();
+        let info = probe(&path).unwrap();
+        let v = info.video.unwrap();
+        assert_eq!((v.still, v.frame_rate, v.width), (false, Some(rate), 64));
+        // Exactly, or the last picture would be missing on the timeline.
+        assert_eq!(info.duration, Some(rate.frame_to_seconds(12)));
+        let mut dec = VideoDecoder::open(&path).unwrap();
+        for i in [0, 1, 5, 11, 3] {
+            let f = dec.frame_at(rate.frame_to_seconds(i), 64, 32).unwrap();
+            let light = 0.05 * (i + 1) as f64;
+            let screen = |v: f64| 255.0 * (1.055 * v.powf(1.0 / 2.4) - 0.055);
+            let px = |x: usize| &f.rgba[(16 * 64 + x) * 4..][..4];
+            let near = |a: u8, b: f64| (a as f64 - b).abs() < 3.0;
+            if ext == "exr" {
+                assert!(near(px(50)[0], screen(light)), "{i}: {:?}", px(50));
+                // ffmpeg stores light times alpha, as OpenEXR wants; it comes back undivided.
+                assert!(near(px(10)[0], screen(light)), "{i}: {:?}", px(10));
+            } else {
+                assert!(
+                    near(px(50)[0], light * 255.0) && near(px(10)[0], light * 255.0),
+                    "{i}: {:?}",
+                    px(50)
+                );
+            }
+            assert!(near(px(10)[3], 127.5) && px(50)[3] == 255);
+        }
+    }
+    std::fs::remove_file(d.join("s.009.png")).unwrap();
+    let gap = d.join("s.[007-018@24].png");
+    assert!(probe(&gap).is_err() && !yarumi_media::present(&gap));
+}

@@ -85,6 +85,8 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
 - Rationals are `[numerator, denominator]`. Positions are frames at the sequence rate.
 - Video tracks are stored V1 upward; audio A1 downward.
 - Saving writes `<file>.tmp`, fsyncs, copies the old file to `<file>.bak`, then renames.
+- A media path such as `renders/shot_[0001-0120@24].exr` stands for the pictures `shot_0001.exr` to `shot_0120.exr` at 24
+  frames per second. Versions before this one show it as offline.
 - Media and LUT paths inside the project file's folder are stored relative to it (`media/clip.mp4`) and
   resolved against the folder on load, so a folder made by "Collect files" can be moved; other paths stay
   absolute.

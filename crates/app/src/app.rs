@@ -253,9 +253,11 @@ fn run_posted(f: impl FnOnce(&mut App) + Send + 'static) {
     }
 }
 
-const MEDIA_EXTENSIONS: [&str; 28] = [
+const STILLS: [&str; 10] = ["png", "jpg", "jpeg", "exr", "dpx", "tif", "tiff", "tga", "bmp", "webp"];
+const MEDIA_EXTENSIONS: [&str; 35] = [
     "mp4", "mov", "mkv", "webm", "avi", "m4v", "mxf", "ts", "mts", "m2ts", "flv", "wmv", "mpg", "mpeg", "wav", "mp3",
-    "flac", "aac", "m4a", "ogg", "opus", "png", "jpg", "jpeg", "srt", "vtt", "ass", "ssa",
+    "flac", "aac", "m4a", "ogg", "opus", "png", "jpg", "jpeg", "exr", "dpx", "tif", "tiff", "tga", "bmp", "webp",
+    "srt", "vtt", "ass", "ssa",
 ];
 
 impl App {
@@ -1774,7 +1776,7 @@ impl App {
                         None => self.proxies.remove(&a.id),
                     };
                 }
-                if !path.is_file() {
+                if !yarumi_media::present(path) {
                     self.offline.insert(a.id);
                 } else if info.video.is_some() && !self.thumbs.contains_key(&a.id) {
                     jobs.push((a.id, path.clone(), info.duration));
@@ -2170,6 +2172,28 @@ fn import_files(app: &Rc<RefCell<App>>) {
         return;
     };
     import_paths(app, paths);
+}
+
+/// Imports the numbered pictures one of them was picked from, at the open sequence's frame rate.
+fn import_sequence(app: &Rc<RefCell<App>>) {
+    let Some(picked) = rfd::FileDialog::new()
+        .add_filter("Pictures", &STILLS)
+        .set_title("Choose any picture of the sequence")
+        .pick_file()
+    else {
+        return;
+    };
+    let rate = app.borrow().seq().rate;
+    match yarumi_media::Numbered::find(&picked, rate) {
+        Some(n) => import_paths(app, vec![n.path()]),
+        None => app.borrow().status(
+            format!(
+                "{} is not one of several numbered pictures, such as shot_0001.png and shot_0002.png",
+                picked.display()
+            ),
+            true,
+        ),
+    }
 }
 
 /// Opens files given on the command line, such as "Open with Yarumi" in a file manager: a project is opened,

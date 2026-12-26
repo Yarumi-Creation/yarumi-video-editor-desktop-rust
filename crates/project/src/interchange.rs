@@ -153,7 +153,14 @@ pub fn write_otio(project: &Project, seq: &Sequence) -> String {
                         "metadata": { "yarumi": { "transition": c.transition } }
                     }));
                 }
+                let numbered = |p: &Path| yarumi_media::Numbered::parse(p);
                 let reference = match project.asset(c.asset).map(|a| &a.source) {
+                    Some(AssetSource::Media { path, .. }) if let Some(n) = numbered(path) => json!({
+                        "OTIO_SCHEMA": "ImageSequenceReference.1", "target_url_base": file_url(&n.dir) + "/",
+                        "name_prefix": n.prefix, "name_suffix": n.extension, "start_frame": n.first, "frame_step": 1,
+                        "rate": n.rate.to_f64(), "frame_zero_padding": n.digits, "missing_frame_policy": "error",
+                        "available_range": range(0.0, (n.last - n.first + 1) as f64, n.rate.to_f64()), "metadata": {}
+                    }),
                     Some(AssetSource::Media { path, .. }) => json!({
                         "OTIO_SCHEMA": "ExternalReference.1", "target_url": file_url(path),
                         "available_range": c.source_len.map(|l| range(0.0, l as f64 * c.speed, fps)),
@@ -447,6 +454,25 @@ fn url_path(url: &str) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// The pictures an OTIO image sequence reference names, when none are left out between them.
+fn numbered(r: &Value) -> Option<PathBuf> {
+    let text = |k: &str| r[k].as_str();
+    let first = u32::try_from(r["start_frame"].as_i64()?).ok()?;
+    let count = r["available_range"]["duration"]["value"].as_f64()?.round();
+    let n = yarumi_media::Numbered {
+        dir: url_path(text("target_url_base")?.trim_end_matches('/')),
+        prefix: text("name_prefix")?.into(),
+        first,
+        last: first.checked_add((count as u32).checked_sub(1)?)?,
+        digits: r["frame_zero_padding"].as_u64()?.min(9) as usize,
+        extension: text("name_suffix")?.into(),
+        rate: rate_of(r["rate"].as_f64()?)?,
+    };
+    // Read back, so that only a path that can be opened is made.
+    (r["frame_step"].as_i64() == Some(1)).then_some(())?;
+    Some(yarumi_media::Numbered::parse(&n.path())?.path())
+}
+
 /// Frame rate for an OTIO rate number: NTSC rates (29.97, 23.976, 59.94) as exact x/1001.
 fn rate_of(fps: f64) -> Option<FrameRate> {
     if !(fps.is_finite() && fps > 0.0) {
@@ -476,8 +502,8 @@ pub fn read_otio(
         return Err("not an OpenTimelineIO timeline (no Timeline schema at the top)".into());
     }
     let tracks = v["tracks"]["children"].as_array().ok_or("the timeline has no tracks")?;
-    // The first rate found sets the sequence rate.
-    fn first_rate(v: &Value) -> Option<f64> {
+    // The first rate found sets the sequence rate. Media has rates of its own, so it is asked last.
+    fn first_rate(v: &Value, media: bool) -> Option<f64> {
         if v["OTIO_SCHEMA"]
             .as_str()
             .is_some_and(|s| s.starts_with("RationalTime."))
@@ -485,12 +511,18 @@ pub fn read_otio(
             return v["rate"].as_f64();
         }
         match v {
-            Value::Array(a) => a.iter().find_map(first_rate),
-            Value::Object(o) => o.values().find_map(first_rate),
+            Value::Array(a) => a.iter().find_map(|v| first_rate(v, media)),
+            Value::Object(o) => {
+                let asked = o.iter().filter(|(k, _)| media || !k.starts_with("media_reference"));
+                asked.map(|(_, v)| v).find_map(|v| first_rate(v, media))
+            }
             _ => None,
         }
     }
-    let fps = first_rate(&v["tracks"]).unwrap_or(25.0);
+    let stack = &v["tracks"];
+    let fps = first_rate(stack, false)
+        .or_else(|| first_rate(stack, true))
+        .unwrap_or(25.0);
     let rate = rate_of(fps).ok_or("the timeline's frame rate is not usable")?;
     let (w, h) = (
         v["metadata"]["yarumi"]["width"].as_u64().unwrap_or(1920) as u32,
@@ -563,8 +595,9 @@ pub fn read_otio(
                     b.warnings
                         .push(format!("{name}: effects other than speed were skipped"));
                 }
-                let target = if rs.starts_with("ExternalReference.") {
-                    let path = url_path(r["target_url"].as_str().unwrap_or(""));
+                let pictures = numbered(r).filter(|_| rs.starts_with("ImageSequenceReference."));
+                let target = if rs.starts_with("ExternalReference.") || pictures.is_some() {
+                    let path = pictures.unwrap_or_else(|| url_path(r["target_url"].as_str().unwrap_or("")));
                     b.media(&path)
                 } else if rs.starts_with("GeneratorReference.") && r["generator_kind"] == "SolidColor" {
                     let rgba = r["parameters"]["color"]
@@ -910,6 +943,29 @@ mod tests {
         assert_eq!(got.assets.len(), 2);
         assert!(
             matches!(&got.assets[0].source, AssetSource::Media { path, .. } if path == Path::new("C:/clips/my shot.mp4"))
+        );
+    }
+
+    #[test]
+    fn otio_round_trip_keeps_numbered_pictures() {
+        let (mut p, seq) = project();
+        let AssetSource::Media { path, .. } = &mut p.assets[0].source else {
+            panic!()
+        };
+        *path = "C:/my renders/shot_[0101-0220@23.976].exr".into();
+        let want = path.clone();
+        let text = write_otio(&p, &seq);
+        assert!(text.contains("ImageSequenceReference.1") && text.contains("file:///C:/my%20renders/\""));
+        let got = read_otio(&text, &Project::new("q"), probe).unwrap();
+        assert_eq!(starts(&got.sequence), starts(&seq), "{:?}", got.warnings);
+        assert!(matches!(&got.assets[0].source, AssetSource::Media { path, .. } if *path == want));
+        // Every second picture is something else.
+        let skipping = text.replace("\"frame_step\": 1", "\"frame_step\": 2");
+        assert!(
+            !read_otio(&skipping, &Project::new("q"), probe)
+                .unwrap()
+                .warnings
+                .is_empty()
         );
     }
 

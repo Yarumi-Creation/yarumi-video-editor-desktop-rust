@@ -26,7 +26,9 @@ fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
 
 /// Proxy file for `src` inside `dir` (whether or not it exists yet); `None` if `src` cannot be read.
 pub fn path_in(dir: &Path, src: &Path) -> Option<PathBuf> {
-    let meta = std::fs::metadata(src).ok()?;
+    // shortcut: of numbered pictures only the last is looked at; a proxy outlives changes to the others.
+    let last = yarumi_media::Numbered::parse(src).and_then(|n| n.files().last());
+    let meta = std::fs::metadata(last.as_deref().unwrap_or(src)).ok()?;
     let modified = meta
         .modified()
         .ok()?
