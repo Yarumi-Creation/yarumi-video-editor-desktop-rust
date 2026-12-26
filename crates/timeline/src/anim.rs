@@ -102,6 +102,18 @@ impl Param {
         self.is_still() && self.value == 25.0
     }
 
+    fn is_forty(&self) -> bool {
+        self.is_still() && self.value == 40.0
+    }
+
+    fn is_sixty(&self) -> bool {
+        self.is_still() && self.value == 60.0
+    }
+
+    fn is_thirty(&self) -> bool {
+        self.is_still() && self.value == 30.0
+    }
+
     pub fn animated(&self) -> bool {
         !self.keys.is_empty()
     }
@@ -231,6 +243,21 @@ pub enum Prop {
     PatternAngle,
     PatternShift,
     PatternSoft,
+    /// Layers in space (see `crate::space`): sequence pixels away from the viewer, and degrees around the horizontal and
+    /// the vertical axis.
+    PosZ,
+    Tilt,
+    Turn,
+    /// Cameras: degrees from the top to the bottom edge of the picture (0 = no perspective), and percent of the distance
+    /// at which a layer at depth 0 is shown in its own size by a camera of 40°.
+    ViewAngle,
+    Distance,
+    /// Lights: percent; pixels where the light has faded out (0 = never); degrees across a spot's cone and percent of it
+    /// that fades towards its edge.
+    Intensity,
+    Reach,
+    Cone,
+    ConeSoft,
     /// Speed ramp multiplier in percent of the clip speed (100 = unchanged). Keyframed, it speeds up or
     /// slows down the media inside the clip without changing the clip's length.
     Ramp,
@@ -269,6 +296,34 @@ impl Prop {
         Prop::PatternSoft,
     ];
 
+    /// What places a layer in space, in the order `Pose` takes it apart.
+    pub const TRANSFORM_3D: [Prop; 7] = [
+        Prop::PosX,
+        Prop::PosY,
+        Prop::PosZ,
+        Prop::Tilt,
+        Prop::Turn,
+        Prop::Rotation,
+        Prop::Scale,
+    ];
+
+    /// Shown only for layers in space.
+    pub const SPACE: [Prop; 3] = [Prop::PosZ, Prop::Tilt, Prop::Turn];
+
+    /// Shown only for cameras.
+    pub const CAMERA: [Prop; 2] = [Prop::ViewAngle, Prop::Distance];
+
+    /// Shown only for lights.
+    pub const LIGHT: [Prop; 4] = [Prop::Intensity, Prop::Reach, Prop::Cone, Prop::ConeSoft];
+
+    /// Every parameter there is.
+    pub fn all() -> impl Iterator<Item = Prop> {
+        let video = Self::VIDEO.into_iter().chain([Prop::Volume, Prop::Ramp]);
+        let made = Self::MASK.into_iter().chain(Self::PATTERN);
+        let space = Self::SPACE.into_iter().chain(Self::CAMERA).chain(Self::LIGHT);
+        video.chain(made).chain(space)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Prop::PosX => "Position X",
@@ -293,6 +348,15 @@ impl Prop {
             Prop::PatternAngle => "Angle",
             Prop::PatternShift => "Shift",
             Prop::PatternSoft => "Softness",
+            Prop::PosZ => "Position Z",
+            Prop::Tilt => "Tilt",
+            Prop::Turn => "Turn",
+            Prop::ViewAngle => "View angle",
+            Prop::Distance => "Distance",
+            Prop::Intensity => "Intensity",
+            Prop::Reach => "Reach",
+            Prop::Cone => "Cone",
+            Prop::ConeSoft => "Cone softness",
             Prop::Ramp => "Speed ramp",
         }
     }
@@ -316,6 +380,15 @@ impl Prop {
             Prop::PatternAngle => (-36_000.0, 36_000.0),
             Prop::PatternShift => (-10_000.0, 10_000.0),
             Prop::PatternSoft => (0.0, 100.0),
+            Prop::PosZ => (-1_000_000.0, 1_000_000.0),
+            Prop::Tilt => (-36_000.0, 36_000.0),
+            Prop::Turn => (-36_000.0, 36_000.0),
+            Prop::ViewAngle => (0.0, 150.0),
+            Prop::Distance => (1.0, 10_000.0),
+            Prop::Intensity => (0.0, 1000.0),
+            Prop::Reach => (0.0, 1_000_000.0),
+            Prop::Cone => (1.0, 175.0),
+            Prop::ConeSoft => (0.0, 100.0),
             Prop::Ramp => (10.0, 1000.0),
         }
     }
@@ -359,6 +432,24 @@ pub struct ClipParams {
     pub pattern_shift: Param,
     #[serde(skip_serializing_if = "Param::is_unramped")]
     pub pattern_soft: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub pos_z: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub tilt: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub turn: Param,
+    #[serde(skip_serializing_if = "Param::is_forty")]
+    pub view_angle: Param,
+    #[serde(skip_serializing_if = "Param::is_unramped")]
+    pub distance: Param,
+    #[serde(skip_serializing_if = "Param::is_unramped")]
+    pub intensity: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub reach: Param,
+    #[serde(skip_serializing_if = "Param::is_sixty")]
+    pub cone: Param,
+    #[serde(skip_serializing_if = "Param::is_thirty")]
+    pub cone_soft: Param,
     #[serde(skip_serializing_if = "Param::is_unramped")]
     pub ramp: Param,
     /// Keyframes of a freeform mask's shape, sorted by frame (see `crate::shape_at`).
@@ -395,6 +486,15 @@ impl Default for ClipParams {
             pattern_angle: Param::constant(0.0),
             pattern_shift: Param::constant(0.0),
             pattern_soft: Param::constant(100.0),
+            pos_z: Param::constant(0.0),
+            tilt: Param::constant(0.0),
+            turn: Param::constant(0.0),
+            view_angle: Param::constant(40.0),
+            distance: Param::constant(100.0),
+            intensity: Param::constant(100.0),
+            reach: Param::constant(0.0),
+            cone: Param::constant(60.0),
+            cone_soft: Param::constant(30.0),
             ramp: Param::constant(100.0),
             shape: Vec::new(),
             pin: Vec::new(),
@@ -427,6 +527,15 @@ impl ClipParams {
             Prop::PatternAngle => &self.pattern_angle,
             Prop::PatternShift => &self.pattern_shift,
             Prop::PatternSoft => &self.pattern_soft,
+            Prop::PosZ => &self.pos_z,
+            Prop::Tilt => &self.tilt,
+            Prop::Turn => &self.turn,
+            Prop::ViewAngle => &self.view_angle,
+            Prop::Distance => &self.distance,
+            Prop::Intensity => &self.intensity,
+            Prop::Reach => &self.reach,
+            Prop::Cone => &self.cone,
+            Prop::ConeSoft => &self.cone_soft,
             Prop::Ramp => &self.ramp,
         }
     }
@@ -461,6 +570,15 @@ impl ClipParams {
             Prop::PatternAngle => &mut self.pattern_angle,
             Prop::PatternShift => &mut self.pattern_shift,
             Prop::PatternSoft => &mut self.pattern_soft,
+            Prop::PosZ => &mut self.pos_z,
+            Prop::Tilt => &mut self.tilt,
+            Prop::Turn => &mut self.turn,
+            Prop::ViewAngle => &mut self.view_angle,
+            Prop::Distance => &mut self.distance,
+            Prop::Intensity => &mut self.intensity,
+            Prop::Reach => &mut self.reach,
+            Prop::Cone => &mut self.cone,
+            Prop::ConeSoft => &mut self.cone_soft,
             Prop::Ramp => &mut self.ramp,
         }
     }
@@ -471,12 +589,7 @@ impl ClipParams {
 
     /// Every parameter, video and audio.
     pub fn all(&self) -> impl Iterator<Item = &Param> {
-        Prop::VIDEO
-            .into_iter()
-            .chain([Prop::Volume, Prop::Ramp])
-            .chain(Prop::MASK)
-            .chain(Prop::PATTERN)
-            .map(|p| self.get(p))
+        Prop::all().map(|p| self.get(p))
     }
 }
 

@@ -59,6 +59,12 @@ pub struct LayerProps {
     pub matte: Option<Matte>,
     /// Colour label, an index into the app's palette.
     pub label: u8,
+    /// In space: it has a depth, turns every way and is seen through the camera. Cameras and lights always are.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub space: bool,
+    /// Which light it is (unused by other clips).
+    #[serde(skip_serializing_if = "crate::LightKind::is_default")]
+    pub light: crate::LightKind,
 }
 
 impl LayerProps {
@@ -239,6 +245,23 @@ impl Sequence {
         let c = self.clip(clip).ok_or(EditError::ClipNotFound)?;
         if c.layer.parent == parent {
             return Err(EditError::NoOp);
+        }
+        if c.layer.space {
+            let to = parent.and_then(|p| self.clip(p));
+            let values = self
+                .pose_values(c, to, frame)
+                .ok_or_else(|| EditError::Invalid("that layer is scaled to nothing".into()))?;
+            let keep = Prop::TRANSFORM_3D.iter().all(|p| c.params.get(*p).is_still());
+            let (t, i) = self.find_clip(clip).ok_or(EditError::ClipNotFound)?;
+            let c = &mut self.tracks[t].clips[i];
+            c.layer.parent = parent;
+            if keep {
+                for (prop, v) in Prop::TRANSFORM_3D.into_iter().zip(values) {
+                    let (lo, hi) = prop.range();
+                    c.params.get_mut(prop).value = v.clamp(lo, hi);
+                }
+            }
+            return Ok(());
         }
         let world = self.placement(c, frame);
         let local = match parent.and_then(|p| self.clip(p)) {
@@ -473,6 +496,8 @@ mod tests {
     fn copies_keep_relations_among_themselves_only() {
         let (a, b, new_a) = (ClipId::new(), ClipId::new(), ClipId::new());
         let props = LayerProps {
+            space: true,
+            light: crate::LightKind::Sun,
             parent: Some(a),
             matte: Some(Matte {
                 layer: b,

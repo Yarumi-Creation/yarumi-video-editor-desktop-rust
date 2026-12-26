@@ -574,6 +574,10 @@ impl App {
         let (c, t, base) = (c.clone(), t.clone(), self.base(c));
         let frame = self.playhead;
         let source = (&c, &t, base);
+        let flat = "tracks work in the plane of the picture; switch the layer to 2D first";
+        if c.layer.space && what != "unpin" {
+            return Err(flat.into());
+        }
         let targets = self.track_targets();
         let target = targets.get(self.track.target).copied().flatten();
         let moving = matches!(what, "follow" | "follow-all");
@@ -592,6 +596,9 @@ impl App {
         let mut on = self.clip(id).ok_or("the layer is gone")?.clone();
         if moving && id == c.id {
             return Err("a layer cannot follow itself; Hold steady moves it against its own movement".into());
+        }
+        if on.layer.space && !matches!(what, "pin" | "unpin") {
+            return Err(flat.into());
         }
         let has_pin = !on.params.pin.is_empty();
         if moving && has_pin {
@@ -641,6 +648,9 @@ impl App {
 
     fn hold_steady(&mut self) -> Result<(), String> {
         let (c, _, t) = self.shown_track().ok_or("Add a point or a region first")?;
+        if c.layer.space {
+            return Err("tracks work in the plane of the picture; switch the layer to 2D first".into());
+        }
         let seq = self.seq();
         let how = Steady {
             smooth: (self.track.seconds * seq.rate.to_f64()).round() as i64,

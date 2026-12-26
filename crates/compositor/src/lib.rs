@@ -10,6 +10,7 @@ mod lut;
 mod pattern;
 mod pool;
 pub mod shader;
+pub mod space;
 mod text;
 
 pub use gpu::GpuCompositor;
@@ -274,6 +275,9 @@ pub struct Layer {
     /// Corner pin: takes a place on the canvas (0..1 each way) to one in the picture, in place of `xform`'s
     /// position, scale and rotation (see `pinned`).
     pub pin: Option<[f32; 9]>,
+    /// Layers in space: how far away the middle is, and the lights on it.
+    pub depth: Option<f32>,
+    pub lit: Option<space::Lit>,
     /// The clip's shape mask, in the layer's own frame.
     pub mask: Option<yarumi_timeline::Mask>,
     /// Further masks, applied to it in order.
@@ -300,6 +304,8 @@ impl Layer {
             curves: None,
             wipe: None,
             pin: None,
+            depth: None,
+            lit: None,
             mask: None,
             more_masks: Vec::new(),
             filters: Vec::new(),
@@ -323,6 +329,8 @@ impl Layer {
             curves: None,
             wipe: None,
             pin: None,
+            depth: None,
+            lit: None,
             mask: None,
             more_masks: Vec::new(),
             filters: Vec::new(),
@@ -405,7 +413,9 @@ fn plan_at(project: &Project, seq: &Sequence, frame: i64, depth: u32, angle: Opt
         .enumerate()
         .filter(|(i, t)| angle.map_or(shown(t), |a| *i == a as usize))
         .flat_map(|(_, t)| track_layers(project, seq, frame, t, depth, &|c| !seq.is_matte(c.id)));
-    background.into_iter().chain(layers).collect()
+    let mut layers: Vec<Layer> = background.into_iter().chain(layers).collect();
+    space::sort_by_depth(&mut layers);
+    layers
 }
 
 /// The clips of a track that `keep` lets through, at `frame`, with its transition.
@@ -481,7 +491,9 @@ fn node_layers(
                     below
                 } else {
                     let source = nested(at.seq, below);
-                    dressed(at.seq, at.frame, c, 1.0, source).into_iter().collect()
+                    dressed(at.project, at.seq, at.frame, c, 1.0, source)
+                        .into_iter()
+                        .collect()
                 };
             }
             let only_cuts = at.seq.only_cuts(t);
@@ -552,6 +564,7 @@ fn matted(project: &Project, seq: &Sequence, frame: i64, c: &yarumi_timeline::Cl
     };
     Layer {
         blend: fill.blend,
+        depth: fill.depth,
         source: Source::Matted {
             fill: Box::new(normal(fill)),
             matte: matte.flatten().map(|l| Box::new(normal(l))),
@@ -628,7 +641,7 @@ fn clip_layer(
             })
         }
         Some(AssetSource::Adjustment {}) => Source::Adjustment,
-        Some(AssetSource::Null {}) => return None,
+        Some(AssetSource::Null {} | AssetSource::Camera {} | AssetSource::Light {}) => return None,
         Some(AssetSource::Sequence { id }) => match project.sequence(*id) {
             Some(inner) if depth < MAX_NEST_DEPTH => Source::Nested {
                 layers: plan_at(
@@ -645,7 +658,7 @@ fn clip_layer(
         },
         None => Source::Missing,
     };
-    dressed(seq, frame, c, fade, source)
+    dressed(project, seq, frame, c, fade, source)
 }
 
 fn clip_grade(seq: &Sequence, c: &yarumi_timeline::Clip, frame: i64) -> Grade {
@@ -672,7 +685,14 @@ pub fn pinned(corners: [[f32; 2]; 4]) -> Option<[f32; 9]> {
 }
 
 /// `source` with the transform and effects of clip `c`; `None` when that draws nothing.
-fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, source: Source) -> Option<Layer> {
+fn dressed(
+    project: &Project,
+    seq: &Sequence,
+    frame: i64,
+    c: &yarumi_timeline::Clip,
+    fade: f64,
+    source: Source,
+) -> Option<Layer> {
     let p = |prop| seq.param(c, prop, frame) as f32;
     let mut xform = clip_xform(seq, c, frame);
     xform.opacity *= fade as f32;
@@ -689,6 +709,15 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
     let pin = match seq.pin_at(c, frame).filter(|_| !adjustment) {
         Some(corners) => Some(pinned(corners)?),
         None => None,
+    };
+    let in_space = c.layer.space && pin.is_none() && !adjustment;
+    let placed = match in_space {
+        true => Some(space::place(project, seq, c, frame)?),
+        false => None,
+    };
+    let (pin, depth, lit) = match placed {
+        Some(p) => (Some(p.pin), Some(p.depth), p.lit),
+        None => (pin, None, None),
     };
     // Pinned, the picture fills the frame before it is bent.
     let xform = if pin.is_some() {
@@ -753,6 +782,8 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
         curves,
         wipe: None,
         pin,
+        depth,
+        lit,
         mask,
         more_masks: masks.collect(),
         filters,
@@ -1109,9 +1140,11 @@ fn draw(canvas: &mut [u8], w: u32, h: u32, layer: &Layer, base: (f32, f32), img:
                 .zip(axis)
                 .map_or(1.0, |(wp, ax)| wp.coverage(ax, px as f32 + 0.5, py as f32 + 0.5));
             let cov = cov * masks_coverage(layer, u, v, (bw, bh));
+            let light = layer.lit.as_ref().map_or([1.0; 3], |l| l.at(u, v));
+            let rgb = |i: usize| (c[i] as f32 * light[i]).round().min(255.0) as u8;
             let a = (c[3] as f32 * x.opacity * cov).round() as u8;
             let d = ((py * w + px) * 4) as usize;
-            blend_over(&mut canvas[d..d + 4], [c[0], c[1], c[2], a], mode);
+            blend_over(&mut canvas[d..d + 4], [rgb(0), rgb(1), rgb(2), a], mode);
         }
     }
 }
@@ -1571,6 +1604,76 @@ mod tests {
         ed.execute(right).unwrap();
         let c = shot(&ed);
         assert_eq!((px(&c, 4, 1, 1), px(&c, 4, 3, 1)), ([0, 0, 0, 255], [200, 0, 0, 255]));
+    }
+
+    #[test]
+    fn layers_in_space_are_seen_through_the_camera_and_lit() {
+        let (mut p, mut ed, ids) = comp(&[
+            ([200, 0, 0, 255], 100.0),
+            ([0, 200, 0, 255], 100.0),
+            ([0, 0, 0, 255], 100.0),
+            ([255, 255, 255, 255], 100.0),
+        ]);
+        (p.assets[2].source, p.assets[3].source) = (AssetSource::Camera {}, AssetSource::Light {});
+        let shot = |p: &Project, ed: &Editor| {
+            let (c, errors) = render(&plan(p, ed.sequence(), 0), &mut Failing, 4, 4);
+            assert!(errors.is_empty());
+            [px(&c, 4, 1, 1), px(&c, 4, 0, 0)]
+        };
+        let (red, green, none) = ([200, 0, 0, 255], [0, 200, 0, 255], [0, 0, 0, 255]);
+        let set = |ed: &mut Editor, i: usize, prop, value| {
+            let clip = ids[i];
+            ed.execute(EditCommand::SetParam {
+                clip,
+                prop,
+                frame: 0,
+                value,
+            })
+            .unwrap();
+        };
+        // The camera and the light do nothing to flat layers.
+        assert_eq!(shot(&p, &ed), [green, green]);
+        for clip in ids.clone() {
+            ed.execute(EditCommand::SetSpace { clip, on: true }).unwrap();
+        }
+        let kind = yarumi_timeline::LightKind::Ambient;
+        ed.execute(EditCommand::SetLight { clip: ids[3], kind }).unwrap();
+        assert_eq!(shot(&p, &ed), [green, green]);
+        // Twice as far away, green is half as large and behind red, though above it in the stack.
+        let far = 2.0 / 20f64.to_radians().tan();
+        set(&mut ed, 1, Prop::PosZ, far);
+        assert_eq!(shot(&p, &ed), [red, red]);
+        set(&mut ed, 0, Prop::Opacity, 0.0);
+        assert_eq!(shot(&p, &ed), [green, none]);
+        // From half as far, the camera sees it larger; from behind, it is mirrored but there.
+        set(&mut ed, 2, Prop::PosZ, far);
+        assert_eq!(shot(&p, &ed), [green, green]);
+        set(&mut ed, 2, Prop::Turn, 180.0);
+        assert_eq!(shot(&p, &ed), [green, green]);
+        // Half the light, half as bright.
+        set(&mut ed, 3, Prop::Intensity, 50.0);
+        assert_eq!(shot(&p, &ed)[0], [0, 100, 0, 255]);
+        // Following a layer in space keeps the place, and goes along afterwards.
+        let c = |ed: &Editor, i: usize| ed.sequence().clip(ids[i]).unwrap().clone();
+        set(&mut ed, 0, Prop::Turn, 40.0);
+        set(&mut ed, 0, Prop::PosX, 7.0);
+        let before = ed.sequence().pose(&c(&ed, 1), 0);
+        let parent = Some(ids[0]);
+        ed.execute(EditCommand::SetParent {
+            clip: ids[1],
+            parent,
+            frame: 0,
+        })
+        .unwrap();
+        let near = |a: yarumi_timeline::Pose, b: yarumi_timeline::Pose| {
+            a.0.iter()
+                .flatten()
+                .zip(b.0.iter().flatten())
+                .all(|(a, b)| (a - b).abs() < 1e-9)
+        };
+        assert!(near(before, ed.sequence().pose(&c(&ed, 1), 0)));
+        set(&mut ed, 0, Prop::PosY, 3.0);
+        assert!((ed.sequence().pose(&c(&ed, 1), 0).at()[1] - before.at()[1] - 3.0).abs() < 1e-9);
     }
 
     struct Failing;
@@ -2245,6 +2348,8 @@ mod tests {
             curves: None,
             wipe: None,
             pin: None,
+            depth: None,
+            lit: None,
             mask: None,
             more_masks: Vec::new(),
             filters: Vec::new(),
@@ -2303,6 +2408,8 @@ mod tests {
             curves: None,
             wipe: None,
             pin: None,
+            depth: None,
+            lit: None,
             mask: None,
             more_masks: Vec::new(),
             filters: Vec::new(),

@@ -115,7 +115,7 @@ pub const VARIABLES: [(&str, &str); 9] = [
 ];
 
 /// Names of the parameters after `this.`, `parent.` and `layer("name").`.
-pub const PROPS: [(&str, Prop); 22] = [
+pub const PROPS: [(&str, Prop); 31] = [
     ("x", Prop::PosX),
     ("y", Prop::PosY),
     ("scale", Prop::Scale),
@@ -138,6 +138,15 @@ pub const PROPS: [(&str, Prop); 22] = [
     ("pattern_angle", Prop::PatternAngle),
     ("pattern_shift", Prop::PatternShift),
     ("pattern_soft", Prop::PatternSoft),
+    ("z", Prop::PosZ),
+    ("tilt", Prop::Tilt),
+    ("turn", Prop::Turn),
+    ("view_angle", Prop::ViewAngle),
+    ("distance", Prop::Distance),
+    ("intensity", Prop::Intensity),
+    ("reach", Prop::Reach),
+    ("cone", Prop::Cone),
+    ("cone_soft", Prop::ConeSoft),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -694,7 +703,7 @@ mod tests {
             "foo",
             "foo(1)",
             "clamp(1)",
-            "this.z",
+            "this.q",
             "layer(\"A).x",
             "1..2",
             "ü",

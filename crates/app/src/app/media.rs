@@ -101,6 +101,18 @@ impl App {
                         String::new(),
                         false,
                     ),
+                    AssetSource::Camera {} => (
+                        "Camera".into(),
+                        "Draws nothing; 3D layers are seen through it".into(),
+                        String::new(),
+                        false,
+                    ),
+                    AssetSource::Light {} => (
+                        "Light".into(),
+                        "Draws nothing; it lights the 3D layers".into(),
+                        String::new(),
+                        false,
+                    ),
                     AssetSource::Null {} => (
                         "Null object".into(),
                         "Draws nothing; other layers can follow it".into(),

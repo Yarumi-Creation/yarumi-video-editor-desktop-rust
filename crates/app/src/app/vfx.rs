@@ -116,15 +116,20 @@ impl App {
             Some(AssetSource::Adjustment {}) => "Adjustment",
             Some(AssetSource::Null {}) => "Null",
             Some(AssetSource::Pattern {}) => "Pattern",
+            Some(AssetSource::Camera {}) => "Camera",
+            Some(AssetSource::Light {}) => "Light",
             Some(AssetSource::Sequence { .. }) => "Comp",
             None => "Missing",
         }
     }
 
-    /// Null and adjustment layers have none.
+    /// Null and adjustment layers, cameras and lights have none.
     fn has_picture(&self, asset: AssetId) -> bool {
         let a = self.project.asset(asset);
-        a.is_some_and(|a| !matches!(a.source, AssetSource::Adjustment {} | AssetSource::Null {}))
+        a.is_some_and(|a| {
+            use AssetSource::{Adjustment, Camera, Light, Null};
+            !matches!(a.source, Adjustment {} | Null {} | Camera {} | Light {})
+        })
     }
 
     pub(super) fn refresh_vfx(&self, ui: &MainWindow) {
@@ -180,6 +185,8 @@ impl App {
                 label: Color::from_rgb_u8(r, g, b),
                 audio,
                 picture: !audio && self.has_picture(clip.asset),
+                space: clip.layer.space,
+                flat: audio || self.is_fixed_kind(clip),
                 hidden: if audio { track.muted } else { track.hidden },
                 solo: track.solo,
                 locked: track.locked,
@@ -276,8 +283,9 @@ impl App {
         };
         let taken = |n: &str| self.seq().tracks.iter().any(|t| t.name == n);
         let label = (1..).map(|n| format!("{name} {n}")).find(|n| !taken(n));
-        let asset = self.generated_asset(source, name);
+        let asset = self.generated_asset(source.clone(), name);
         let mut clip = Clip::new(asset, name, 0, comp.duration, None);
+        super::scene::stand(&source, &mut clip, (self.seq().width, self.seq().height));
         // The next label colour, so layers are easy to tell apart.
         clip.layer.label = (self.seq().tracks.len() % LABELS.len()) as u8;
         setup(&mut clip);
@@ -310,6 +318,7 @@ impl App {
                 c.source_len = None;
             }
             c.layer.label = (self.seq().tracks.len() % LABELS.len()) as u8;
+            super::scene::stand(&asset.source, &mut c, (self.seq().width, self.seq().height));
             if matches!(asset.source, AssetSource::Title {}) {
                 c.text = "Your title".into();
             }
@@ -393,6 +402,10 @@ impl App {
         let track = &self.seq().tracks[t];
         let clip = &track.clips[c];
         let audio = track.kind == TrackKind::Audio;
+        if what == "space" {
+            let id = clip.id;
+            return self.toggle_space(id);
+        }
         let cmd = match what {
             "label" => EditCommand::SetLabel {
                 clip: clip.id,

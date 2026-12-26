@@ -48,6 +48,12 @@ export global ParamsUi {
     in property <bool> has-text;
     in property <string> text;
     callback set-text(string);
+    // The selection is a solid or a light; its colour as #RRGGBB, and which light (-1 for a solid).
+    in property <bool> has-fill;
+    in property <string> fill;
+    in property <int> light-kind: -1;
+    callback set-fill(string);
+    callback set-light(int);
     // The selection is a pattern clip (gradient, shapes or noise); colours as #RRGGBB.
     in property <bool> has-pattern;
     in property <[string]> pattern-kinds;
@@ -509,6 +515,25 @@ export component ParamsPanel inherits VerticalLayout {
         }
     }
     SettingsBox { done => { root.done(); } }
+    if ParamsUi.has-fill: VerticalLayout {
+        spacing: 4px;
+        padding-bottom: 4px;
+        if ParamsUi.light-kind >= 0: HorizontalLayout {
+            spacing: 4px;
+            for name[i] in ["Ambient", "Point", "Sun", "Spot"]: Chip {
+                horizontal-stretch: 1;
+                height: 20px;
+                text: name;
+                on: ParamsUi.light-kind == i;
+                clicked => { ParamsUi.set-light(i); root.done(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Text { text: "Colour"; width: 60px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Field { horizontal-stretch: 1; value: ParamsUi.fill; label: "Colour as #RRGGBB"; accepted(t) => { ParamsUi.set-fill(t); } done => { root.done(); } }
+        }
+    }
     if ParamsUi.has-pattern: VerticalLayout {
         spacing: 4px;
         padding-bottom: 4px;

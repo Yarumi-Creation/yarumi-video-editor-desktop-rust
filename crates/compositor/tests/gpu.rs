@@ -92,6 +92,8 @@ fn gpu_matches_cpu_reference() {
             }),
             wipe: None,
             pin: None,
+            depth: None,
+            lit: None,
             mask: None,
             more_masks: Vec::new(),
             filters: Vec::new(),
@@ -116,11 +118,41 @@ fn gpu_matches_cpu_reference() {
             curves: None,
             wipe: None,
             pin: None,
+            depth: None,
+            lit: None,
             mask: None,
             more_masks: Vec::new(),
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: Default::default(),
+        },
+        // Turned in space, with one light of each kind.
+        {
+            use yarumi_compositor::space::{Camera, Light, Lit};
+            use yarumi_timeline::{LightKind, Pose};
+            let (w, h) = (640u32, 360u32);
+            let pose = Pose::new([-60.0, 40.0, 80.0], [35.0, -50.0, 10.0], 0.7);
+            let camera = Camera::new(Pose::new([0.0; 3], [5.0, 8.0, 0.0], 1.0), 60.0, 1.0, (w, h));
+            let (bw, bh) = (w as f64, h as f64);
+            let light = |kind| Light {
+                kind,
+                at: [-150.0, -60.0, -200.0],
+                to: [0.45, 0.2, 0.87],
+                colour: [0.5, 0.3, 0.4],
+                reach: 700.0,
+                cone: (0.99, 0.9),
+            };
+            Layer {
+                pin: camera.pin(&pose, (w as f32, h as f32)).map(|p| p.0),
+                lit: Some(Lit {
+                    corner: pose.apply([-bw / 2.0, -bh / 2.0, 0.0]).map(|v| v as f32),
+                    across: pose.axis(0).map(|v| (v * bw) as f32),
+                    down: pose.axis(1).map(|v| (v * bh) as f32),
+                    normal: pose.axis(2).map(|v| (v / -0.7) as f32),
+                    lights: LightKind::ALL.map(light).to_vec(),
+                }),
+                ..Layer::matte([255, 220, 160, 255])
+            }
         },
         // Bent into a corner, partly outside, with a mask in its own frame.
         Layer {
@@ -238,6 +270,8 @@ fn gpu_matches_cpu_reference() {
             curves: None,
             wipe: None,
             pin: None,
+            depth: None,
+            lit: None,
             mask: None,
             more_masks: Vec::new(),
             filters: Vec::new(),

@@ -6,6 +6,7 @@ import { NodeEditor, NodesUi } from "nodes.slint";
 import { ShaderEditor } from "shader.slint";
 import { ControlsEditor } from "template.slint";
 import { TrackPanel, TrackUi } from "track.slint";
+import { SpacePanel, SpaceUi } from "space.slint";
 
 // VFX Studio workspace (compositions and their layers); driven from Rust (crates/app/src/app/vfx.rs).
 export struct SequenceRow {
@@ -22,6 +23,9 @@ export struct LayerRow {
     audio: bool,
     // Can have a matte: null, adjustment and sound layers cannot.
     picture: bool,
+    // In space, and whether that cannot be changed.
+    space: bool,
+    flat: bool,
     hidden: bool,
     solo: bool,
     locked: bool,
@@ -70,7 +74,7 @@ export global VfxUi {
     callback action(string);
     callback add-asset(int);
     callback select(int);
-    // "hidden", "solo", "locked", "label", "matte-mode"
+    // "hidden", "solo", "locked", "label", "matte-mode", "space"
     callback toggle(int, string);
     callback rename-layer(int, string);
     callback list-choices(int, bool);
@@ -298,12 +302,12 @@ component LayerBar inherits Rectangle {
 export component LayersPanel inherits Panel {
     callback done;
     property <length> row-h: 24px;
-    property <length> list-w: 640px;
-    // Shown in place of the layers: "Graph", "Nodes", "Formula", "Effects", "Controls", "Track" or "".
+    property <length> list-w: 672px;
+    // Shown in place of the layers: "Graph", "Nodes", "Formula", "Effects", "Controls", "Track", "3D" or "".
     property <string> tool;
     // Counts requests to show the whole graph.
     property <int> fits;
-    init => { TrackUi.open = false; }
+    init => { TrackUi.open = false; SpaceUi.open = false; }
     VerticalLayout {
         PanelHeader {
             title: root.tool == "" ? "LAYERS — top layer first" : root.tool.to-uppercase();
@@ -313,7 +317,7 @@ export component LayersPanel inherits Panel {
                 padding: 2px;
                 alignment: start;
                 spacing: 4px;
-                for name in ["Graph", "Nodes", "Formula", "Effects", "Controls", "Track"]: Chip {
+                for name in ["Graph", "Nodes", "Formula", "Effects", "Controls", "Track", "3D"]: Chip {
                     height: 20px;
                     text: name;
                     on: root.tool == name;
@@ -321,6 +325,8 @@ export component LayersPanel inherits Panel {
                         root.tool = root.tool == name ? "" : name;
                         TrackUi.open = root.tool == "Track";
                         TrackUi.opened();
+                        SpaceUi.open = root.tool == "3D";
+                        SpaceUi.opened();
                         root.done();
                     }
                 }
@@ -394,6 +400,10 @@ export component LayersPanel inherits Panel {
             vertical-stretch: 1;
             done => { root.done(); }
         }
+        if VfxUi.is-comp && root.tool == "3D": SpacePanel {
+            vertical-stretch: 1;
+            done => { root.done(); }
+        }
         if VfxUi.is-comp && root.tool == "Effects": ShaderEditor {
             vertical-stretch: 1;
             done => { root.done(); }
@@ -408,7 +418,7 @@ export component LayersPanel inherits Panel {
                 width: root.list-w;
                 padding-left: 90px;
                 spacing: 6px;
-                Heading { width: 200px; text: "NAME"; vertical-alignment: center; }
+                Heading { width: 232px; text: "NAME"; vertical-alignment: center; }
                 Heading { width: 110px; text: "PARENT"; vertical-alignment: center; }
                 Heading { text: "TRACK MATTE"; vertical-alignment: center; }
             }
@@ -460,6 +470,10 @@ export component LayersPanel inherits Panel {
                         Toggle { icon: Icons.lock; on: l.locked; tip: "Lock this layer"; toggled => { VfxUi.toggle(i, "locked"); root.done(); } }
                         Field { width: 130px; height: 18px; value: l.name; label: "Layer name"; accepted(t) => { VfxUi.rename-layer(i, t); } done => { root.done(); } }
                         Text { width: 66px; text: l.kind; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; }
+                        Rectangle {
+                            width: 28px;
+                            if !l.flat: Chip { width: 28px; height: 18px; text: "3D"; on: l.space; clicked => { VfxUi.toggle(i, "space"); root.done(); } }
+                        }
                         if !l.audio: LayerPicker { width: 112px; index: i; value: l.parent; tip: "Parent: this layer moves, turns and scales with it"; done => { root.done(); } }
                         if l.picture: LayerPicker { width: 112px; index: i; matte: true; value: l.matte; tip: "Track matte: this layer is seen only where the matte layer allows"; done => { root.done(); } }
                         if l.picture: Rectangle {

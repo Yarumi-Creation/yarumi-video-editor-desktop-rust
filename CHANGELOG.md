@@ -35,6 +35,10 @@
   as a table.
 - A clip can have up to 8 masks, each with its own shape and keyframes, that add to, subtract from or intersect with
   the ones before (Color workspace).
+- 3D layers in the VFX Studio: any picture layer can stand in space, with depth and turns, be seen through a camera (its
+  view angle, distance and turns take keyframes) and be lit by ambient, point, sun and spot lights. A 3D panel shows the
+  scene from the front, above and the side to move things in; dragging in the viewer turns the camera.
+- Solids have their colour in the Inspector.
 - Fixed: template settings for a mask's place, size or feather had no effect.
 - Keys can also take out the dark or the bright parts, grow, shrink and soften the edge, and show the matte.
 - Fixed: jumping to one of the last frames before a keyframe could show the keyframe instead, in videos with open GOPs

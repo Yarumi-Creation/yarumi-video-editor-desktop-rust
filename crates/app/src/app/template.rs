@@ -289,7 +289,7 @@ fn fields(c: &Clip, source: &AssetSource) -> Vec<Field> {
             Field::TextSize,
             Field::Align,
         ],
-        AssetSource::ColorMatte { .. } => vec![Field::Fill],
+        AssetSource::ColorMatte { .. } | AssetSource::Light {} => vec![Field::Fill],
         AssetSource::Pattern {} => vec![Field::PatternFrom, Field::PatternTo, Field::Media],
         AssetSource::Media { .. } => vec![Field::Media],
         _ => Vec::new(),
@@ -299,10 +299,19 @@ fn fields(c: &Clip, source: &AssetSource) -> Vec<Field> {
     let props = pattern.then_some(Prop::PATTERN).into_iter().flatten();
     let props = props.chain(Prop::VIDEO);
     let props = props.chain(c.mask.is_some().then_some(Prop::MASK).into_iter().flatten());
-    let placed_only = matches!(source, AssetSource::Null {});
+    let props = props.chain(c.layer.space.then_some(Prop::SPACE).into_iter().flatten());
+    let camera = matches!(source, AssetSource::Camera {}).then_some(Prop::CAMERA);
+    let light = matches!(source, AssetSource::Light {}).then_some(Prop::LIGHT);
+    let props = props
+        .chain(camera.into_iter().flatten())
+        .chain(light.into_iter().flatten());
+    let placed_only = matches!(
+        source,
+        AssetSource::Null {} | AssetSource::Camera {} | AssetSource::Light {}
+    );
     out.extend(
         props
-            .filter(|p| !placed_only || matches!(p, Prop::PosX | Prop::PosY | Prop::Scale | Prop::Rotation))
+            .filter(|p| !placed_only || !Prop::VIDEO.contains(p) || Prop::TRANSFORM_3D.contains(p))
             .map(Field::Param),
     );
     for (i, e) in c.effects.iter().enumerate() {

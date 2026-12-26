@@ -218,8 +218,11 @@ impl App {
             .clip(id)
             .and_then(|c| self.project.asset(c.asset))
             .is_some_and(|a| {
-                use yarumi_project::AssetSource::{Adjustment, ColorMatte, Null};
-                matches!(a.source, Adjustment {} | Null {} | ColorMatte { .. })
+                use yarumi_project::AssetSource::{Adjustment, Camera, ColorMatte, Light, Null};
+                matches!(
+                    a.source,
+                    Adjustment {} | Null {} | Camera {} | Light {} | ColorMatte { .. }
+                )
             });
         if bare && effects.first().is_some_and(|e| e.shader.is_empty()) {
             return self.status(

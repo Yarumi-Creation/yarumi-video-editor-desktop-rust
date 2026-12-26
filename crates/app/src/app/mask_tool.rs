@@ -7,9 +7,9 @@
 use super::App;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
-use yarumi_compositor::{Xform, canvas_to_layer, fit, layer_to_canvas};
+use yarumi_compositor::space::{base_size, inverse_map, place};
+use yarumi_compositor::{Xform, canvas_to_layer, layer_to_canvas};
 use yarumi_core::ClipId;
-use yarumi_project::AssetSource;
 use yarumi_timeline::{EditCommand, Mask, MaskShape, Outline, Prop, TrackKind};
 use yarumi_ui::{MainWindow, MaskOverlay};
 
@@ -89,15 +89,31 @@ pub(super) struct Placement {
     pub(super) w: u32,
     pub(super) h: u32,
     mask: Option<Mask>,
+    /// Pinned or in space: from the canvas to the picture and back, in place of `x`.
+    bent: Option<([f64; 9], [f64; 9])>,
+}
+
+/// (x, y) through a map between planes; `None` behind the viewer.
+fn through(m: &[f64; 9], (x, y): (f32, f32)) -> Option<(f32, f32)> {
+    let r = |i: usize| m[i] * x as f64 + m[i + 1] * y as f64 + m[i + 2];
+    let s = r(6);
+    (s > 1e-9).then(|| ((r(0) / s) as f32, (r(3) / s) as f32))
 }
 
 impl Placement {
     pub(super) fn to_canvas(&self, (u, v): (f32, f32)) -> (f32, f32) {
+        if let Some((_, back)) = &self.bent {
+            // Behind the viewer it is nowhere on the canvas.
+            return through(back, (u, v)).unwrap_or((-1e3, -1e3));
+        }
         let (px, py) = layer_to_canvas(&self.x, self.base, self.w, self.h, (u, v));
         (px / self.w as f32, py / self.h as f32)
     }
 
     pub(super) fn to_layer(&self, (fx, fy): (f32, f32)) -> Option<(f32, f32)> {
+        if let Some((map, _)) = &self.bent {
+            return through(map, (fx, fy));
+        }
         canvas_to_layer(
             &self.x,
             self.base,
@@ -163,25 +179,23 @@ impl App {
         let c = self.selection.iter().find_map(|id| {
             let (t, i) = seq.find_clip(*id)?;
             let c = &seq.tracks[t].clips[i];
-            // A pinned picture is bent, which the handles do not follow.
-            let plain = seq.tracks[t].kind == TrackKind::Video && c.params.pin.is_empty();
-            (plain && c.contains(frame)).then_some(c)
+            (seq.tracks[t].kind == TrackKind::Video && c.contains(frame)).then_some(c)
         })?;
         Some(self.placed(c, frame))
     }
 
-    /// `c` placed as the compositor draws it, corner pins aside.
+    /// `c` placed as the compositor draws it.
     pub(super) fn placed(&self, c: &yarumi_timeline::Clip, frame: i64) -> Placement {
         let seq = self.seq();
         let (w, h) = (seq.width.max(1), seq.height.max(1));
         let x = yarumi_compositor::clip_xform(seq, c, frame);
-        // Same fitted size as the compositor: media and nested sequences keep their aspect, the rest fill.
-        let base = match self.project.asset(c.asset).map(|a| &a.source) {
-            Some(AssetSource::Media { info, .. }) => info.video.as_ref().map(|v| fit(v.width, v.height, w, h)),
-            Some(AssetSource::Sequence { id }) => self.project.sequence(*id).map(|s| fit(s.width, s.height, w, h)),
-            _ => None,
-        }
-        .unwrap_or((w as f32, h as f32));
+        let base = base_size(&self.project, seq, c);
+        let map = match seq.pin_at(c, frame) {
+            Some(corners) => yarumi_compositor::pinned(corners),
+            None if c.layer.space => place(&self.project, seq, c, frame).map(|p| p.pin),
+            None => None,
+        };
+        let map = map.map(|m| m.map(f64::from));
         Placement {
             clip: c.id,
             x,
@@ -189,6 +203,7 @@ impl App {
             w,
             h,
             mask: seq.mask_at(c, frame),
+            bent: map.and_then(|m| Some((m, inverse_map(&m)?))),
         }
     }
 

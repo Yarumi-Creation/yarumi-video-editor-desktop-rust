@@ -967,12 +967,7 @@ impl Clip {
             }
             keys.dedup_by_key(|k| *frame(k));
         }
-        for p in Prop::VIDEO
-            .into_iter()
-            .chain([Prop::Volume, Prop::Ramp])
-            .chain(Prop::MASK)
-            .chain(Prop::PATTERN)
-        {
+        for p in Prop::all() {
             all(&mut self.params.get_mut(p).keys, |k| &mut k.frame, &to);
         }
         all(&mut self.params.shape, |k| &mut k.frame, &to);

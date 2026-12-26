@@ -74,6 +74,20 @@ pub enum EditCommand {
         clip: ClipId,
         matte: Option<crate::Matte>,
     },
+    /// Puts a layer into space or back into the plane of the picture.
+    SetSpace {
+        clip: ClipId,
+        on: bool,
+    },
+    /// Colour of a solid or a light, in place of its asset's.
+    SetFill {
+        clip: ClipId,
+        fill: [u8; 4],
+    },
+    SetLight {
+        clip: ClipId,
+        kind: crate::LightKind,
+    },
     SetLabel {
         clip: ClipId,
         label: u8,
@@ -368,6 +382,9 @@ impl EditCommand {
             SetParent { .. } => "Parent Layer",
             SetMatte { matte: None, .. } => "Remove Matte",
             SetMatte { .. } => "Track Matte",
+            SetSpace { .. } => "3D Layer",
+            SetFill { .. } => "Colour",
+            SetLight { .. } => "Light",
             SetLabel { .. } => "Layer Label",
             RenameSequence { .. } => "Rename Sequence",
             SetSequenceSize { .. } => "Sequence Size",
@@ -605,6 +622,27 @@ impl EditCommand {
             }
             SetParent { clip, parent, frame } => seq.set_parent(*clip, *parent, *frame)?,
             SetMatte { clip, matte } => seq.set_matte(*clip, *matte)?,
+            SetSpace { clip, on } => {
+                let c = clip_mut(seq, *clip)?;
+                if c.layer.space == *on {
+                    return Err(EditError::NoOp);
+                }
+                c.layer.space = *on;
+            }
+            SetFill { clip, fill } => {
+                let c = clip_mut(seq, *clip)?;
+                if c.fill == Some(*fill) {
+                    return Err(EditError::NoOp);
+                }
+                c.fill = Some(*fill);
+            }
+            SetLight { clip, kind } => {
+                let c = clip_mut(seq, *clip)?;
+                if c.layer.light == *kind {
+                    return Err(EditError::NoOp);
+                }
+                c.layer.light = *kind;
+            }
             SetLabel { clip, label } => {
                 clip_mut(seq, *clip)?.layer.label = label % crate::LayerProps::LABELS;
             }

@@ -22,6 +22,9 @@ pub(super) fn unit(p: Prop) -> (&'static str, f32, i32) {
         Prop::PatternSize | Prop::PatternSoft => ("%", 0.25, 1),
         Prop::PatternAngle => ("°", 0.5, 1),
         Prop::PatternShift => ("×", 0.01, 2),
+        Prop::PosZ | Prop::Reach => ("px", 2.0, 0),
+        Prop::Tilt | Prop::Turn | Prop::ViewAngle | Prop::Cone => ("°", 0.5, 1),
+        Prop::Distance | Prop::Intensity | Prop::ConeSoft => ("%", 0.5, 1),
     }
 }
 
@@ -47,6 +50,16 @@ impl App {
             if self.pattern_clip(v).is_some() {
                 rows.extend(Prop::PATTERN.map(|p| (v, p)));
             }
+            use yarumi_project::AssetSource::{Camera, Light};
+            let (camera, light) = (self.is_source(v, &Camera {}), self.is_source(v, &Light {}));
+            if camera {
+                rows.extend(Prop::CAMERA.map(|p| (v, p)));
+            }
+            if light {
+                rows.extend(Prop::LIGHT.map(|p| (v, p)));
+            }
+            let unseen = camera || light;
+            let space = self.clip(v).is_some_and(|c| c.layer.space);
             // An adjustment layer always covers the whole frame.
             let placed = !self.is_adjustment(v);
             rows.extend(
@@ -54,7 +67,14 @@ impl App {
                     .into_iter()
                     .filter(|p| {
                         use Prop::{AnchorX, AnchorY, PosX, PosY, Rotation, Scale};
-                        placed || !matches!(p, PosX | PosY | Scale | Rotation | AnchorX | AnchorY)
+                        let place = matches!(p, PosX | PosY | Rotation);
+                        (!unseen || place) && (placed || !place && !matches!(p, Scale | AnchorX | AnchorY))
+                    })
+                    // Depth and the turns out of the plane go beside what they belong to.
+                    .flat_map(|p| match p {
+                        Prop::PosY if space => vec![p, Prop::PosZ],
+                        Prop::Rotation if space => vec![p, Prop::Tilt, Prop::Turn],
+                        _ => vec![p],
                     })
                     .map(|p| (v, p)),
             );
@@ -329,6 +349,7 @@ impl App {
             g.set_pattern_detail(if cells { String::new() } else { p.detail.to_string() }.into());
             g.set_pattern_seed(p.seed.to_string().into());
         }
+        self.refresh_fill(&g);
         let modes: Vec<_> = self
             .blendable()
             .iter()

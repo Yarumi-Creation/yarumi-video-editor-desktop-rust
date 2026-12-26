@@ -8,6 +8,41 @@ struct Shape {
     poly: array<vec4f, 48>, // freeform outline points in the mask box (0..1), two per vec4 (Outline::MAX_POLYGON)
 };
 
+struct Light {
+    at: vec4f,     // place, kind (0 ambient, 1 point, 2 sun, 3 spot)
+    to: vec4f,     // the way it shines, reach (0 = no end)
+    colour: vec4f,
+    cone: vec4f,   // cosines where a spot starts to fade and where it ends
+};
+
+// Same maths as space.rs::Lit::at.
+fn lit(uv: vec2f) -> vec3f {
+    let p = layer.corner.xyz + layer.across.xyz * uv.x + layer.down.xyz * uv.y;
+    let n = layer.normal.xyz;
+    var sum = vec3f(0.0);
+    for (var i = 0; i < i32(layer.corner.w); i++) {
+        let l = layer.lights[i];
+        let to_light = l.at.xyz - p;
+        let far = max(length(to_light), 1e-3);
+        let ray = to_light / far;
+        var fade = 1.0;
+        if (l.to.w > 0.0) {
+            fade = pow(max(1.0 - far / l.to.w, 0.0), 2.0);
+        }
+        var k = 1.0;
+        if (l.at.w > 2.5) {
+            let t = clamp((-dot(ray, l.to.xyz) - l.cone.y) / max(l.cone.x - l.cone.y, 1e-4), 0.0, 1.0);
+            k = max(dot(ray, n), 0.0) * fade * t * t * (3.0 - 2.0 * t);
+        } else if (l.at.w > 1.5) {
+            k = max(-dot(l.to.xyz, n), 0.0);
+        } else if (l.at.w > 0.5) {
+            k = max(dot(ray, n), 0.0) * fade;
+        }
+        sum += l.colour.rgb * k;
+    }
+    return sum;
+}
+
 struct Layer {
     center: vec2f,   // canvas pixels
     size: vec2f,     // fitted size × scale, canvas pixels
@@ -17,6 +52,11 @@ struct Layer {
     grade: vec4f,    // brightness, contrast, saturation, wipe mode (0 edge, 1 iris, 2 clock)
     wipe: vec4f,     // a, b, c, progress (same maths as Wipe::coverage)
     pin: array<vec4f, 3>, // corner pin: canvas (0..1) to picture, row by row; pin[0].w > 0 when there is one
+    corner: vec4f,   // top left corner in space, number of lights
+    across: vec4f,   // along the top edge
+    down: vec4f,     // along the left edge
+    normal: vec4f,   // out of the side seen
+    lights: array<Light, 8>, // space::MAX_LIGHTS
     masks: array<Shape, 8>, // MaskStack::MAX; the first of kind 0 ends the list
 };
 
@@ -88,7 +128,10 @@ fn shade(pos: vec4f) -> vec4f {
     let g = layer.grade;
     let v = (c.rgb - 0.5) * g.y + 0.5 + g.x;
     let l = dot(v, vec3f(0.2126, 0.7152, 0.0722));
-    let rgb = clamp(vec3f(l) + (v - vec3f(l)) * g.z, vec3f(0.0), vec3f(1.0));
+    var rgb = clamp(vec3f(l) + (v - vec3f(l)) * g.z, vec3f(0.0), vec3f(1.0));
+    if (layer.corner.w > 0.5) {
+        rgb = min(rgb * lit(uv), vec3f(1.0));
+    }
     var s: f32;
     if (g.w < 0.5) {
         s = dot(pos.xy, layer.wipe.xy) + layer.wipe.z;

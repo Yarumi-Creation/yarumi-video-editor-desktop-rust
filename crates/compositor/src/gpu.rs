@@ -4,6 +4,7 @@
 // shortcut: frames are decoded to RGBA on the CPU, uploaded and read back every frame; move YUV→RGB
 // conversion to the GPU and display the texture in Slint directly once preview uses a shared device.
 
+use crate::space::MAX_LIGHTS;
 use crate::{
     FrameSource, Layer, OFFLINE, Source, canvas_height, colour_tables, decode_box, decoded, fit, nested_size, radii,
 };
@@ -893,9 +894,25 @@ impl GpuCompositor {
             let pin: [f32; 12] = layer.pin.map_or([0.0; 12], |m| {
                 [m[0], m[1], m[2], 1.0, m[3], m[4], m[5], 0.0, m[6], m[7], m[8], 0.0]
             });
+            // How it lies in space, then the lights, their number beside the first.
+            let mut lit = Vec::with_capacity(16 + 16 * MAX_LIGHTS);
+            if let Some(l) = &layer.lit {
+                for (v, n) in [(l.corner, l.lights.len()), (l.across, 0), (l.down, 0), (l.normal, 0)] {
+                    lit.extend([v[0], v[1], v[2], n as f32]);
+                }
+                for l in l.lights.iter().take(MAX_LIGHTS) {
+                    let (full, none) = l.cone;
+                    lit.extend([l.at[0], l.at[1], l.at[2], l.kind as u8 as f32]);
+                    lit.extend([l.to[0], l.to[1], l.to[2], l.reach]);
+                    lit.extend([l.colour[0], l.colour[1], l.colour[2], 0.0]);
+                    lit.extend([full, none, 0.0, 0.0]);
+                }
+            }
+            lit.resize(16 + 16 * MAX_LIGHTS, 0.0);
             let bytes: Vec<u8> = head
                 .iter()
                 .chain(&pin)
+                .chain(&lit)
                 .chain(&shapes)
                 .flat_map(|v| v.to_ne_bytes())
                 .collect();

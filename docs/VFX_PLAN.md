@@ -74,12 +74,24 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Still to do: open-ended Bézier masks, variable feather, difference
   keys, light wrap, true camera solving, optional AI selection.
 
+## Phase 5: 3D layers, cameras, lights, particles — in progress
+
+- `timeline/src/space.rs` places clips in space (a 3×4 matrix per clip, parents included). `compositor/src/space.rs` turns
+  that into what the compositor already has: a corner pin per layer, plus its depth and light. So preview, export, CPU and
+  GPU draw layers in space with the code they use for pinned ones.
+- A camera's position is the point it looks at. Its turns go around that point, and its distance is a percentage of the
+  one from which depth 0 fills the frame exactly. Without a camera, 3D layers are seen from there.
+- Neighbouring 3D layers are drawn from far to near; a flat layer between them separates them. Lights reach 3D layers only.
+- Limits: layers are sorted by their middles and do not cut through each other. A layer that reaches behind the camera is
+  not clipped at a near plane. No depth of field, shadows, reflections, materials, extruded shapes or imported models.
+  At most 8 lights. Titles are drawn at frame size, so they soften when the camera goes close.
+
 ## Next
 
 | Phase | Content |
 |---|---|
 | 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
 | 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked and combined masks *(done)*, better keying *(partly)*, roto masks |
-| 5 | 3D layers, cameras, lights, particles |
+| 5 | 3D layers, cameras, lights *(done)*, particles |
 | 6 | Rigging, deformation, time effects, audio-driven parameters, Manim as layers |
 | 7 | Plugin nodes, interchange, optimization, documentation |

@@ -55,6 +55,10 @@ pub enum AssetSource {
     Adjustment {},
     /// Draws nothing: an invisible layer for others to follow.
     Null {},
+    /// Draws nothing: how layers in space are seen.
+    Camera {},
+    /// Draws nothing: lights the layers in space; each clip carries its own kind and colour.
+    Light {},
     /// Another sequence of this project used as a clip (nesting); its length is the sequence's length.
     Sequence { id: yarumi_core::SequenceId },
 }

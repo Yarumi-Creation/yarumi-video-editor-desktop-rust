@@ -101,6 +101,8 @@ pub fn write_edl(project: &Project, seq: &Sequence) -> String {
             Some(AssetSource::Adjustment {}) => out += "* ADJUSTMENT LAYER\n",
             Some(AssetSource::Null {}) => out += "* NULL OBJECT\n",
             Some(AssetSource::Pattern {}) => out += "* GENERATED PATTERN\n",
+            Some(AssetSource::Camera {}) => out += "* CAMERA\n",
+            Some(AssetSource::Light {}) => out += "* LIGHT\n",
             _ => out += "* GENERATED COLOUR MATTE\n",
         }
         if c.dissolve_in > 0 {

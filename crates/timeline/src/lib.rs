@@ -15,6 +15,7 @@ mod nodes;
 mod pattern;
 mod preset;
 mod snap;
+pub mod space;
 mod srt;
 mod tracker;
 
@@ -34,5 +35,6 @@ pub use nodes::{Node, NodeGraph, NodeKind};
 pub use pattern::{Pattern, PatternKind};
 pub use preset::{Preset, apply as apply_preset};
 pub use snap::snap;
+pub use space::{LightKind, Pose};
 pub use srt::{Cue, parse_srt, parse_vtt, write_srt, write_vtt};
 pub use tracker::{Follow, MotionTrack, Sample, Steady};

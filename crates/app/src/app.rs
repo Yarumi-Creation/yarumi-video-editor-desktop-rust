@@ -33,6 +33,7 @@ mod multicam;
 mod nodes;
 mod params;
 pub mod quality;
+mod scene;
 mod sequences;
 mod shader;
 mod subtitles;
@@ -200,6 +201,7 @@ pub struct App {
     formula: Option<(yarumi_timeline::Prop, Option<(ClipId, String)>)>,
     shader: shader::Draft,
     track: track::State,
+    scene: scene::State,
     /// The user's own templates: name and project file.
     templates: Vec<(String, PathBuf)>,
     /// Pen tool: the key pressed on (clip, property, sequence frame), moved or removed on release.
@@ -429,6 +431,7 @@ impl App {
             formula: None,
             shader: shader::Draft::default(),
             track: track::State::new(),
+            scene: scene::State::default(),
             templates: template::load(),
             pen_grab: None,
             curve_drag: None,
@@ -557,7 +560,9 @@ impl App {
                     Some(AssetSource::Pattern {}) => {
                         slint::Color::from_rgb_u8(c.pattern.from[0], c.pattern.from[1], c.pattern.from[2])
                     }
-                    Some(AssetSource::Null {}) => slint::Color::from_rgb_u8(60, 60, 70),
+                    Some(AssetSource::Null {} | AssetSource::Camera {} | AssetSource::Light {}) => {
+                        slint::Color::from_rgb_u8(60, 60, 70)
+                    }
                     Some(AssetSource::Sequence { id }) if self.project.sequence(*id).is_some() => {
                         slint::Color::from_rgb_u8(0x5B, 0x3D, 0xB8)
                     }
@@ -676,6 +681,16 @@ impl App {
                             "Pattern · its look is edited per clip in the Inspector".into(),
                             false,
                         ),
+                        AssetSource::Camera {} => (
+                            slint::Color::from_rgb_u8(60, 60, 70),
+                            "Camera · 3D layers are seen through it".into(),
+                            false,
+                        ),
+                        AssetSource::Light {} => (
+                            slint::Color::from_rgb_u8(60, 60, 70),
+                            "Light · lights the 3D layers".into(),
+                            false,
+                        ),
                         AssetSource::Null {} => (
                             slint::Color::from_rgb_u8(60, 60, 70),
                             "Null object · an invisible layer for others to follow".into(),
@@ -734,6 +749,7 @@ impl App {
 
     /// Playhead-dependent state only (cheap; called every playback frame).
     fn refresh_time(&mut self, ui: &MainWindow) {
+        self.refresh_scene(ui);
         let seq = self.seq();
         ui.set_playhead_x(self.view.x_of(self.playhead) as f32);
         ui.set_timecode(format_timecode(self.playhead, seq.rate).into());
@@ -1571,6 +1587,8 @@ impl App {
             | AssetSource::Title {}
             | AssetSource::Adjustment {}
             | AssetSource::Null {}
+            | AssetSource::Camera {}
+            | AssetSource::Light {}
             | AssetSource::Pattern {} => (true, false, None),
             AssetSource::Sequence { id } => {
                 let here = self.seq().id;
@@ -1657,6 +1675,7 @@ impl App {
                 if kind == TrackKind::Video && self.stretches(&asset.source) {
                     clip.source_len = None;
                 }
+                scene::stand(&asset.source, &mut clip, (self.seq().width, self.seq().height));
                 if matches!(asset.source, AssetSource::Title {}) {
                     clip.text = "Your title".into();
                 }
@@ -2397,6 +2416,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     shader::wire(ui, app);
     template::wire(ui, app);
     track::wire(ui, app);
+    scene::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));
