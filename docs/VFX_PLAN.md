@@ -147,6 +147,9 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Transparent export (`export/src/alpha.rs`, `Compositor::render_clear`): the frame is drawn on a transparent canvas and
   written as straight colour. For lossy codecs, pixels nobody sees take the mean colour of their block, so edges do not
   darken. Colours are 8 bits per channel, also in ProRes 4444.
+- Timeline export names what is lost (`left_out` in `project/src/interchange.rs`).
+- One test goes the whole way: track, follow, effect, nodes, nest, save, open, export
+  (`a_composition_goes_from_tracking_to_the_exported_video`).
 
 ## Next
 

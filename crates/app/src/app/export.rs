@@ -955,7 +955,14 @@ impl App {
             yarumi_project::write_otio(&self.project, self.seq())
         };
         let (msg, error) = match std::fs::write(&path, text) {
-            Ok(()) => (format!("Wrote the timeline to {}", path.display()), false),
+            Ok(()) => {
+                let lost = yarumi_project::left_out(&self.project, self.seq(), edl);
+                let mut msg = format!("Wrote the timeline to {}", path.display());
+                if !lost.is_empty() {
+                    msg += &format!(". This format cannot hold: {}", lost.join("; "));
+                }
+                (msg, false)
+            }
             Err(e) => (format!("Could not write {}: {e}", path.display()), true),
         };
         if let Some(ui) = self.ui.upgrade() {

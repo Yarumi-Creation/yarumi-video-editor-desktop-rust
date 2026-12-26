@@ -17,6 +17,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+yarumi-track.workspace = true
 
 [lints]
 workspace = true

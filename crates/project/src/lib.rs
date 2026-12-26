@@ -4,7 +4,7 @@
 mod archive;
 mod interchange;
 pub use archive::Collected;
-pub use interchange::{Imported, read_edl, read_otio, write_edl, write_otio};
+pub use interchange::{Imported, left_out, read_edl, read_otio, write_edl, write_otio};
 
 use serde::{Deserialize, Serialize};
 use std::fs;

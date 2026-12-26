@@ -57,6 +57,7 @@
   shows one shot or the other.
 - Transparent export: ProRes 4444, FFV1, VP9 (WebM) and PNG, TIFF or WebP pictures keep the places no clip covers
   transparent.
+- Exporting a timeline to OpenTimelineIO or EDL now says what the format cannot hold.
 - Manim scenes as composition layers: transparent renders, settings that a scene offers (text, numbers, colours, switches,
   data files) shown as fields in the Inspector and in Manim Studio, scenes that move with the measured sound, and
   templates for a bar chart from CSV or JSON and for sound. Unchanged scenes use their last render again.

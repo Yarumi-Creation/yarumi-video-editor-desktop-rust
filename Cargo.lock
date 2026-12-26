@@ -6196,6 +6196,7 @@ dependencies = [
  "yarumi-media",
  "yarumi-project",
  "yarumi-timeline",
+ "yarumi-track",
 ]
 
 [[package]]

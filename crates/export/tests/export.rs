@@ -682,3 +682,192 @@ fn transparent_exports_keep_alpha_and_clean_edges() {
         );
     }
 }
+
+/// The whole way: footage in a composition is tracked, a layer with an effect follows it, nodes join them, the
+/// composition goes into a video sequence, and the project is saved, opened again and exported.
+#[test]
+fn a_composition_goes_from_tracking_to_the_exported_video() {
+    use std::rc::Rc;
+    use yarumi_timeline::*;
+    let shot = dir().join("moving.mkv");
+    let made = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-filter_complex"])
+        .arg("color=0x303030:s=320x240:r=25:d=1[a];color=white:s=20x20:r=25:d=1[b];[a][b]overlay=x='40+6*n':y=60[v]")
+        .args(["-map", "[v]", "-c:v", "ffv1"])
+        .arg(&shot)
+        .status();
+    if !made.is_ok_and(|s| s.success()) {
+        return eprintln!("SKIPPED: ffmpeg CLI not available");
+    }
+    let sticker = dir().join("tag.png");
+    let made = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("color=0x00c800:s=320x240,format=rgb24")
+        .args(["-frames:v", "1"])
+        .arg(&sticker)
+        .status();
+    assert!(made.unwrap().success());
+    let asset = |name: &str, source| Asset {
+        id: AssetId::new(),
+        name: name.into(),
+        source,
+    };
+    let info = yarumi_media::probe(&sticker).unwrap();
+    let green = asset("tag", AssetSource::Media { path: sticker, info });
+    let info = yarumi_media::probe(&shot).unwrap();
+    let footage = asset(
+        "shot",
+        AssetSource::Media {
+            path: shot.clone(),
+            info,
+        },
+    );
+
+    // Track the white square.
+    let mut decoder = VideoDecoder::open(&shot).unwrap();
+    let mut picture = |n: i64| {
+        let f = decoder.frame_at(Rational::new(n, 25).unwrap(), 320, 240).unwrap();
+        Rc::new(yarumi_track::Frame::new(&f.rgba, 320, 240).unwrap())
+    };
+    let point = |[x, y]: [f32; 2], score| Sample {
+        points: vec![[(x + 0.5) / 320.0, (y + 0.5) / 240.0]],
+        score,
+    };
+    let start = [49.5, 69.5];
+    let mut tracker = yarumi_track::PointTracker::new(&picture(0), start, 14.0, 20.0).unwrap();
+    let mut track = MotionTrack {
+        name: "square".into(),
+        region: false,
+        pattern: 6.0,
+        search: 10.0,
+        start: 0,
+        samples: vec![point(start, 1.0)],
+    };
+    for n in 1..25 {
+        let found = tracker.step(&picture(n)).expect("the square is in every picture");
+        track.samples.push(point(found.at, found.score));
+    }
+
+    // A composition: the footage, and a green tag 100 pixels below the square that turns magenta by an effect.
+    let comp = Sequence::composition("Comp", FrameRate::fps(25), 320, 240, 25);
+    let comp_id = comp.id;
+    let mut ed = Editor::new(comp);
+    let below = Clip::new(footage.id, "shot", 0, 25, Some(25));
+    let mut tag = Clip::new(green.id, "tag", 0, 25, None);
+    tag.params.scale = Param::constant(10.0);
+    (tag.params.pos_x, tag.params.pos_y) = (Param::constant(-110.0), Param::constant(50.0));
+    let (below_id, tag_id) = (below.id, tag.id);
+    ed.execute(EditCommand::AddLayers {
+        items: vec![
+            (TrackKind::Video, "Shot".into(), below),
+            (TrackKind::Video, "Tag".into(), tag.clone()),
+        ],
+        above: None,
+    })
+    .unwrap();
+    ed.execute(EditCommand::SetTrackers {
+        clip: below_id,
+        trackers: vec![track.clone()],
+    })
+    .unwrap();
+    ed.execute(EditCommand::SetEffects {
+        clip: tag_id,
+        effects: vec![PluginEffect {
+            id: "negate".into(),
+            name: "Negate".into(),
+            filter: "negate".into(),
+            shader: String::new(),
+            params: Vec::new(),
+        }],
+    })
+    .unwrap();
+    let follow = {
+        let seq = ed.sequence();
+        let get = |id| seq.find_clip(id).map(|(t, c)| &seq.tracks[t].clips[c]).unwrap();
+        seq.follow_track(
+            (get(below_id), &track, (320.0, 240.0)),
+            get(tag_id),
+            Follow::Position,
+            0,
+        )
+        .unwrap()
+    };
+    ed.execute(EditCommand::SetParams {
+        clip: tag_id,
+        params: Box::new(follow),
+    })
+    .unwrap();
+    // Nodes: the tag added to the footage by a merge node.
+    let mut graph = NodeGraph::from_layers(ed.sequence(), |_| false);
+    let of = |g: &NodeGraph, name: &str| {
+        let t = ed.sequence().tracks.iter().find(|t| t.name == name).unwrap().id;
+        g.nodes.iter().find(|n| n.kind == NodeKind::Layer(t)).unwrap().id
+    };
+    let (shot_node, tag_node) = (of(&graph, "Shot"), of(&graph, "Tag"));
+    let out = graph.output().unwrap().id;
+    let merge = graph.add(NodeKind::Merge(BlendMode::Normal), [0.0; 2]);
+    graph.link(None, tag_node, 0).unwrap();
+    graph.link(Some(shot_node), merge, 0).unwrap();
+    graph.link(Some(tag_node), merge, 1).unwrap();
+    graph.link(Some(merge), out, 0).unwrap();
+    ed.execute(EditCommand::SetGraph { graph: Some(graph) }).unwrap();
+    // Undo takes the graph away, redo brings it back.
+    assert!(ed.undo().is_some() && ed.sequence().graph.is_none() && ed.redo().is_some());
+
+    // Into a sequence, ten frames in; then save and open again.
+    let nested = asset("Comp", AssetSource::Sequence { id: comp_id });
+    let mut main = Sequence::new("Main", FrameRate::fps(25), 320, 240);
+    main.tracks[0]
+        .clips
+        .push(Clip::new(nested.id, "Comp", 10, 25, Some(25)));
+    let mut project = Project::new("whole way");
+    project.assets.extend([footage, green, nested]);
+    project.sequences = vec![main, ed.sequence().clone()];
+    let file = dir().join("whole.yvproj");
+    project.save(&file).unwrap();
+    let project = Project::load(&file).unwrap();
+
+    for gpu in [false, true] {
+        let out = dir().join(format!("whole-{gpu}.mkv"));
+        let seq = &project.sequences[0];
+        let s = Settings {
+            video_encoder: "ffv1".into(),
+            audio_encoder: None,
+            gpu,
+            ..Settings::for_sequence(seq, out.clone())
+        };
+        let report = export(&project, seq, &s, |_| true).unwrap();
+        assert!(report.media_errors.is_empty(), "{:?}", report.media_errors);
+        let mut decoder = VideoDecoder::open(&out).unwrap();
+        for n in [0, 9, 20, 24] {
+            let f = decoder.frame_at(Rational::new(10 + n, 25).unwrap(), 320, 240).unwrap();
+            let at = |x: i64, y: i64| {
+                let i = (y * 320 + x) as usize * 4;
+                [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]]
+            };
+            let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 12);
+            let x = 50 + 6 * n;
+            assert!(near(at(x, 70), [255; 3]), "the square at {n}: {:?}", at(x, 70));
+            // 32×24 around the place 100 pixels below the square.
+            for dx in [-12, 0, 12] {
+                assert!(
+                    near(at(x + dx, 170), [255, 55, 255]),
+                    "gpu {gpu}, {n}: {:?}",
+                    at(x + dx, 170)
+                );
+            }
+            for dx in [-20, 20] {
+                assert!(
+                    near(at(x + dx, 170), [48; 3]),
+                    "gpu {gpu}, beside it at {n}: {:?}",
+                    at(x + dx, 170)
+                );
+            }
+        }
+        let before = decoder.frame_at(Rational::new(5, 25).unwrap(), 320, 240).unwrap();
+        assert!(
+            before.rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]),
+            "black before the composition"
+        );
+    }
+}

@@ -215,6 +215,73 @@ pub fn write_otio(project: &Project, seq: &Sequence) -> String {
     serde_json::to_string_pretty(&timeline).expect("JSON values serialize")
 }
 
+/// What clips of `seq` hold that an OTIO file (or, with `edl`, an EDL) cannot carry, in plain words.
+pub fn left_out(project: &Project, seq: &Sequence, edl: bool) -> Vec<&'static str> {
+    // Field of a clip in the project file, whether only an EDL loses it, and its name for people.
+    const FIELDS: [(&str, bool, &str); 23] = [
+        ("params", false, "position, size, opacity, volume and keyframes"),
+        ("effects", false, "effects"),
+        ("lut", false, "colour"),
+        ("key", false, "keying"),
+        ("wheels", false, "colour"),
+        ("curves", false, "colour"),
+        ("mask", false, "masks"),
+        ("masks", false, "masks"),
+        ("blend", false, "frame blending"),
+        ("blend_mode", false, "blend modes"),
+        ("style", false, "title looks"),
+        ("angle", false, "multicam angles"),
+        ("layer", false, "layer settings"),
+        ("fill", false, "layer colours"),
+        ("settings", false, "template settings"),
+        ("trackers", false, "motion tracks"),
+        ("puppet", false, "puppet pins"),
+        ("sound", false, "measured sound"),
+        ("particles", false, "particles"),
+        ("text", true, "title texts"),
+        ("pattern", true, "patterns"),
+        ("dissolve_in", true, "transitions"),
+        ("transition", true, "transitions"),
+    ];
+    let mut out = Vec::new();
+    let mut add = |what: &'static str| {
+        if !out.contains(&what) {
+            out.push(what);
+        }
+    };
+    let clips = || seq.tracks.iter().flat_map(|t| &t.clips);
+    let source = |c: &Clip| project.asset(c.asset).map(|a| &a.source);
+    if clips().any(|c| matches!(source(c), Some(AssetSource::Sequence { .. }))) {
+        add("what is inside compositions and nested sequences");
+    }
+    if seq.graph.as_ref().is_some_and(|g| g.on) {
+        add("the node graph");
+    }
+    if seq.comp.is_some_and(|c| c.background[3] > 0) {
+        add("the background");
+    }
+    let count = |kind| {
+        seq.tracks
+            .iter()
+            .filter(|t| t.kind == kind && !t.clips.is_empty())
+            .count()
+    };
+    if edl && (count(TrackKind::Video) > 1 || count(TrackKind::Audio) > 2) {
+        add("tracks above V1 and A2");
+    }
+    for c in clips() {
+        if let Ok(Value::Object(fields)) = serde_json::to_value(c) {
+            for (_, _, what) in FIELDS
+                .iter()
+                .filter(|(f, only, _)| (edl || !only) && fields.contains_key(*f))
+            {
+                add(what);
+            }
+        }
+    }
+    out
+}
+
 /// A timeline read from another editor: the new sequence, the assets it adds to the project, and what
 /// could not be brought over.
 pub struct Imported {
@@ -781,6 +848,32 @@ mod tests {
         assert_eq!(kids[3]["source_range"]["duration"]["value"], 25.0);
         assert_eq!(kids[4]["effects"][0]["time_scalar"], 0.5);
     }
+    #[test]
+    fn what_a_format_cannot_carry_is_named() {
+        let (mut p, mut seq) = project();
+        assert_eq!(left_out(&p, &seq, false), [""; 0]);
+        assert_eq!(left_out(&p, &seq, true), ["transitions"]);
+        let inner = Asset {
+            id: AssetId::new(),
+            name: "comp".into(),
+            source: AssetSource::Sequence {
+                id: yarumi_core::SequenceId::new(),
+            },
+        };
+        let mut c = Clip::new(inner.id, "comp", 200, 10, Some(10));
+        c.params.scale = yarumi_timeline::Param::constant(50.0);
+        c.layer.motion_blur = true;
+        p.assets.push(inner);
+        seq.push_track(TrackKind::Video);
+        seq.tracks.last_mut().unwrap().clips.push(c);
+        let lost = left_out(&p, &seq, false).join(", ");
+        assert_eq!(
+            lost,
+            "what is inside compositions and nested sequences, position, size, opacity, volume and keyframes, layer \
+             settings"
+        );
+    }
+
     fn probe(_: &Path) -> Option<MediaInfo> {
         Some(MediaInfo {
             container: "mp4".into(),
