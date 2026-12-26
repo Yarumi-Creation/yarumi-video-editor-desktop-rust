@@ -3,7 +3,7 @@ import { Icons } from "icons.slint";
 import { IconButton, TextButton, PanelHeader, Panel, NotImplemented, Chip, KeyActivation } from "widgets.slint";
 import { Timeline, TrackRow, ClipView, KeyMark, Tick, Tools } from "timeline.slint";
 import { ExportWorkspace, ExportUi, OptionRow } from "export.slint";
-import { ParamsPanel, ParamsUi, ParamRow, GraphKey } from "params.slint";
+import { ParamsPanel, ParamsUi, ParamRow, GraphKey, GraphLever } from "params.slint";
 import { MixerWorkspace, MixerUi, MixRow } from "mixer.slint";
 import { EffectsBrowser, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin } from "effects.slint";
 import { CueList, SubtitlesUi, CueRow } from "subtitles.slint";
@@ -12,7 +12,7 @@ import { ManimWorkspace, ManimUi, ManimToken } from "manim.slint";
 import { TitleStylePanel, MotionUi, Field } from "motion.slint";
 import { CompositionPanel, LayersPanel, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick } from "vfx.slint";
 
-export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, ManimToken, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick }
+export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, ManimToken, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick }
 
 // Color workspace scopes, computed in Rust (crates/app/src/scopes.rs) from the preview frame.
 export struct WheelVal {

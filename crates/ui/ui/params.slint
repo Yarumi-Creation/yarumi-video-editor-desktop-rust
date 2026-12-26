@@ -1,4 +1,5 @@
 import { Theme, Hint } from "theme.slint";
+import { Chip, TextButton } from "widgets.slint";
 
 export struct ParamRow {
     label: string,
@@ -17,11 +18,22 @@ export struct ParamRow {
 }
 
 // A key on the keyframe graph: position as fractions of the graph (y 0 at the top), and the easing
-// to the next key ("linear", "ease" or "hold").
+// to the next key ("linear", "ease", "curve" or "hold").
 export struct GraphKey {
     x: float,
     y: float,
     interp: string,
+}
+
+// A Bézier handle and the key it hangs on, as fractions of the graph.
+export struct GraphLever {
+    x: float,
+    y: float,
+    key-x: float,
+    key-y: float,
+    // The handle at the end of the segment, which starts at the key at `frame`.
+    second: bool,
+    frame: int,
 }
 
 // Clip parameter editing; driven from Rust (app.rs, "params" section). Indices refer to rows.
@@ -54,11 +66,20 @@ export global ParamsUi {
     in property <[float]> graph-lo;
     in property <[float]> graph-hi;
     in property <[GraphKey]> graph-keys;
+    in property <[GraphLever]> graph-levers;
+    // Named curves, and the one at the playhead (-1 no segment there, -2 a curve of its own).
+    in property <[string]> graph-presets;
+    in property <int> graph-preset: -1;
     // Playhead as a fraction of the width; negative when it is outside the clip.
     in property <float> graph-playhead: -1;
     callback show-graph(int);
     callback graph-drag(int, float, float);
     callback graph-interp(int);
+    // Segment (its first key's frame), second handle, new position.
+    callback graph-lever(int, bool, float, float);
+    callback graph-ease(int);
+    // Moves the playhead to this fraction of the graph.
+    callback graph-scrub(float);
 }
 
 component GraphHandle inherits Rectangle {
@@ -73,7 +94,7 @@ component GraphHandle inherits Rectangle {
     y: root.key.y * root.area-height - 5px + root.off-y;
     width: 10px;
     height: 10px;
-    border-radius: root.key.interp == "ease" ? 5px : 1px;
+    border-radius: root.key.interp == "ease" || root.key.interp == "curve" ? 5px : 1px;
     border-width: 1.5px;
     border-color: Theme.accent;
     background: root.key.interp == "hold" ? Theme.accent : Theme.bg;
@@ -100,15 +121,80 @@ component GraphHandle inherits Rectangle {
     }
 }
 
-component KeyGraph inherits VerticalLayout {
+component Lever inherits Rectangle {
+    in property <GraphLever> lever;
+    in property <length> area-width;
+    in property <length> area-height;
+    callback dropped(float, float);
+    property <length> off-x;
+    property <length> off-y;
+    property <length> px: root.lever.x * root.area-width + root.off-x;
+    property <length> py: root.lever.y * root.area-height + root.off-y;
+    width: root.area-width;
+    height: root.area-height;
+    x: 0px;
+    y: 0px;
+    Path {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        stroke: Theme.text-faint;
+        stroke-width: 1px;
+        MoveTo { x: root.lever.key-x * root.area-width / 1px; y: root.lever.key-y * root.area-height / 1px; }
+        LineTo { x: root.px / 1px; y: root.py / 1px; }
+    }
+    Rectangle {
+        x: root.px - 4px;
+        y: root.py - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.text;
+        accessible-role: button;
+        accessible-label: "Curve handle";
+        ta := TouchArea {
+            mouse-cursor: move;
+            moved => {
+                root.off-x += self.mouse-x - self.pressed-x;
+                root.off-y += self.mouse-y - self.pressed-y;
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    if abs(root.off-x) >= 1px || abs(root.off-y) >= 1px {
+                        root.dropped(root.px / root.area-width, root.py / root.area-height);
+                    }
+                    root.off-x = 0;
+                    root.off-y = 0;
+                }
+            }
+            changed has-hover => { Hint.text = self.has-hover ? "Drag to shape the curve between these two keyframes" : ""; }
+        }
+    }
+}
+
+export component KeyGraph inherits VerticalLayout {
+    // Fills its place instead of the Inspector's fixed height.
+    in property <bool> large;
+    callback done;
     spacing: 2px;
     padding-top: 6px;
     HorizontalLayout {
         Text { text: ParamsUi.graph-title; color: Theme.text-dim; font-size: Theme.fs-small; horizontal-stretch: 1; overflow: elide; }
-        Text { text: "▢ linear  ○ ease  ■ hold"; color: Theme.text-faint; font-size: Theme.fs-small; }
+        Text { text: "▢ linear  ○ ease / curve  ■ hold"; color: Theme.text-faint; font-size: Theme.fs-small; }
+    }
+    if root.large: HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Text { text: "Curve at the playhead"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+        for p[i] in ParamsUi.graph-presets: Chip { height: 20px; text: p; on: i == ParamsUi.graph-preset; clicked => { ParamsUi.graph-ease(i); root.done(); } }
     }
     area := Rectangle {
-        height: 130px;
+        min-height: 130px;
+        max-height: root.large ? 10000px : 130px;
+        vertical-stretch: 1;
         background: Theme.panel-alt;
         border-width: 1px;
         border-color: Theme.border;
@@ -127,6 +213,18 @@ component KeyGraph inherits VerticalLayout {
         }
         Text { x: 4px; y: 2px; text: ParamsUi.graph-top; color: Theme.text-faint; font-size: Theme.fs-small; }
         Text { x: 4px; y: parent.height - self.height - 2px; text: ParamsUi.graph-bottom; color: Theme.text-faint; font-size: Theme.fs-small; }
+        TouchArea {
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { ParamsUi.graph-scrub(self.mouse-x / self.width); }
+            }
+            moved => { ParamsUi.graph-scrub(self.mouse-x / self.width); }
+        }
+        for l in ParamsUi.graph-levers: Lever {
+            lever: l;
+            area-width: area.width;
+            area-height: area.height;
+            dropped(x, y) => { ParamsUi.graph-lever(l.frame, l.second, x, y); }
+        }
         for k[i] in ParamsUi.graph-keys: GraphHandle {
             key: k;
             area-width: area.width;
@@ -290,7 +388,7 @@ export component ParamsPanel inherits VerticalLayout {
     if ParamsUi.rows.length > 0: HorizontalLayout {
         padding-top: 8px;
         Text { text: "PARAMETERS"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; letter-spacing: 0.6px; vertical-alignment: center; horizontal-stretch: 1; }
-        KeyButton { glyph: "↺"; tip: "Reset all parameters of this clip"; clicked => { ParamsUi.reset(); root.done(); } }
+        TextButton { text: "Reset"; tip: "Reset all parameters of this clip"; clicked => { ParamsUi.reset(); root.done(); } }
     }
     if ParamsUi.has-text: HorizontalLayout {
         spacing: 4px;

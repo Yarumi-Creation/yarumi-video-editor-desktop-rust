@@ -200,7 +200,7 @@ fn ramp_segments(
     s: &dyn Fn(i64) -> i64,
     samples_per_frame: f64,
 ) -> Vec<Segment> {
-    let m = |f: i64| c.params.ramp.at(c.source_frame(f)) / 100.0;
+    let m = |f: i64| c.params.value(yarumi_timeline::Prop::Ramp, c.source_frame(f)) / 100.0;
     let len = c.source_len.map_or(f64::INFINITY, |l| l as f64);
     let mut out: Vec<Segment> = Vec::new();
     let mut pos = c.ramp_pos(first.max(c.start)) - (c.start - first).max(0) as f64 * m(c.start);

@@ -37,7 +37,7 @@ and what comes next. Nothing listed under "Next" exists yet.
 
 | Phase | Content |
 |---|---|
-| 2 | Mattes and nested compositions on the GPU *(done)*; graph editor; node graph compiled to layers |
+| 2 | Mattes and nested compositions on the GPU *(done)*; graph editor *(done)*; node graph compiled to layers |
 | 3 | Expressions, shape and gradient generators, templates, custom WGSL effects |
 | 4 | Point tracking, stabilization, animated roto masks, better keying |
 | 5 | 3D layers, cameras, lights, particles |

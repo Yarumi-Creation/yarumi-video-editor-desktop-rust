@@ -999,6 +999,8 @@ impl App {
         self.playhead = frame.max(0);
         if self.view.follow(self.playhead) {
             self.refresh();
+        } else if let Some(ui) = self.ui.upgrade() {
+            self.refresh_time(&ui);
         }
     }
 

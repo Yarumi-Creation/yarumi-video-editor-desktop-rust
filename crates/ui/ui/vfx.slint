@@ -2,6 +2,7 @@ import { Theme, Hint } from "theme.slint";
 import { Icons } from "icons.slint";
 import { TextButton, Toggle, PanelHeader, Panel, Chip } from "widgets.slint";
 import { Field } from "motion.slint";
+import { KeyGraph, ParamsUi } from "params.slint";
 
 // VFX Studio workspace (compositions and their layers); driven from Rust (crates/app/src/app/vfx.rs).
 export struct SequenceRow {
@@ -294,15 +295,17 @@ export component LayersPanel inherits Panel {
     callback done;
     property <length> row-h: 24px;
     property <length> list-w: 640px;
+    property <bool> graph;
     VerticalLayout {
         PanelHeader {
-            title: "LAYERS — top layer first";
+            title: root.graph ? "GRAPH" : "LAYERS — top layer first";
             HorizontalLayout {
                 x: 200px;
                 height: parent.height;
                 padding: 2px;
                 alignment: start;
                 spacing: 4px;
+                Chip { height: 20px; text: "Graph"; on: root.graph; clicked => { root.graph = !root.graph; root.done(); } }
                 Chip { height: 20px; text: "Up"; clicked => { VfxUi.action("up"); root.done(); } }
                 Chip { height: 20px; text: "Down"; clicked => { VfxUi.action("down"); root.done(); } }
                 Chip { height: 20px; text: "Duplicate"; clicked => { VfxUi.action("duplicate"); root.done(); } }
@@ -318,7 +321,21 @@ export component LayersPanel inherits Panel {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        if VfxUi.is-comp: Rectangle {
+        if VfxUi.is-comp && root.graph && ParamsUi.graph-row >= 0: HorizontalLayout {
+            vertical-stretch: 1;
+            padding: 8px;
+            KeyGraph { large: true; done => { root.done(); } }
+        }
+        if VfxUi.is-comp && root.graph && ParamsUi.graph-row < 0: Text {
+            vertical-stretch: 1;
+            text: "Select a layer, turn on keyframing (○) for one of its parameters in the Inspector, then press the ~ beside it.";
+            color: Theme.text-dim;
+            font-size: Theme.fs;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if VfxUi.is-comp && !root.graph: Rectangle {
             vertical-stretch: 1;
             clip: true;
             HorizontalLayout {

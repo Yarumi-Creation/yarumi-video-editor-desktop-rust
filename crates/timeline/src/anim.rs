@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum Interp {
     #[default]
     Linear,
@@ -11,6 +11,49 @@ pub enum Interp {
     Hold,
     /// Smoothstep ease in and out.
     Ease,
+    /// A cubic Bézier from (0, 0) to (1, 1) with these two handles `[x1, y1, x2, y2]`: x is the share of the time
+    /// to the next key (0..1), y the share of the change in value (outside 0..1 it overshoots).
+    Bezier([f64; 4]),
+}
+
+impl Interp {
+    /// The named curves offered for a segment.
+    pub const PRESETS: [(&str, Interp); 7] = [
+        ("Linear", Interp::Linear),
+        ("Ease", Interp::Ease),
+        ("Ease in", Interp::Bezier([0.55, 0.0, 1.0, 0.45])),
+        ("Ease out", Interp::Bezier([0.0, 0.55, 0.45, 1.0])),
+        ("Curve", Interp::Bezier([0.4, 0.0, 0.2, 1.0])),
+        ("Overshoot", Interp::Bezier([0.3, 1.6, 0.6, 1.0])),
+        ("Hold", Interp::Hold),
+    ];
+
+    /// Share of the change in value reached after the share `t` (0..1) of the time.
+    pub fn ease(self, t: f64) -> f64 {
+        match self {
+            Interp::Linear => t,
+            Interp::Hold => 0.0,
+            Interp::Ease => t * t * (3.0 - 2.0 * t),
+            Interp::Bezier([x1, y1, x2, y2]) => {
+                let at = |a: f64, b: f64, s: f64| {
+                    let r = 1.0 - s;
+                    3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s
+                };
+                // x grows with s while the handles stay within 0..1, so halving always finds the time.
+                let (x1, x2) = (x1.clamp(0.0, 1.0), x2.clamp(0.0, 1.0));
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..40 {
+                    let mid = (lo + hi) / 2.0;
+                    if at(x1, x2, mid) < t {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                at(y1, y2, (lo + hi) / 2.0)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -66,12 +109,7 @@ impl Param {
         let Some(next) = k.get(i) else { return k[i - 1].value };
         let prev = k[i - 1];
         let t = (f - prev.frame) as f64 / (next.frame - prev.frame) as f64;
-        let t = match prev.interp {
-            Interp::Linear => t,
-            Interp::Hold => 0.0,
-            Interp::Ease => t * t * (3.0 - 2.0 * t),
-        };
-        prev.value + (next.value - prev.value) * t
+        prev.value + (next.value - prev.value) * prev.interp.ease(t)
     }
 
     /// Sets the value at `f`: a keyframe when animated, otherwise the constant.
@@ -108,7 +146,6 @@ impl Param {
         }
     }
 
-    /// Removes the keyframe at `f`; removing the last one makes the parameter constant at that value.
     /// Moves the key at `from` to `to`, keeping its value and interpolation; false when there is no key
     /// at `from` or another key already sits at `to`.
     pub fn move_key(&mut self, from: i64, to: i64) -> bool {
@@ -124,6 +161,7 @@ impl Param {
         true
     }
 
+    /// Removes the keyframe at `f`; removing the last one makes the parameter constant at that value.
     pub fn remove_key(&mut self, f: i64) -> bool {
         let Ok(i) = self.keys.binary_search_by_key(&f, |k| k.frame) else {
             return false;
@@ -342,6 +380,12 @@ impl ClipParams {
         }
     }
 
+    /// Value at source frame `f`, kept in the parameter's range (an overshooting curve can leave it).
+    pub fn value(&self, p: Prop, f: i64) -> f64 {
+        let (lo, hi) = p.range();
+        self.get(p).at(f).clamp(lo, hi)
+    }
+
     pub fn get_mut(&mut self, p: Prop) -> &mut Param {
         match p {
             Prop::PosX => &mut self.pos_x,
@@ -398,6 +442,29 @@ mod tests {
         p.set_interp(0, Interp::Ease);
         assert!((p.at(2) - 5.0 - 10.0 * 0.104).abs() < 1e-9);
         assert_eq!(p.at(5), 10.0);
+    }
+
+    #[test]
+    fn bezier_curves_start_and_end_on_the_keys_and_stay_in_range() {
+        for (name, i) in Interp::PRESETS {
+            assert!(i.ease(0.0).abs() < 1e-9, "{name}");
+            assert!(i == Interp::Hold || (i.ease(1.0) - 1.0).abs() < 1e-6, "{name}");
+        }
+        // Handles on the diagonal are a straight line; "ease in" starts slowly, "ease out" ends slowly.
+        let third = 1.0 / 3.0;
+        let line = Interp::Bezier([third, third, 2.0 * third, 2.0 * third]);
+        assert!((line.ease(0.3) - 0.3).abs() < 1e-6);
+        assert!(Interp::PRESETS[2].1.ease(0.3) < 0.2 && Interp::PRESETS[3].1.ease(0.3) > 0.4);
+        // Overshoot passes the target, but opacity never leaves 0..100 %.
+        let mut p = ClipParams::default();
+        p.opacity.set_animated(0, true);
+        p.opacity.set(0, 0.0);
+        p.opacity.set(10, 100.0);
+        p.opacity.set_interp(0, Interp::PRESETS[5].1);
+        assert!((0..10).any(|f| p.opacity.at(f) > 105.0));
+        assert!((0..10).all(|f| p.value(Prop::Opacity, f) <= 100.0));
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<ClipParams>(&json).unwrap(), p);
     }
 
     #[test]

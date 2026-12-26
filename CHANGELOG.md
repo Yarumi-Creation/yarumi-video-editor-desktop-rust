@@ -7,6 +7,9 @@
 - Layers: solids, text, shapes, null objects, adjustments and bin items, with order, solo, lock, labels, trimming
   and moving.
 - Parenting between layers, anchor points for every clip, and alpha or luma track mattes.
+- Keyframe curves: Bézier easing with two handles to drag, ready-made curves (ease in, ease out, overshoot and
+  more) for the segment at the playhead, and a large graph in the VFX Studio that also moves the playhead.
+- Nested sequences and track mattes are drawn on the GPU, about 7 to 8 times faster than before at 1080p.
 - Projects are saved in format 3. Earlier projects open as before; earlier versions of Yarumi cannot open new ones.
 - Yarumi's own code is now under the MIT licence. The packages as a whole are under GPL-3.0 because of FFmpeg.
 

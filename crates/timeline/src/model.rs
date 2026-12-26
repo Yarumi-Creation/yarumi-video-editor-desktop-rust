@@ -844,7 +844,10 @@ impl Clip {
         let walked = if p.animated() {
             // shortcut: sums one value per frame (O(offset)); use closed forms per key segment if long
             // ramped clips get slow.
-            (0..n).map(|k| p.at(self.source_in + k)).sum::<f64>() / 100.0
+            (0..n)
+                .map(|k| self.params.value(Prop::Ramp, self.source_in + k))
+                .sum::<f64>()
+                / 100.0
         } else {
             n as f64 * p.value / 100.0
         };
@@ -920,7 +923,7 @@ impl Clip {
         let p = self.params.get(prop);
         match self.mask.and_then(|mut m| mask_field(&mut m, prop).map(|v| *v)) {
             Some(v) if !p.animated() => v as f64,
-            _ => p.at(self.source_frame(frame)),
+            _ => self.params.value(prop, self.source_frame(frame)),
         }
     }
 
@@ -932,7 +935,7 @@ impl Clip {
         for prop in Prop::MASK {
             let p = self.params.get(prop);
             if let (true, Some(v)) = (p.animated(), mask_field(&mut m, prop)) {
-                *v = p.at(source_frame) as f32;
+                *v = self.params.value(prop, source_frame) as f32;
             }
         }
         if let (MaskShape::Freeform(_), Some(pts)) = (m.shape, shape_at(&self.params.shape, source_frame)) {
