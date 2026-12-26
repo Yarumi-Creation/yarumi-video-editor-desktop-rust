@@ -149,7 +149,9 @@ and what does not: see [Not built](#not-built).
   darken. Colours are 8 bits per channel, also in ProRes 4444.
 - Effect nodes: "+ Effect" adds an adjustment layer and puts its node into the chain (`NodeGraph::insert`). It takes
   shader effects, colour, blur and masks, but no FFmpeg filters. Adding one is two undo steps.
-- Eighteen shader effects ship; new ones are directional, zoom/spin and lens blur, wave, VHS tape and old film.
+- 21 shader effects ship; new ones are directional, zoom/spin and lens blur, wave, VHS tape, old film, lens flare, heat
+  distortion and pixel sorting. Pixel sorting takes 48 ms at 1080p, so it plays below full quality, and sorts at most
+  256 pixels at once. The lens flare does not hide behind objects.
 - Numbered pictures as clips, OpenEXR included, through import, relinking, collecting, proxies and OpenTimelineIO
   (`media/src/numbered.rs`).
 - A frame's finished layer pictures are kept until it is done, so a node used 8 times costs 16 ms instead of 120. A mixed
@@ -183,7 +185,7 @@ What the specification asks for and Yarumi does not have. The limits above say m
   counters without Manim.
 - **Characters:** bones that bend a mesh, lip synchronization.
 - **Time:** keyframes for the numbers of time effects, denoise that follows motion.
-- **Effects:** lens flare, heat distortion, liquify, mesh warp, datamosh, pixel sorting, blur and compositing by depth.
+- **Effects:** liquify, mesh warp, datamosh, blur and compositing by depth.
 - **Shaders:** a second picture, the mouse, use as transitions or generators; curves, formulas and
   timeline marks for the keyframes of effect settings.
 - **Sound:** waveform graphics, tempo.

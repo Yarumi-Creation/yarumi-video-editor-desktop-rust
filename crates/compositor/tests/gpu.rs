@@ -24,6 +24,20 @@ impl FrameSource for Gradient {
     }
 }
 
+/// A wide picture of unordered greys.
+struct Noise;
+impl FrameSource for Noise {
+    fn frame(&mut self, _: &std::path::Path, time: Rational, _: u32, _: u32) -> Result<VideoFrame, String> {
+        let greys = (0..1920 * 8u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8);
+        Ok(VideoFrame {
+            width: 1920,
+            height: 8,
+            rgba: greys.flat_map(|v| [v, v, v, 255]).collect(),
+            time,
+        })
+    }
+}
+
 #[test]
 fn gpu_matches_cpu_reference() {
     let mut gpu = match GpuCompositor::new() {
@@ -684,16 +698,45 @@ fn shipped_shaders_work() {
         .render(&[Layer::media("g", Rational::ZERO)], &mut Checker, 320, 180, false)
         .unwrap();
     let mut n = 0;
-    for f in std::fs::read_dir(dir).unwrap() {
+    for f in std::fs::read_dir(&dir).unwrap() {
         let path = f.unwrap().path();
         let layer = with_shader(&std::fs::read_to_string(&path).unwrap());
         let (px, errors) = gpu.render(&[layer], &mut Checker, 320, 180, false).unwrap();
         assert!(errors.is_empty(), "{path:?}: {errors:?}");
         let change = px.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / px.len() as f64;
-        assert!(change > 1.0, "{path:?} changes the picture by {change}");
+        // One flat colour is sorted already.
+        let sorts = path.ends_with("pixel-sort.wgsl");
+        assert!(sorts || change > 1.0, "{path:?} changes the picture by {change}");
         n += 1;
     }
-    assert_eq!(n, 18);
+    assert_eq!(n, 21);
+
+    // Sorting moves pixels within their line and invents none.
+    let code = std::fs::read_to_string(dir.join("pixel-sort.wgsl")).unwrap();
+    let layer = with_shader(
+        &code
+            .replace("above 0 1 0.35", "above 0 1 0")
+            .replace("0.12 0.08", "0.12 0.12"),
+    );
+    let (plain, _) = gpu
+        .render(&[Layer::media("g", Rational::ZERO)], &mut Noise, 1920, 8, false)
+        .unwrap();
+    let (sorted, _) = gpu.render(&[layer], &mut Noise, 1920, 8, false).unwrap();
+    assert_ne!(sorted, plain);
+    for (a, b) in sorted.chunks(1920 * 4).zip(plain.chunks(1920 * 4)) {
+        let pixels = |line: &[u8]| {
+            let mut v: Vec<[u8; 4]> = line.chunks(4).map(|p| p.try_into().unwrap()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(pixels(a), pixels(b));
+        // Darkest first within each of the at most ten pieces of a line.
+        let falls = a
+            .chunks(4)
+            .zip(a.chunks(4).skip(1))
+            .filter(|(p, q)| p[0].saturating_sub(q[0]) > 1);
+        assert!(falls.count() <= 9);
+    }
 }
 
 /// Preview, multicam grid and export each have a GPU device of their own, and none may lose a picture.

@@ -214,6 +214,7 @@ fn main() {
     let branch = nest(vec![plain.clone(), shader("glow", &adjust)]);
     cases.push(("glow", vec![shader("glow", &plain)]));
     cases.push(("lens blur", vec![shader("lens-blur", &plain)]));
+    cases.push(("pixel sorting", vec![shader("pixel-sort", &plain)]));
     cases.push((
         "composition: footage, 9 shapes, 2,000 particles, 4 shader effects, blur",
         heavy,

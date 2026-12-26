@@ -28,6 +28,7 @@
   posterize, CRT screen, digital glitch, plasma, directional blur, zoom and spin blur, lens blur, wave, VHS tape and
   old film. They work on footage, solids and adjustment layers. The VFX Studio
   has an editor for their code (WGSL) with colours, mistakes by line and a live picture, and saves your own effects.
+- Three more shader effects: lens flare, heat distortion and pixel sorting.
 - Effect settings take keyframes: ◇ beside each setting in Effects adds one at the playhead, ◀ and ▶ go between them.
   The effects of the selected clip now stand at the top of that panel.
 - Fixed: "Paste attributes" moved the puppet poses of the clip that was pasted onto.

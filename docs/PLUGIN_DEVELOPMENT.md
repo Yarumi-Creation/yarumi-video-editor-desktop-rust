@@ -16,7 +16,7 @@ here keeps working. A plugin written for a newer version is refused with a messa
 
 ## Where they live
 
-- Built in: `assets/plugins/*.json` (film grain, vignette, pixelate, chromatic shift) and the eighteen effects in
+- Built in: `assets/plugins/*.json` (film grain, vignette, pixelate, chromatic shift) and the 21 effects in
   `assets/shaders/*.wgsl`, compiled into the app. They are the examples to start from.
 - Yours: the `plugins` folder inside Yarumi's user config folder. On Windows this is
   `%APPDATA%\Yarumi\Yarumi\config\plugins`. **Effects → Open plugins folder** creates and opens it.

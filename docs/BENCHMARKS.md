@@ -64,6 +64,7 @@ until the frame is done. Without decoding. The CPU leaves shader effects out.
 | 4 layers of the same picture | 12.0 | 5.3 |
 | glow | 12.7 | 13.8 |
 | lens blur | 10.5 | 11.0 |
+| pixel sorting | – | 48.4 |
 | footage, 9 shapes, 2,000 particles, 4 shader effects, blur | 28.7 | 29.8 |
 | one node used 8 times | 119.9 | 15.7 |
 
