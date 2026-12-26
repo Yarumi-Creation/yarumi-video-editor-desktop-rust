@@ -65,6 +65,14 @@ pub struct LayerProps {
     /// Which light it is (unused by other clips).
     #[serde(skip_serializing_if = "crate::LightKind::is_default")]
     pub light: crate::LightKind,
+    /// Points at, reaches for or moves along another layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tie: Option<crate::Tie>,
+    /// Keeps its rotation or its size when the parent turns or grows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_turn: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_size: bool,
 }
 
 impl LayerProps {
@@ -84,6 +92,12 @@ impl LayerProps {
                     ..m
                 })
             }),
+            tie: self.tie.and_then(|t| {
+                Some(crate::Tie {
+                    target: *ids.get(&t.target)?,
+                    ..t
+                })
+            }),
             ..self
         }
     }
@@ -100,7 +114,7 @@ pub struct Placement {
 }
 
 /// (x, y) turned clockwise on screen by `deg`.
-fn turn(x: f64, y: f64, deg: f64) -> (f64, f64) {
+pub(crate) fn turn(x: f64, y: f64, deg: f64) -> (f64, f64) {
     let (sin, cos) = deg.to_radians().sin_cos();
     (x * cos - y * sin, x * sin + y * cos)
 }
@@ -134,21 +148,6 @@ impl Placement {
 
 const TRANSFORM: [Prop; 4] = [Prop::PosX, Prop::PosY, Prop::Scale, Prop::Rotation];
 
-impl Sequence {
-    /// The clip's own placement at `frame`: it turns and scales around its anchor, which sits at its position.
-    fn own_placement(&self, clip: &Clip, frame: i64) -> Placement {
-        let p = |prop| self.param(clip, prop, frame);
-        let (scale, rotation) = (p(Prop::Scale) / 100.0, p(Prop::Rotation));
-        let (ax, ay) = turn(p(Prop::AnchorX) * scale, p(Prop::AnchorY) * scale, rotation);
-        Placement {
-            x: p(Prop::PosX) - ax,
-            y: p(Prop::PosY) - ay,
-            scale,
-            rotation,
-        }
-    }
-}
-
 impl Clip {
     /// Whether position, scale or rotation has keyframes or a formula.
     pub fn moves(&self) -> bool {
@@ -174,37 +173,10 @@ impl Sequence {
         self.clip(clip.layer.parent?)
     }
 
-    /// Placement of `clip` at `frame` with every parent applied.
-    pub fn placement(&self, clip: &Clip, frame: i64) -> Placement {
-        let mut out = self.own_placement(clip, frame);
-        let mut at = clip;
-        // Commands refuse parent loops; the bound keeps a damaged project file from hanging here.
-        for _ in 0..self.tracks.iter().map(|t| t.clips.len()).sum() {
-            let Some(p) = self.parent_of(at) else { break };
-            out = out.within(self.own_placement(p, frame));
-            at = p;
-        }
-        out
-    }
-
     /// The corners a pinned clip's picture is drawn between at `frame` (see `ClipParams::pin`).
     pub fn pin_at(&self, clip: &Clip, frame: i64) -> Option<[[f32; 2]; 4]> {
         let corners = crate::shape_at(&clip.params.pin, clip.source_frame(frame))?;
         corners.try_into().ok()
-    }
-
-    /// Whether `clip` is `target` or follows it, directly or through other layers.
-    pub fn follows(&self, clip: ClipId, target: ClipId) -> bool {
-        let mut seen = Vec::new();
-        let mut at = Some(clip);
-        while let Some(id) = at.filter(|id| !seen.contains(id)) {
-            if id == target {
-                return true;
-            }
-            seen.push(id);
-            at = self.clip(id).and_then(|c| c.layer.parent);
-        }
-        false
     }
 
     /// Whether another layer uses `id` as its matte; such a layer is not drawn itself.
@@ -216,7 +188,7 @@ impl Sequence {
     }
 
     /// Checks that `clip` may refer to `other`: both on video tracks, not the same, the first one unlocked.
-    fn layer_pair(&self, clip: ClipId, other: Option<ClipId>) -> Result<(), EditError> {
+    pub(crate) fn layer_pair(&self, clip: ClipId, other: Option<ClipId>) -> Result<(), EditError> {
         let track = |id| {
             let (t, _) = self.find_clip(id).ok_or(EditError::ClipNotFound)?;
             Ok(&self.tracks[t])
@@ -261,30 +233,39 @@ impl Sequence {
                     c.params.get_mut(prop).value = v.clamp(lo, hi);
                 }
             }
-            return Ok(());
+            return self.check_loops(clip);
         }
         let world = self.placement(c, frame);
-        let local = match parent.and_then(|p| self.clip(p)) {
-            Some(p) => world
-                .relative_to(self.placement(p, frame))
-                .ok_or_else(|| EditError::Invalid(format!("{} is scaled to nothing", p.name)))?,
-            None => world,
+        // The anchor sits at the position, so that is what is kept in place.
+        let joint = self.joint(c, world, frame);
+        let mut local = Placement {
+            x: joint.0,
+            y: joint.1,
+            ..world
         };
+        if let Some(p) = parent.and_then(|p| self.clip(p)) {
+            local = local
+                .relative_to(self.placement(p, frame))
+                .ok_or_else(|| EditError::Invalid(format!("{} is scaled to nothing", p.name)))?;
+            if c.layer.own_turn {
+                local.rotation = world.rotation;
+            }
+            if c.layer.own_size {
+                local.scale = world.scale;
+            }
+        }
         let keep = !c.moves();
         let (t, i) = self.find_clip(clip).ok_or(EditError::ClipNotFound)?;
         let c = &mut self.tracks[t].clips[i];
         c.layer.parent = parent;
         if keep {
-            // Back from the drawn centre to the position, which is where the anchor sits.
-            let (ax, ay) = (c.param(Prop::AnchorX, frame), c.param(Prop::AnchorY, frame));
-            let (ax, ay) = turn(ax * local.scale, ay * local.scale, local.rotation);
-            let values = [local.x + ax, local.y + ay, local.scale * 100.0, local.rotation];
+            let values = [local.x, local.y, local.scale * 100.0, local.rotation];
             for (prop, v) in TRANSFORM.into_iter().zip(values) {
                 let (lo, hi) = prop.range();
                 c.params.get_mut(prop).value = v.clamp(lo, hi);
             }
         }
-        Ok(())
+        self.check_loops(clip)
     }
 
     pub(crate) fn set_matte(&mut self, clip: ClipId, matte: Option<Matte>) -> Result<(), EditError> {
@@ -504,6 +485,7 @@ mod tests {
                 mode: MatteMode::Luma,
             }),
             label: 3,
+            ..Default::default()
         };
         let got = props.remapped(&HashMap::from([(a, new_a)]));
         assert_eq!((got.parent, got.matte, got.label), (Some(new_a), None, 3));

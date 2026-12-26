@@ -45,6 +45,9 @@
 - Motion that follows sound: Measure sound on an audio clip finds its loudness, frequencies and hits. Formulas can then
   use `loudness`, `bass`, `mids`, `treble`, `beat` and `band(1)` to `band(16)`, for any parameter, also while the track is
   muted. A new Spectrum pattern draws the bands as bars.
+- Rigging in compositions: a layer can look at another one, reach for it (its two parents bend like an arm, to either
+  side) or move along the outline of a shape. The strength takes keyframes, so animation by hand and by reaching blend.
+  A layer can also keep its own turn or size while its parent moves it.
 - Solids have their colour in the Inspector.
 - Fixed: template settings for a mask's place, size or feather had no effect.
 - Keys can also take out the dark or the bright parts, grow, shrink and soften the edge, and show the matte.

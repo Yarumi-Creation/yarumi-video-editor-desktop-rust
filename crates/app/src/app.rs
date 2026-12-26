@@ -35,6 +35,7 @@ mod nodes;
 mod params;
 mod particles;
 pub mod quality;
+mod rig;
 mod scene;
 mod sequences;
 mod shader;
@@ -2432,6 +2433,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     scene::wire(ui, app);
     particles::wire(ui, app);
     hearing::wire(ui, app);
+    rig::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));

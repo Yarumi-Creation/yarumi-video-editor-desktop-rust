@@ -71,6 +71,18 @@ export global ParamsUi {
     // "preset", "emitter", "look", "colours", "from" or "sprite" with a number; "start", "end", "burst" or "seed" with
     // what was typed; "add" or "running" to switch it.
     callback set-particles(string, string);
+    // The selection is a flat layer of a composition: its tie (0 none, 1 look at, 2 reach, 3 outline) and what it takes
+    // from its parent.
+    in property <bool> has-rig;
+    in property <int> rig-kind;
+    in property <string> rig-target;
+    in property <[string]> rig-targets;
+    in property <bool> rig-on;
+    in property <bool> rig-child;
+    in property <bool> rig-own-turn;
+    in property <bool> rig-own-size;
+    // "kind", "target" with a number; "on", "turn" and "size" switch.
+    callback set-rig(string, int);
     // The selection has the sound of a media file; percent done while measuring it, or -1.
     in property <bool> can-measure;
     in property <bool> measured;
@@ -642,6 +654,31 @@ export component ParamsPanel inherits VerticalLayout {
             Field { horizontal-stretch: 1; value: ParamsUi.particle-seed; label: "Seed: another number gives other particles"; accepted(t) => { ParamsUi.set-particles("seed", t); } done => { root.done(); } }
         }
         Text { text: ParamsUi.particle-note; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+    }
+    if ParamsUi.has-rig: VerticalLayout {
+        spacing: 4px;
+        padding-bottom: 4px;
+        function set(what: string, i: int) { ParamsUi.set-rig(what, i); root.done(); }
+        ParticleChips { title: "Follow"; names: ["None", "Look at", "Reach", "Outline"]; chosen: ParamsUi.rig-kind; picked(i) => { set("kind", i); } }
+        if ParamsUi.rig-kind > 0: ChoiceField { title: "Layer"; value: ParamsUi.rig-target; choices: ParamsUi.rig-targets; picked(i) => { set("target", i); } }
+        if ParamsUi.rig-kind > 1: Chip {
+            height: 20px;
+            text: ParamsUi.rig-kind == 2 ? "Bend the other way" : "Turn with the outline";
+            on: ParamsUi.rig-on;
+            clicked => { set("on", 0); }
+        }
+        if ParamsUi.rig-child: HorizontalLayout {
+            spacing: 4px;
+            Text { text: "Parent"; width: 52px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Chip { horizontal-stretch: 1; height: 20px; text: "Turns it"; on: !ParamsUi.rig-own-turn; clicked => { set("turn", 0); } }
+            Chip { horizontal-stretch: 1; height: 20px; text: "Scales it"; on: !ParamsUi.rig-own-size; clicked => { set("size", 0); } }
+        }
+        if ParamsUi.rig-kind > 0: Text {
+            text: ParamsUi.rig-kind == 1 ? "Its right-hand side points at that layer; Rotation is added." : (ParamsUi.rig-kind == 2 ? "Its parent and that one's parent turn like an arm so that this layer gets there." : "Animate Along outline to move it round the layer's shape or mask.");
+            color: Theme.text-faint;
+            font-size: Theme.fs-small;
+            wrap: word-wrap;
+        }
     }
     if ParamsUi.can-measure || ParamsUi.measuring >= 0: VerticalLayout {
         spacing: 4px;

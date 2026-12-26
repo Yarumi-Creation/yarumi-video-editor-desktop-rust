@@ -57,7 +57,10 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
   nodes or too much reuse is dropped when the project is opened.
 - Optional sequence field `comp` (makes the sequence a composition): `{ background: [r, g, b, a], duration }`, the
   duration in frames. Its picture ends there, whatever its clips' lengths.
-- Optional clip field `layer` (omitted when default): `{ parent, matte: { layer, mode }, label }`. `parent` and
+- Optional clip field `layer` (omitted when default): `{ parent, matte: { layer, mode }, label,
+  tie: { kind, target, on }, own_turn, own_size }`. `kind` is `"LookAt"`, `"Reach"` or `"Outline"`, `on` its switch (bend the
+  other way, turn with the outline); `params.tie` is its strength in percent and `params.along` the percent of the way round.
+  `own_turn` and `own_size` keep the parent's rotation or scale out. `parent` and
   `matte.layer` are clip `id`s of the same sequence; a missing clip counts as none. `mode` is `"Alpha"`,
   `"AlphaInverted"`, `"Luma"` or `"LumaInverted"`. `params.anchor_x` / `anchor_y` (omitted while zero) move the point
   a clip scales and turns around, in sequence pixels.

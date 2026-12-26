@@ -36,7 +36,7 @@ pub(super) fn unit(p: Prop) -> (&'static str, f32, i32) {
         Prop::Vary | Prop::EndSize | Prop::FadeIn | Prop::FadeOut => ("%", 0.5, 0),
         Prop::PosZ | Prop::Reach => ("px", 2.0, 0),
         Prop::Tilt | Prop::Turn | Prop::ViewAngle | Prop::Cone => ("°", 0.5, 1),
-        Prop::Distance | Prop::Intensity | Prop::ConeSoft => ("%", 0.5, 1),
+        Prop::Distance | Prop::Intensity | Prop::ConeSoft | Prop::Tie | Prop::Along => ("%", 0.5, 1),
     }
 }
 
@@ -72,6 +72,12 @@ impl App {
             }
             if light {
                 rows.extend(Prop::LIGHT.map(|p| (v, p)));
+            }
+            if let Some(tie) = self.clip(v).and_then(|c| c.layer.tie) {
+                rows.push((v, Prop::Tie));
+                if tie.kind == yarumi_timeline::TieKind::Outline {
+                    rows.push((v, Prop::Along));
+                }
             }
             let unseen = camera || light;
             let space = self.clip(v).is_some_and(|c| c.layer.space);
@@ -367,6 +373,7 @@ impl App {
         self.refresh_fill(&g);
         self.refresh_particles(&g);
         self.refresh_hearing(&g);
+        self.refresh_rig(&g);
         let modes: Vec<_> = self
             .blendable()
             .iter()

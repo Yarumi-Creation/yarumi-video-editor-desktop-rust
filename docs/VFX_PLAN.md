@@ -84,6 +84,13 @@ and what comes next. Nothing listed under "Next" exists yet.
   compressor. Only media files, not nested sequences, and their first 30 minutes. Text letters and Manim scenes cannot
   read it yet, and there is no waveform graphic.
 
+- Rigging (`timeline/src/rig.rs`): ties are worked out inside `Sequence::placement`, so masks, tracking, particles, matte
+  layers, preview and export all see them. Reach is the exact two-bone solution, not an iteration. Ties that would make a
+  layer follow itself are refused, and a damaged file cannot hang the editor.
+- Limits of rigging: flat layers only, and arms of two bones. An outline is right for shapes and for pictures with the
+  frame's proportions. Copying another layer's position, rotation or scale, and keeping a distance, are done with formulas
+  (`layer("Ball").x`), whose values are those before the parents.
+
 ## Phase 5: 3D layers, cameras, lights, particles — done, with limits
 
 - `timeline/src/space.rs` places clips in space (a 3×4 matrix per clip, parents included). `compositor/src/space.rs` turns
@@ -111,5 +118,5 @@ and what comes next. Nothing listed under "Next" exists yet.
 | 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
 | 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked and combined masks *(done)*, better keying *(partly)*, roto masks |
 | 5 | 3D layers, cameras, lights, particles *(done)* |
-| 6 | Rigging, deformation, time effects, audio-driven parameters *(done)*, Manim as layers |
+| 6 | Rigging *(done)*, deformation, time effects, audio-driven parameters *(done)*, Manim as layers |
 | 7 | Plugin nodes, interchange, optimization, documentation |

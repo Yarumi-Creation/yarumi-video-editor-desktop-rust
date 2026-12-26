@@ -258,6 +258,9 @@ pub enum Prop {
     Reach,
     Cone,
     ConeSoft,
+    /// Tied layers: percent of the tie that counts, and percent of the way round the outline.
+    Tie,
+    Along,
     /// Speed ramp multiplier in percent of the clip speed (100 = unchanged). Keyframed, it speeds up or
     /// slows down the media inside the clip without changing the clip's length.
     Ramp,
@@ -336,12 +339,15 @@ impl Prop {
     /// Shown only for lights.
     pub const LIGHT: [Prop; 4] = [Prop::Intensity, Prop::Reach, Prop::Cone, Prop::ConeSoft];
 
+    /// Shown only for layers tied to another one.
+    pub const TIED: [Prop; 2] = [Prop::Tie, Prop::Along];
+
     /// Every parameter there is.
     pub fn all() -> impl Iterator<Item = Prop> {
         let video = Self::VIDEO.into_iter().chain([Prop::Volume, Prop::Ramp]);
         let made = Self::MASK.into_iter().chain(Self::PATTERN);
         let space = Self::SPACE.into_iter().chain(Self::CAMERA).chain(Self::LIGHT);
-        let space = space.chain(Self::PARTICLES);
+        let space = space.chain(Self::PARTICLES).chain(Self::TIED);
         video.chain(made).chain(space)
     }
 
@@ -378,6 +384,8 @@ impl Prop {
             Prop::Reach => "Reach",
             Prop::Cone => "Cone",
             Prop::ConeSoft => "Cone softness",
+            Prop::Tie => "Tie strength",
+            Prop::Along => "Along outline",
             Prop::Ramp => "Speed ramp",
             _ => self.particle_info().map_or("", |i| i.2),
         }
@@ -415,6 +423,8 @@ impl Prop {
             Prop::Reach => (0.0, 1_000_000.0),
             Prop::Cone => (1.0, 175.0),
             Prop::ConeSoft => (0.0, 100.0),
+            Prop::Tie => (0.0, 100.0),
+            Prop::Along => (-100_000.0, 100_000.0),
             Prop::Ramp => (10.0, 1000.0),
             _ => self.particle_info().map_or((0.0, 0.0), |i| i.3),
         }
@@ -478,6 +488,10 @@ pub struct ClipParams {
     #[serde(skip_serializing_if = "Param::is_thirty")]
     pub cone_soft: Param,
     #[serde(skip_serializing_if = "Param::is_unramped")]
+    pub tie: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub along: Param,
+    #[serde(skip_serializing_if = "Param::is_unramped")]
     pub ramp: Param,
     #[serde(skip_serializing_if = "crate::ParticleParams::is_default")]
     pub particles: Box<crate::ParticleParams>,
@@ -524,6 +538,8 @@ impl Default for ClipParams {
             reach: Param::constant(0.0),
             cone: Param::constant(60.0),
             cone_soft: Param::constant(30.0),
+            tie: Param::constant(100.0),
+            along: Param::constant(0.0),
             ramp: Param::constant(100.0),
             particles: Default::default(),
             shape: Vec::new(),
@@ -566,6 +582,8 @@ impl ClipParams {
             Prop::Reach => &self.reach,
             Prop::Cone => &self.cone,
             Prop::ConeSoft => &self.cone_soft,
+            Prop::Tie => &self.tie,
+            Prop::Along => &self.along,
             Prop::Ramp => &self.ramp,
             _ => self.particles.get(p).unwrap_or(&self.ramp),
         }
@@ -610,6 +628,8 @@ impl ClipParams {
             Prop::Reach => &mut self.reach,
             Prop::Cone => &mut self.cone,
             Prop::ConeSoft => &mut self.cone_soft,
+            Prop::Tie => &mut self.tie,
+            Prop::Along => &mut self.along,
             Prop::Ramp => &mut self.ramp,
             _ => self.particles.get_mut(p).unwrap_or(&mut self.ramp),
         }

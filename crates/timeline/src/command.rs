@@ -74,6 +74,18 @@ pub enum EditCommand {
         parent: Option<ClipId>,
         frame: i64,
     },
+    /// Makes a layer point at, reach for or move along another one, or stops doing so.
+    SetTie {
+        clip: ClipId,
+        tie: Option<crate::Tie>,
+    },
+    /// Whether a layer keeps its own rotation and size when its parent turns and grows.
+    SetInherit {
+        clip: ClipId,
+        own_turn: bool,
+        own_size: bool,
+        frame: i64,
+    },
     /// Cuts a layer out by another layer's picture, or stops doing so.
     SetMatte {
         clip: ClipId,
@@ -393,6 +405,8 @@ impl EditCommand {
             SetExpr { expr: None, .. } => "Remove Formula",
             SetExpr { .. } => "Formula",
             SetParent { .. } => "Parent Layer",
+            SetTie { .. } => "Tie Layer",
+            SetInherit { .. } => "Follow Parent",
             SetMatte { matte: None, .. } => "Remove Matte",
             SetMatte { .. } => "Track Matte",
             SetSpace { .. } => "3D Layer",
@@ -655,6 +669,13 @@ impl EditCommand {
                 seq.graph = graph.clone();
             }
             SetParent { clip, parent, frame } => seq.set_parent(*clip, *parent, *frame)?,
+            SetTie { clip, tie } => seq.set_tie(*clip, *tie)?,
+            SetInherit {
+                clip,
+                own_turn,
+                own_size,
+                frame,
+            } => seq.set_inherit(*clip, *own_turn, *own_size, *frame)?,
             SetMatte { clip, matte } => seq.set_matte(*clip, *matte)?,
             SetSpace { clip, on } => {
                 let c = clip_mut(seq, *clip)?;

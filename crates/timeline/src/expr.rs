@@ -132,7 +132,7 @@ pub const VARIABLES: [(&str, &str); 14] = [
 ];
 
 /// Names of the parameters after `this.`, `parent.` and `layer("name").`.
-pub const PROPS: [(&str, Prop); 50] = [
+pub const PROPS: [(&str, Prop); 52] = [
     ("x", Prop::PosX),
     ("y", Prop::PosY),
     ("scale", Prop::Scale),
@@ -164,6 +164,8 @@ pub const PROPS: [(&str, Prop); 50] = [
     ("reach", Prop::Reach),
     ("cone", Prop::Cone),
     ("cone_soft", Prop::ConeSoft),
+    ("tie", Prop::Tie),
+    ("along", Prop::Along),
     ("rate", Prop::Rate),
     ("life", Prop::Life),
     ("speed", Prop::Speed),
