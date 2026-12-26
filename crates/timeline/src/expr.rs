@@ -447,7 +447,13 @@ impl Eval<'_> {
                         .layer_named(name, self.frame(time))
                         .ok_or_else(|| format!("there is no layer \"{name}\""))?,
                 };
-                self.param(other, *p, time)?
+                // Of several masks a formula reads the first, or the one it belongs to.
+                let same = matches!(of, Of::This) && Prop::MASK.contains(&prop);
+                if Prop::MASK.contains(p) && !same {
+                    self.param(&other.with_mask(0), *p, time)?
+                } else {
+                    self.param(other, *p, time)?
+                }
             }
             Node::Neg(a) => -self.node(a, clip, prop, time)?,
             Node::Not(a) => truth(self.node(a, clip, prop, time)? == 0.0),
@@ -596,7 +602,16 @@ impl Sequence {
         }
     }
 
-    /// The clip's shape mask as drawn at sequence frame `frame`.
+    /// All masks of the clip as drawn at sequence frame `frame`, in order.
+    pub fn masks_at(&self, clip: &Clip, frame: i64) -> Vec<(crate::MaskOp, Mask)> {
+        let one = |i| {
+            let c = clip.with_mask(i);
+            Some((c.masks.op, self.mask_at(&c, frame)?))
+        };
+        (0..clip.mask_count()).filter_map(one).collect()
+    }
+
+    /// The clip's (edited) shape mask as drawn at sequence frame `frame`.
     pub fn mask_at(&self, clip: &Clip, frame: i64) -> Option<Mask> {
         let mut m = clip.mask_at(clip.source_frame(frame))?;
         for prop in Prop::MASK {

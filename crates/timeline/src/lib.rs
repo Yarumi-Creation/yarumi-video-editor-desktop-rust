@@ -26,9 +26,9 @@ pub use edit::{Edge, EditError};
 pub use layer::{Composition, LayerProps, Matte, MatteMode, Placement};
 pub use model::eval as eval_curve;
 pub use model::{
-    AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, KeyBy, LinkId, Marker, Mask, MaskShape,
-    Outline, PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign, TextStyle, Track, TrackKind, Transition, Wheel,
-    WipeShape, dip_strength, shape_at,
+    AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, KeyBy, LinkId, Marker, Mask, MaskOp,
+    MaskShape, MaskStack, OtherMask, Outline, PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign, TextStyle,
+    Track, TrackKind, Transition, Wheel, WipeShape, dip_strength, shape_at,
 };
 pub use nodes::{Node, NodeGraph, NodeKind};
 pub use pattern::{Pattern, PatternKind};

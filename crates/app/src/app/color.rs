@@ -4,7 +4,9 @@ use super::App;
 use slint::{ComponentHandle, Model};
 use std::rc::Rc;
 use yarumi_core::ClipId;
-use yarumi_timeline::{ChromaKey, ColorWheels, Curves, EditCommand, KeyBy, Mask, MaskShape, Prop, TrackKind, Wheel};
+use yarumi_timeline::{
+    ChromaKey, ColorWheels, Curves, EditCommand, KeyBy, Mask, MaskOp, MaskShape, Prop, TrackKind, Wheel,
+};
 use yarumi_ui::{ColorUi, CurvePt, MainWindow, WheelVal};
 
 impl App {
@@ -103,6 +105,10 @@ impl App {
             .and_then(|id| self.clip(*id))
             .map_or(0, |c| c.params.shape.len());
         g.set_mask_shape_keys(keys as i32);
+        let one = self.mask_clip();
+        g.set_mask_count(one.map_or(0, |c| c.mask_count()) as i32);
+        g.set_mask_index(one.map_or(0, |c| c.mask_index()) as i32);
+        g.set_mask_op(one.map_or(0, |c| c.masks.op as i32));
         self.refresh_mask_values(ui);
     }
 
@@ -127,6 +133,46 @@ impl App {
             g.set_mask_values(slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(
                 vals.to_vec(),
             ))));
+        }
+    }
+
+    /// The selected clip if it is the only one; its masks can be listed.
+    fn mask_clip(&self) -> Option<&yarumi_timeline::Clip> {
+        match self.lut_targets()[..] {
+            [id] => self.clip(id),
+            _ => None,
+        }
+    }
+
+    fn add_mask(&mut self) {
+        let Some((clip, m)) = self.mask_clip().and_then(|c| Some((c.id, c.mask?))) else {
+            return;
+        };
+        self.exec(EditCommand::AddMask {
+            clip,
+            // Beside the one it is copied from, so that it can be seen.
+            mask: Mask {
+                x: if m.x > 50.0 { m.x - 20.0 } else { m.x + 20.0 },
+                ..m
+            },
+            op: MaskOp::Add,
+        });
+        self.refresh();
+    }
+
+    /// Edits mask `index`; `op` below zero leaves what it does.
+    fn edit_mask(&mut self, index: i32, op: i32) {
+        let Some(c) = self.mask_clip() else { return };
+        let (clip, index) = (c.id, index.max(0) as usize);
+        let op = match op {
+            0 => MaskOp::Add,
+            1 => MaskOp::Subtract,
+            2 => MaskOp::Intersect,
+            _ => c.with_mask(index).masks.op,
+        };
+        if index != c.mask_index() || op != c.masks.op {
+            self.exec(EditCommand::EditMask { clip, index, op });
+            self.refresh();
         }
     }
 
@@ -517,6 +563,10 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     });
     let a = app.clone();
     g.on_set_mask_curved(move |on| a.borrow_mut().set_mask_curved(on));
+    let a = app.clone();
+    g.on_add_mask(move || a.borrow_mut().add_mask());
+    let a = app.clone();
+    g.on_edit_mask(move |i, op| a.borrow_mut().edit_mask(i, op));
     let a = app.clone();
     g.on_set_mask_animated(move |on| a.borrow_mut().set_mask_animated(on));
     let a = app.clone();

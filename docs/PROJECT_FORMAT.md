@@ -36,6 +36,9 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
   clip shows; a value of the wrong type is ignored and numbers are clamped. Optional `comp.hold`: the frame where a
   longer clip waits and a shorter one skips. Optional clip field `fill`: RGBA in place of a solid's colour. Older
   versions ignore all four.
+- Optional clip field `masks`, for a clip with several: `{ at, op, others: [{ mask, op, params, shape }] }`. The mask in
+  `mask` (keyframes in `params`) is number `at` in the order they are applied; `others` are the rest, each with its five
+  parameters (x, y, width, height, feather) and shape keys. `op` is `"Add"`, `"Subtract"` or `"Intersect"`.
 - Optional clip field `trackers`: `[{ name, region, pattern, search, start, samples: [{ points: [[x, y], …], score }] }]`.
   `start` is the source frame of the first sample, the rest follow frame by frame; points are fractions of the clip's
   picture; a `region` has its four corners. Optional `params.pin`: `[{ frame, corners }]`, where the picture's corners

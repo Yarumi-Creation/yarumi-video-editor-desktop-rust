@@ -303,6 +303,18 @@ pub enum EditCommand {
         clips: Vec<ClipId>,
         mask: Option<crate::Mask>,
     },
+    /// One more mask on the clip, which is then the edited one.
+    AddMask {
+        clip: ClipId,
+        mask: crate::Mask,
+        op: crate::MaskOp,
+    },
+    /// Chooses which of the clip's masks is edited and what that one does to those before it.
+    EditMask {
+        clip: ClipId,
+        index: usize,
+        op: crate::MaskOp,
+    },
     /// Multicam cut: from frame `at` on, the clip (split there, with its linked partners, unless `at` is
     /// its start) shows `angle` of its nested sequence (`None` draws every track).
     SetAngle {
@@ -421,6 +433,8 @@ impl EditCommand {
             SetKey { .. } => "Chroma Key",
             SetMask { mask: None, .. } => "Remove Mask",
             SetMask { .. } => "Mask",
+            AddMask { .. } => "Add Mask",
+            EditMask { .. } => "Mask",
             SetAngle { .. } => "Switch Angle",
             SetDissolve { frames: 0, .. } => "Remove Transition",
             SetDissolve { .. } => "Transition Length",
@@ -980,11 +994,30 @@ impl EditCommand {
                 for id in clips {
                     let c = clip_mut(seq, *id)?;
                     changed |= c.mask != mask;
-                    c.mask = mask;
+                    match mask {
+                        None => c.remove_mask(),
+                        some => c.mask = some,
+                    }
                 }
                 if !changed {
                     return Err(EditError::NoOp);
                 }
+            }
+            AddMask { clip, mask, op } => {
+                if !clip_mut(seq, *clip)?.add_mask(*mask, *op) {
+                    return Err(EditError::Invalid(format!(
+                        "a clip can have at most {} masks",
+                        crate::MaskStack::MAX
+                    )));
+                }
+            }
+            EditMask { clip, index, op } => {
+                let c = clip_mut(seq, *clip)?;
+                if *index >= c.mask_count() || (*index == c.mask_index() && *op == c.masks.op) {
+                    return Err(EditError::NoOp);
+                }
+                c.edit_mask(*index);
+                c.masks.op = *op;
             }
             SetAngle { clip, at, angle } => {
                 let (ti, ci) = seq.find_clip(*clip).ok_or(EditError::ClipNotFound)?;

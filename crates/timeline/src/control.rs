@@ -98,6 +98,8 @@ impl Control {
             Field::PatternFrom => Setting::Colour(c.pattern.from),
             Field::PatternTo => Setting::Colour(c.pattern.to),
             Field::Media => Setting::Asset(c.asset),
+            // Of several masks the first.
+            Field::Param(p) if Prop::MASK.contains(p) => Setting::Number(c.with_mask(0).param(*p, c.start)),
             Field::Param(p) => Setting::Number(c.params.get(*p).at(c.source_in)),
             Field::Effect(i, id) => {
                 let p = c.effects.get(*i)?.params.iter().find(|p| p.id == *id)?;
@@ -147,6 +149,12 @@ impl Control {
                     1 => TextAlign::Center,
                     _ => TextAlign::Right,
                 }
+            }
+            (Field::Param(p), Setting::Number(v)) if Prop::MASK.contains(p) => {
+                let (v, edited) = (number(c, *v), c.mask_index());
+                c.edit_mask(0);
+                c.edit_param(*p, |q| *q = Param::constant(v));
+                c.edit_mask(edited);
             }
             (Field::Param(p), Setting::Number(v)) => *c.params.get_mut(*p) = Param::constant(number(c, *v)),
             (Field::Effect(i, id), Setting::Number(v)) => {
@@ -219,6 +227,24 @@ mod tests {
         );
         assert_eq!([at(0, 60), at(49, 60), at(50, 60), at(59, 60)], [0, 49, 90, 99]);
         assert_eq!([at(50, 100), at(99, 100)], [50, 99]);
+    }
+
+    #[test]
+    fn mask_settings_move_the_first_mask() {
+        let mut s = template();
+        let mask = |x| crate::Mask {
+            x,
+            ..crate::Mask::new(crate::MaskShape::Ellipse)
+        };
+        let c = &mut s.tracks[0].clips[0];
+        c.add_mask(mask(10.0), crate::MaskOp::Add);
+        c.add_mask(mask(20.0), crate::MaskOp::Add);
+        let control = Control::new("X", c.id, Field::Param(Prop::MaskX));
+        assert_eq!(control.read(c), Some(Setting::Number(10.0)));
+        control.write(c, &Setting::Number(33.0));
+        let c = c.clone();
+        let x: Vec<f32> = s.masks_at(&c, c.start).iter().map(|(_, m)| m.x).collect();
+        assert_eq!((x, c.mask_index()), (vec![33.0, 20.0], 1));
     }
 
     #[test]

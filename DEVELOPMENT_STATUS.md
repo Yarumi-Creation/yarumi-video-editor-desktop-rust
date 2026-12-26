@@ -149,4 +149,5 @@ See docs/VFX_PLAN.md for the design, limits and next phases.
 | Stabilization | ✅ / 🟡 | from a track: stand still or even out over a time, position only or with turn and size, enlarged up to 2× to hide borders (it says when that is not enough). Unit tests: tracked points stand still, borders covered in every frame, a steady move survives while the shake goes. GUI verified: one shot, enlarged 3 %. No perspective stabilization, motion limits or side-by-side comparison; undo compares |
 | Corner pin | ✅ / 🟡 | CPU and GPU agree (test with a bent, masked, partly outside layer); corners reached exactly in a unit test. GUI verified over a tracked region |
 | Key by brightness, edge grow / soften, matte view | ✅ / 🟡 | CPU and GPU agree; unit tests. GUI verified: dark key, shrunk edge, matte. No difference key, light wrap or colour matching |
-| Camera solving, several masks per layer, 3D, particles, rigging | ⬜ | |
+| Several masks per clip | ✅ / 🟡 | up to 8, add / subtract / intersect, each with its own keyframes. CPU and GPU agree; unit tests (own keyframes, choosing one changes nothing, removal, speed change, formulas, saving). GUI verified: adding, subtracting, moving by number. Not tried by hand: dragging the second mask in the viewer |
+| Camera solving, 3D, particles, rigging | ⬜ | |

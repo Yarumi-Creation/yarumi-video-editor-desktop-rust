@@ -7,7 +7,10 @@
 use crate::{
     FrameSource, Layer, OFFLINE, Source, canvas_height, colour_tables, decode_box, decoded, fit, nested_size, radii,
 };
-use yarumi_timeline::{BlendMode, MatteMode};
+use yarumi_timeline::{BlendMode, MaskOp, MaskStack, MatteMode};
+
+/// Numbers of a mask outline.
+const POLY: usize = 2 * yarumi_timeline::Outline::MAX_POLYGON;
 
 pub struct GpuCompositor {
     device: wgpu::Device,
@@ -838,8 +841,12 @@ impl GpuCompositor {
             let ((mode, axis), progress, soft) = layer.wipe.map_or(((0.0, [0.0; 3]), 1.0, 1.0), |wp| {
                 (wp.params(w, h), wp.progress, crate::Wipe::SOFT)
             });
-            let mut poly = [0.0f32; 2 * yarumi_timeline::Outline::MAX_POLYGON];
-            let mask = layer.mask.map_or([0.0; 8], |m| {
+            // Per mask: place, kind, outline; the first without a kind ends the list.
+            let first = layer.mask.map(|m| (MaskOp::Add, m));
+            let masks = first.into_iter().chain(layer.more_masks.iter().copied());
+            let mut shapes = Vec::with_capacity(8 + POLY);
+            for (op, m) in masks.take(MaskStack::MAX) {
+                let mut poly = [0.0f32; POLY];
                 let (shape, n) = match m.shape {
                     yarumi_timeline::MaskShape::Rectangle => (1.0, 0),
                     yarumi_timeline::MaskShape::Ellipse => (2.0, 0),
@@ -851,18 +858,20 @@ impl GpuCompositor {
                         (3.0, outline.len())
                     }
                 };
-                [
+                shapes.extend([
                     m.x / 100.0,
                     m.y / 100.0,
                     m.width / 200.0,
                     m.height / 200.0,
                     shape,
                     m.feather / 100.0,
-                    if m.invert { 1.0 } else { 0.0 },
+                    if m.invert { 1.0 } else { 0.0 } + 2.0 * op as u8 as f32,
                     n as f32,
-                ]
-            });
-            let head: [f32; 24] = [
+                ]);
+                shapes.extend(poly);
+            }
+            shapes.resize(MaskStack::MAX * (8 + POLY), 0.0);
+            let head: [f32; 16] = [
                 w as f32 / 2.0 + x.x * w as f32,
                 h as f32 / 2.0 + x.y * h as f32,
                 base.0 * x.scale,
@@ -879,14 +888,6 @@ impl GpuCompositor {
                 axis[1],
                 axis[2],
                 progress,
-                mask[0],
-                mask[1],
-                mask[2],
-                mask[3],
-                mask[4],
-                mask[5],
-                mask[6],
-                mask[7],
             ];
             // Rows of the corner pin, each filled up to a vec4; the first one's end says whether there is one.
             let pin: [f32; 12] = layer.pin.map_or([0.0; 12], |m| {
@@ -895,7 +896,7 @@ impl GpuCompositor {
             let bytes: Vec<u8> = head
                 .iter()
                 .chain(&pin)
-                .chain(&poly)
+                .chain(&shapes)
                 .flat_map(|v| v.to_ne_bytes())
                 .collect();
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {

@@ -68,7 +68,10 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Limits: this is 2D tracking of video files. It does not solve the camera's place in space, and nested compositions,
   titles and stills cannot be tracked. A changed speed ramp does not move a track. A pinned layer ignores its parent, and
   the mask tool cannot be used on it in the viewer. Pinned pictures drawn much smaller than they are may shimmer.
-- Still to do: several masks per layer with add and subtract, open-ended Bézier masks, variable feather, difference
+- Several masks per clip (`MaskStack` in `timeline/src/model.rs`): the one being edited sits where the single mask always
+  was, so the mask tool, keyframes, formulas and tracking work on it unchanged. Formulas elsewhere and template settings
+  read the first mask, whichever is being edited.
+- Still to do: open-ended Bézier masks, variable feather, difference
   keys, light wrap, true camera solving, optional AI selection.
 
 ## Next
@@ -76,7 +79,7 @@ and what comes next. Nothing listed under "Next" exists yet.
 | Phase | Content |
 |---|---|
 | 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
-| 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked masks *(done)*, better keying *(partly)*, roto masks |
+| 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked and combined masks *(done)*, better keying *(partly)*, roto masks |
 | 5 | 3D layers, cameras, lights, particles |
 | 6 | Rigging, deformation, time effects, audio-driven parameters, Manim as layers |
 | 7 | Plugin nodes, interchange, optimization, documentation |

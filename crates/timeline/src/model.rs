@@ -253,6 +253,9 @@ pub struct Clip {
     /// Shape mask: only the inside (or, inverted, the outside) of the shape is drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<Mask>,
+    /// The clip's other masks, when it has several.
+    #[serde(default, skip_serializing_if = "MaskStack::is_default")]
+    pub masks: MaskStack,
     /// Lift / gamma / gain colour wheels, applied after the LUT and before the grade.
     #[serde(default, skip_serializing_if = "ColorWheels::is_identity")]
     pub wheels: ColorWheels,
@@ -720,6 +723,45 @@ pub struct Mask {
     pub invert: bool,
 }
 
+/// What a mask does to what the masks before it leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum MaskOp {
+    #[default]
+    Add,
+    Subtract,
+    Intersect,
+}
+
+/// The masks of a clip that has several. One of them, the one being edited, is in `Clip::mask` with its keyframes in
+/// `Clip::params`, so everything that works on a clip's mask works on that one.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct MaskStack {
+    /// The edited mask's place in the order they are applied in.
+    pub at: usize,
+    /// What the edited mask does.
+    pub op: MaskOp,
+    pub others: Vec<OtherMask>,
+}
+
+/// A mask that is not being edited.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OtherMask {
+    pub mask: Mask,
+    pub op: MaskOp,
+    /// Keyframes and formulas, in the order of `Prop::MASK`.
+    pub params: [crate::Param; 5],
+    pub shape: Vec<crate::ShapeKey>,
+}
+
+impl MaskStack {
+    /// Most masks one clip can have.
+    pub const MAX: usize = 8;
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 pub(crate) fn mask_field(m: &mut Mask, prop: Prop) -> Option<&mut f32> {
     match prop {
         Prop::MaskX => Some(&mut m.x),
@@ -828,6 +870,7 @@ impl Clip {
             lut: None,
             key: None,
             mask: None,
+            masks: Default::default(),
             wheels: ColorWheels::default(),
             curves: Curves::default(),
             angle: None,
@@ -843,21 +886,10 @@ impl Clip {
     pub fn take_attributes(&mut self, from: &Clip) {
         let ramp = self.params.ramp.clone();
         self.params = from.params.clone();
-        self.params.ramp = ramp;
+        self.masks = from.masks.clone();
         let shift = self.source_in - from.source_in;
-        for p in [Prop::Volume]
-            .into_iter()
-            .chain(Prop::VIDEO)
-            .chain(Prop::MASK)
-            .chain(Prop::PATTERN)
-        {
-            for k in &mut self.params.get_mut(p).keys {
-                k.frame += shift;
-            }
-        }
-        for k in self.params.shape.iter_mut().chain(&mut self.params.pin) {
-            k.frame += shift;
-        }
+        self.map_keys(|f| f + shift);
+        self.params.ramp = ramp;
         self.blend_mode = from.blend_mode;
         self.effects = from.effects.clone();
         self.lut = from.lut.clone();
@@ -926,6 +958,112 @@ impl Clip {
         pos * self.speed
     }
 
+    /// Moves every keyframe from frame `f` to `to(f)`, which must keep their order; of those that meet, one stays.
+    fn map_keys(&mut self, to: impl Fn(i64) -> i64) {
+        fn all<K>(keys: &mut Vec<K>, frame: impl Fn(&mut K) -> &mut i64, to: &impl Fn(i64) -> i64) {
+            for k in keys.iter_mut() {
+                let f = frame(k);
+                *f = to(*f);
+            }
+            keys.dedup_by_key(|k| *frame(k));
+        }
+        for p in Prop::VIDEO
+            .into_iter()
+            .chain([Prop::Volume, Prop::Ramp])
+            .chain(Prop::MASK)
+            .chain(Prop::PATTERN)
+        {
+            all(&mut self.params.get_mut(p).keys, |k| &mut k.frame, &to);
+        }
+        all(&mut self.params.shape, |k| &mut k.frame, &to);
+        all(&mut self.params.pin, |k| &mut k.frame, &to);
+        for m in &mut self.masks.others {
+            for p in &mut m.params {
+                all(&mut p.keys, |k| &mut k.frame, &to);
+            }
+            all(&mut m.shape, |k| &mut k.frame, &to);
+        }
+    }
+
+    pub fn mask_count(&self) -> usize {
+        self.mask.map_or(0, |_| 1 + self.masks.others.len())
+    }
+
+    /// The place of the edited mask among them.
+    pub fn mask_index(&self) -> usize {
+        self.masks.at.min(self.masks.others.len())
+    }
+
+    /// Makes mask `i` the edited one; how the clip looks stays the same.
+    pub fn edit_mask(&mut self, i: usize) {
+        let at = self.mask_index();
+        let Some(mask) = self.mask.filter(|_| i != at && i < self.mask_count()) else {
+            return;
+        };
+        let old = OtherMask {
+            mask,
+            op: self.masks.op,
+            params: Prop::MASK.map(|p| self.params.get(p).clone()),
+            shape: std::mem::take(&mut self.params.shape),
+        };
+        self.masks.others.insert(at, old);
+        self.take_mask(i);
+    }
+
+    /// Moves others[i] into the place of the edited mask.
+    fn take_mask(&mut self, i: usize) {
+        let new = self.masks.others.remove(i);
+        self.mask = Some(new.mask);
+        self.masks.op = new.op;
+        self.masks.at = i;
+        for (p, v) in Prop::MASK.into_iter().zip(new.params) {
+            *self.params.get_mut(p) = v;
+        }
+        self.params.shape = new.shape;
+    }
+
+    /// Adds a mask after the others and edits it. False when there is no room for one more.
+    pub fn add_mask(&mut self, mask: Mask, op: MaskOp) -> bool {
+        let n = self.mask_count();
+        if n >= MaskStack::MAX {
+            return false;
+        }
+        let none = crate::ClipParams::default();
+        self.masks.others.push(OtherMask {
+            mask: mask.clamped(),
+            op,
+            params: Prop::MASK.map(|p| none.get(p).clone()),
+            shape: Vec::new(),
+        });
+        if n == 0 {
+            self.masks.others.drain(..self.masks.others.len() - 1);
+            self.take_mask(0);
+        } else {
+            self.edit_mask(n);
+        }
+        true
+    }
+
+    /// Takes the edited mask away; the one before it is edited next.
+    pub fn remove_mask(&mut self) {
+        if self.masks.others.is_empty() {
+            self.mask = None;
+            self.masks = MaskStack::default();
+        } else {
+            self.take_mask(self.mask_index().saturating_sub(1));
+        }
+    }
+
+    /// The clip with mask `i` as the edited one.
+    pub fn with_mask(&self, i: usize) -> std::borrow::Cow<'_, Clip> {
+        if i == self.mask_index() || i >= self.mask_count() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut c = self.clone();
+        c.edit_mask(i);
+        std::borrow::Cow::Owned(c)
+    }
+
     /// Turns reverse playback on or off keeping the same stretch of media; keyframes stay where they
     /// are on the timeline. False for unbounded sources (stills, generators), which have no end.
     pub fn set_reversed(&mut self, on: bool) -> bool {
@@ -935,19 +1073,7 @@ impl Clip {
         }
         let new_in = len - (self.source_in + self.duration);
         let shift = new_in - self.source_in;
-        for p in Prop::VIDEO
-            .into_iter()
-            .chain([Prop::Volume, Prop::Ramp])
-            .chain(Prop::MASK)
-            .chain(Prop::PATTERN)
-        {
-            for k in &mut self.params.get_mut(p).keys {
-                k.frame += shift;
-            }
-        }
-        for k in self.params.shape.iter_mut().chain(&mut self.params.pin) {
-            k.frame += shift;
-        }
+        self.map_keys(|f| f + shift);
         // What was tracked is on the picture, which now runs the other way.
         for t in &mut self.trackers {
             t.start = len - 1 - t.span().1;
@@ -971,21 +1097,7 @@ impl Clip {
             self.source_in = self.source_in.min(l - 1).max(0);
             self.duration = self.duration.min(l - self.source_in).max(1);
         }
-        for p in Prop::VIDEO
-            .into_iter()
-            .chain([Prop::Volume, Prop::Ramp])
-            .chain(Prop::MASK)
-            .chain(Prop::PATTERN)
-        {
-            for k in &mut self.params.get_mut(p).keys {
-                k.frame = scale(k.frame);
-            }
-            self.params.get_mut(p).keys.dedup_by_key(|k| k.frame);
-        }
-        for keys in [&mut self.params.shape, &mut self.params.pin] {
-            keys.iter_mut().for_each(|k| k.frame = scale(k.frame));
-            keys.dedup_by_key(|k| k.frame);
-        }
+        self.map_keys(scale);
         for t in &mut self.trackers {
             let (a, b) = t.span();
             let first = scale(a);

@@ -69,6 +69,12 @@ export global ColorUi {
     in property <int> mask-shape-keys;
     callback set-mask-curved(bool);
     callback set-mask-animated(bool);
+    // The selected clip's masks: how many, the edited one, what it does (0 add, 1 subtract, 2 intersect).
+    in property <int> mask-count;
+    in property <int> mask-index;
+    in property <int> mask-op;
+    callback add-mask();
+    callback edit-mask(int, int);
     // Lift, gamma, gain of the selected clips (identity when they differ; `wheels-mixed` then).
     in property <[WheelVal]> wheels: [{}, {}, {}];
     in property <bool> wheels-mixed;
@@ -351,12 +357,21 @@ component MaskPanel inherits Panel {
             if ColorUi.lut-target: HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                Chip { text: "Off"; on: ColorUi.mask-shape == 0; clicked => { ColorUi.set-mask-shape(0); } }
+                Chip { text: ColorUi.mask-count > 1 ? "Remove" : "Off"; on: ColorUi.mask-shape == 0; clicked => { ColorUi.set-mask-shape(0); } }
                 Chip { text: "Rectangle"; on: ColorUi.mask-shape == 1; clicked => { ColorUi.set-mask-shape(1); } }
                 Chip { text: "Ellipse"; on: ColorUi.mask-shape == 2; clicked => { ColorUi.set-mask-shape(2); } }
                 Chip { text: "Freeform"; on: ColorUi.mask-shape == 3; clicked => { ColorUi.set-mask-shape(3); } }
                 if ColorUi.mask-shape > 0: Chip { text: "Invert"; on: ColorUi.mask-invert; clicked => { ColorUi.set-mask-invert(!ColorUi.mask-invert); } }
                 if ColorUi.mask-shape < 0: Text { text: "mixed"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+            }
+            if ColorUi.lut-target && ColorUi.mask-count > 0: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Text { text: "Masks"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                for i in ColorUi.mask-count: Chip { text: i + 1; on: i == ColorUi.mask-index; clicked => { ColorUi.edit-mask(i, -1); } }
+                Chip { text: "+"; clicked => { ColorUi.add-mask(); } }
+                if ColorUi.mask-count > 1: Rectangle { width: 4px; }
+                for name[i] in ColorUi.mask-count > 1 ? ["Add", "Subtract", "Intersect"] : []: Chip { text: name; on: i == ColorUi.mask-op; clicked => { ColorUi.edit-mask(ColorUi.mask-index, i); } }
             }
             if ColorUi.lut-target && ColorUi.mask-shape == 3: HorizontalLayout {
                 spacing: 6px;

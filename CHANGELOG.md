@@ -33,6 +33,9 @@
   lost; you move it by hand there and track on. A track can move a layer or a new null object, move a mask, pin a
   picture's corners to a screen or sign, hold the shot steady (enlarged just enough to hide the borders), or be saved
   as a table.
+- A clip can have up to 8 masks, each with its own shape and keyframes, that add to, subtract from or intersect with
+  the ones before (Color workspace).
+- Fixed: template settings for a mask's place, size or feather had no effect.
 - Keys can also take out the dark or the bright parts, grow, shrink and soften the edge, and show the matte.
 - Fixed: jumping to one of the last frames before a keyframe could show the keyframe instead, in videos with open GOPs
   such as Yarumi's own H.264 exports.

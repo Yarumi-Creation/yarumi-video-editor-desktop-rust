@@ -885,6 +885,92 @@ fn buses_route_tracks_and_removal_returns_them_to_the_master() {
 }
 
 #[test]
+fn several_masks_keep_their_own_keyframes() {
+    use yarumi_timeline::{Mask, MaskOp, MaskShape, Prop};
+    let (mut ed, v1) = editor();
+    let id = place(&mut ed, v1, clip(10, 50, 5), PlaceMode::Overwrite);
+    let at = |x| Mask {
+        x,
+        ..Mask::new(MaskShape::Ellipse)
+    };
+    let mut run = |c| ed.execute(c).map(|_| ed.sequence().clone());
+    let xs = |s: &yarumi_timeline::Sequence, frame| -> Vec<(MaskOp, f32)> {
+        let masks = s.masks_at(&s.tracks[0].clips[0], frame);
+        masks.into_iter().map(|(op, m)| (op, m.x)).collect()
+    };
+    let add = |x, op| C::AddMask {
+        clip: id,
+        mask: at(x),
+        op,
+    };
+    let set = |frame, value| C::SetParam {
+        clip: id,
+        prop: Prop::MaskX,
+        frame,
+        value,
+    };
+    run(add(10.0, MaskOp::Add)).unwrap();
+    run(add(20.0, MaskOp::Subtract)).unwrap();
+    // The second mask moves from 20 to 40.
+    run(C::SetAnimated {
+        clip: id,
+        prop: Prop::MaskX,
+        frame: 20,
+        on: true,
+    })
+    .unwrap();
+    run(set(40, 40.0)).unwrap();
+    run(add(30.0, MaskOp::Intersect)).unwrap();
+    let all = [(MaskOp::Add, 10.0), (MaskOp::Subtract, 30.0), (MaskOp::Intersect, 30.0)];
+    let s = run(C::EditMask {
+        clip: id,
+        index: 0,
+        op: MaskOp::Add,
+    })
+    .unwrap();
+    assert_eq!(xs(&s, 30), all, "choosing a mask changes nothing in the picture");
+    assert_eq!(s.tracks[0].clips[0].mask.unwrap().x, 10.0);
+    let s = run(set(30, 15.0)).unwrap();
+    assert_eq!(xs(&s, 40)[..2], [(MaskOp::Add, 15.0), (MaskOp::Subtract, 40.0)]);
+    let text = serde_json::to_string(&s).unwrap();
+    let read: yarumi_timeline::Sequence = serde_json::from_str(&text).unwrap();
+    assert_eq!(read.tracks[0].clips[0].masks, s.tracks[0].clips[0].masks);
+    assert_eq!(xs(&read, 30), xs(&s, 30));
+
+    // A formula elsewhere reads the first mask whichever is being edited, and keys follow a new speed.
+    let mut c = s.tracks[0].clips[0].clone();
+    c.edit_mask(1);
+    assert_eq!(s.eval_expr(&c, Prop::PosX, "this.mask_x", 30), Ok(15.0));
+    c.set_speed(2.0);
+    c.edit_mask(2);
+    assert_eq!(xs(&with(&s, c), 10 + (30 - 10) / 2)[1].1.round(), 30.0);
+
+    let none = || C::SetMask {
+        clips: vec![id],
+        mask: None,
+    };
+    run(C::EditMask {
+        clip: id,
+        index: 1,
+        op: MaskOp::Subtract,
+    })
+    .unwrap();
+    assert_eq!(
+        xs(&run(none()).unwrap(), 30),
+        [(MaskOp::Add, 15.0), (MaskOp::Intersect, 30.0)]
+    );
+    run(none()).unwrap();
+    assert_eq!(xs(&run(none()).unwrap(), 30), []);
+}
+
+/// The sequence with its first clip replaced.
+fn with(s: &yarumi_timeline::Sequence, c: Clip) -> yarumi_timeline::Sequence {
+    let mut s = s.clone();
+    s.tracks[0].clips[0] = c;
+    s
+}
+
+#[test]
 fn mask_values_keyframe_and_fall_back_to_the_constant() {
     use yarumi_timeline::{Mask, MaskShape, Prop};
     let (mut ed, v1) = editor();

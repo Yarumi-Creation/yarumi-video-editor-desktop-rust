@@ -1,6 +1,13 @@
 // Draws one layer: a full-screen triangle whose fragments inverse-map into the layer's transformed
 // rectangle (same maths as the CPU path in lib.rs::draw) and sample its texture bilinearly.
 
+struct Shape {
+    a: vec4f,   // centre (uv) and half size (uv)
+    b: vec4f,   // kind (0 none, 1 rectangle, 2 ellipse, 3 freeform), feather (share of height), invert + 2 x what it
+                // does (0 add, 1 subtract, 2 intersect), points
+    poly: array<vec4f, 48>, // freeform outline points in the mask box (0..1), two per vec4 (Outline::MAX_POLYGON)
+};
+
 struct Layer {
     center: vec2f,   // canvas pixels
     size: vec2f,     // fitted size × scale, canvas pixels
@@ -9,17 +16,15 @@ struct Layer {
     soft: f32,       // wipe edge feather (1 with no wipe)
     grade: vec4f,    // brightness, contrast, saturation, wipe mode (0 edge, 1 iris, 2 clock)
     wipe: vec4f,     // a, b, c, progress (same maths as Wipe::coverage)
-    mask_a: vec4f,   // shape centre (uv) and half size (uv)
-    mask_b: vec4f,   // shape (0 none, 1 rectangle, 2 ellipse, 3 freeform), feather (share of height), invert, points
     pin: array<vec4f, 3>, // corner pin: canvas (0..1) to picture, row by row; pin[0].w > 0 when there is one
-    poly: array<vec4f, 48>, // freeform outline points in the mask box (0..1), two per vec4 (Outline::MAX_POLYGON)
+    masks: array<Shape, 8>, // MaskStack::MAX; the first of kind 0 ends the list
 };
 
-fn corner(i: i32) -> vec2f {
-    let v = layer.poly[i / 2];
+fn corner(m: i32, i: i32) -> vec2f {
+    let v = layer.masks[m].poly[i / 2];
     let p = select(v.xy, v.zw, i % 2 == 1);
-    let hs = layer.mask_a.zw;
-    return (layer.mask_a.xy - hs + p * 2.0 * hs) * layer.size;
+    let hs = layer.masks[m].a.zw;
+    return (layer.masks[m].a.xy - hs + p * 2.0 * hs) * layer.size;
 }
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -98,23 +103,25 @@ fn shade(pos: vec4f) -> vec4f {
         s = max(d.x, d.y);
     }
     let cov = clamp((layer.wipe.w * (1.0 + layer.soft) - s) / layer.soft, 0.0, 1.0);
-    // Same maths as lib.rs::mask_coverage.
-    var mc = 1.0;
-    if (layer.mask_b.x > 0.5) {
-        let dd = abs(uv - layer.mask_a.xy);
-        let hs = layer.mask_a.zw;
+    // Same maths as lib.rs::masks_coverage.
+    var masked = 1.0;
+    for (var k = 0; k < 8 && layer.masks[k].b.x > 0.5; k++) {
+        let ma = layer.masks[k].a;
+        let mb = layer.masks[k].b;
+        let dd = abs(uv - ma.xy);
+        let hs = ma.zw;
         var d: f32;
-        if (layer.mask_b.x < 1.5) {
+        if (mb.x < 1.5) {
             d = min((hs.x - dd.x) * layer.size.x, (hs.y - dd.y) * layer.size.y);
-        } else if (layer.mask_b.x > 2.5) {
+        } else if (mb.x > 2.5) {
             // Signed distance to the polygon in pixels (even-odd inside test).
             let q = uv * layer.size;
-            let n = i32(layer.mask_b.w);
+            let n = i32(mb.w);
             var dmin = 1e9;
             var inside = false;
             for (var i = 0; i < n; i++) {
-                let a = corner(i);
-                let b = corner((i + 1) % n);
+                let a = corner(k, i);
+                let b = corner(k, (i + 1) % n);
                 let e = b - a;
                 let t = clamp(dot(q - a, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
                 dmin = min(dmin, length(q - a - e * t));
@@ -127,12 +134,21 @@ fn shade(pos: vec4f) -> vec4f {
             let r = length(dd / max(hs, vec2f(1e-6)));
             d = (1.0 - r) * min(hs.x * layer.size.x, hs.y * layer.size.y);
         }
-        let f = max(layer.mask_b.y * layer.size.y, 1e-3);
-        mc = clamp(d / f + 0.5, 0.0, 1.0);
-        if (layer.mask_b.z > 0.5) {
+        let f = max(mb.y * layer.size.y, 1e-3);
+        var mc = clamp(d / f + 0.5, 0.0, 1.0);
+        if (i32(mb.z) % 2 == 1) {
             mc = 1.0 - mc;
         }
+        if (k == 0) {
+            masked = mc;
+        } else if (mb.z < 1.5) {
+            masked = masked + mc - masked * mc;
+        } else if (mb.z < 3.5) {
+            masked *= 1.0 - mc;
+        } else {
+            masked *= mc;
+        }
     }
-    covered = layer.opacity * cov * mc;
+    covered = layer.opacity * cov * masked;
     return vec4f(rgb, c.a * covered);
 }

@@ -93,6 +93,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             pin: None,
             mask: None,
+            more_masks: Vec::new(),
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: Default::default(),
@@ -116,6 +117,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             pin: None,
             mask: None,
+            more_masks: Vec::new(),
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: Default::default(),
@@ -124,6 +126,26 @@ fn gpu_matches_cpu_reference() {
         Layer {
             pin: yarumi_compositor::pinned([[0.55, 0.5], [1.1, 0.4], [0.9, 0.95], [0.6, 0.8]]),
             mask: Some(yarumi_timeline::Mask::new(yarumi_timeline::MaskShape::Ellipse)),
+            more_masks: [
+                (yarumi_timeline::MaskOp::Add, 15.0, false),
+                (yarumi_timeline::MaskOp::Subtract, 50.0, false),
+                (yarumi_timeline::MaskOp::Intersect, 80.0, true),
+            ]
+            .map(|(op, x, invert)| {
+                let shape = yarumi_timeline::MaskShape::Freeform(yarumi_timeline::Outline::hexagon());
+                let m = yarumi_timeline::Mask::new(shape);
+                (
+                    op,
+                    yarumi_timeline::Mask {
+                        x,
+                        width: 30.0,
+                        feather: 8.0,
+                        invert,
+                        ..m
+                    },
+                )
+            })
+            .to_vec(),
             ..Layer::media("g", Rational::ZERO)
         },
         Layer::media("g", Rational::ZERO), // identity media: CPU fast path vs GPU general path
@@ -217,6 +239,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             pin: None,
             mask: None,
+            more_masks: Vec::new(),
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: Default::default(),

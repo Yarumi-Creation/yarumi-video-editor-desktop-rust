@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use yarumi_core::Rational;
 use yarumi_media::VideoFrame;
 use yarumi_project::{AssetSource, Project};
-use yarumi_timeline::{BlendMode, MatteMode, NodeGraph, NodeKind, Prop, Sequence, TextStyle, Track, TrackKind};
+use yarumi_timeline::{BlendMode, MaskOp, MatteMode, NodeGraph, NodeKind, Prop, Sequence, TextStyle, Track, TrackKind};
 
 /// Pixel content of one layer.
 #[derive(Debug, Clone, PartialEq)]
@@ -194,6 +194,20 @@ impl Wipe {
     }
 }
 
+/// Coverage 0..1 of all masks of `layer` at (u, v), see `mask_coverage`.
+fn masks_coverage(layer: &Layer, u: f32, v: f32, size: (f32, f32)) -> f32 {
+    let Some(first) = &layer.mask else { return 1.0 };
+    let first = mask_coverage(first, u, v, size);
+    layer.more_masks.iter().fold(first, |all, (op, m)| {
+        let c = mask_coverage(m, u, v, size);
+        match op {
+            MaskOp::Add => all + c - all * c,
+            MaskOp::Subtract => all * (1.0 - c),
+            MaskOp::Intersect => all * c,
+        }
+    })
+}
+
 /// Coverage 0..1 of a shape mask at (u, v) in the layer's frame, `size` being its drawn size in canvas
 /// pixels. The WGSL compositor uses the same maths.
 fn mask_coverage(m: &yarumi_timeline::Mask, u: f32, v: f32, size: (f32, f32)) -> f32 {
@@ -262,6 +276,8 @@ pub struct Layer {
     pub pin: Option<[f32; 9]>,
     /// The clip's shape mask, in the layer's own frame.
     pub mask: Option<yarumi_timeline::Mask>,
+    /// Further masks, applied to it in order.
+    pub more_masks: Vec<(MaskOp, yarumi_timeline::Mask)>,
     /// Filter-plugin chains run on the pixels right after decoding (media, text and nested layers).
     pub filters: Vec<String>,
     /// Custom shader effects, run after the filters (GPU only).
@@ -285,6 +301,7 @@ impl Layer {
             wipe: None,
             pin: None,
             mask: None,
+            more_masks: Vec::new(),
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: BlendMode::Normal,
@@ -307,6 +324,7 @@ impl Layer {
             wipe: None,
             pin: None,
             mask: None,
+            more_masks: Vec::new(),
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: BlendMode::Normal,
@@ -717,6 +735,12 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
         time: time as f32,
     });
     let shaders = shaders.collect();
+    let mut masks = seq.masks_at(c, frame).into_iter();
+    // Nothing is before the first one, so taking its inside away is the same as turning it inside out.
+    let mask = masks.next().map(|(op, m)| yarumi_timeline::Mask {
+        invert: m.invert != (op == MaskOp::Subtract),
+        ..m
+    });
     (xform.opacity > 0.0 && xform.scale > 0.0).then_some(Layer {
         source,
         xform,
@@ -729,7 +753,8 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
         curves,
         wipe: None,
         pin,
-        mask: seq.mask_at(c, frame),
+        mask,
+        more_masks: masks.collect(),
         filters,
         shaders,
         blend: if adjustment { BlendMode::Normal } else { c.blend_mode },
@@ -823,16 +848,13 @@ fn render_over(
                 .map(|s| format!("{} is left out: shader effects need a GPU", s.name)),
         );
         let mode = layer.blend;
-        let pin = layer.pin.as_ref();
-        let plain = layer.wipe.is_none() && pin.is_none() && layer.mask.is_none() && mode == BlendMode::Normal;
-        let wipe = layer.wipe.as_ref();
-        let mask = layer.mask.as_ref();
+        let plain = layer.wipe.is_none() && layer.pin.is_none() && layer.mask.is_none() && mode == BlendMode::Normal;
         let full = (w as f32, h as f32);
         match &layer.source {
             Source::Matte(c) if plain && x.is_placement_identity() => fill(&mut canvas, solid(*c)),
             Source::Missing if plain && x.is_placement_identity() => fill(&mut canvas, solid(OFFLINE)),
-            Source::Matte(c) => draw(&mut canvas, w, h, x, pin, full, &Img::Solid(*c), wipe, mask, mode),
-            Source::Missing => draw(&mut canvas, w, h, x, pin, full, &Img::Solid(OFFLINE), wipe, mask, mode),
+            Source::Matte(c) => draw(&mut canvas, w, h, layer, full, &Img::Solid(*c)),
+            Source::Missing => draw(&mut canvas, w, h, layer, full, &Img::Solid(OFFLINE)),
             Source::Adjustment => {
                 let below = VideoFrame {
                     width: w,
@@ -841,7 +863,7 @@ fn render_over(
                     time: Rational::ZERO,
                 };
                 match effects(below, layer, w, h) {
-                    Ok(f) => adjust(&mut canvas, w, h, &graded(f, &layer.grade), x.opacity, wipe, mask),
+                    Ok(f) => adjust(&mut canvas, w, h, &graded(f, &layer.grade), layer),
                     // Without its LUT an adjustment has nothing to show, so the picture stays as it is.
                     Err(e) => errors.push(e),
                 }
@@ -855,20 +877,9 @@ fn render_over(
                 Ok(f) if plain && x.is_identity() && matches!(layer.source, Source::Media { .. }) => {
                     blit_fit(&mut canvas, w, h, &f)
                 }
-                Ok(f) => draw(
-                    &mut canvas,
-                    w,
-                    h,
-                    x,
-                    pin,
-                    fit(f.width, f.height, w, h),
-                    &Img::Frame(&f),
-                    wipe,
-                    mask,
-                    mode,
-                ),
+                Ok(f) => draw(&mut canvas, w, h, layer, fit(f.width, f.height, w, h), &Img::Frame(&f)),
                 Err(e) => {
-                    draw(&mut canvas, w, h, x, pin, full, &Img::Solid(OFFLINE), wipe, mask, mode);
+                    draw(&mut canvas, w, h, layer, full, &Img::Solid(OFFLINE));
                     errors.push(e);
                 }
             },
@@ -1050,19 +1061,8 @@ enum Img<'a> {
 
 /// General transformed draw: inverse-maps each covered canvas pixel centre into the layer's fitted
 /// rectangle (`base`, canvas pixels) and samples it bilinearly. The WGSL compositor uses the same maths.
-#[allow(clippy::too_many_arguments)]
-fn draw(
-    canvas: &mut [u8],
-    w: u32,
-    h: u32,
-    x: &Xform,
-    pin: Option<&[f32; 9]>,
-    base: (f32, f32),
-    img: &Img,
-    wipe: Option<&Wipe>,
-    mask: Option<&yarumi_timeline::Mask>,
-    mode: BlendMode,
-) {
+fn draw(canvas: &mut [u8], w: u32, h: u32, layer: &Layer, base: (f32, f32), img: &Img) {
+    let (x, pin, wipe, mode) = (&layer.xform, layer.pin.as_ref(), layer.wipe.as_ref(), layer.blend);
     let axis = wipe.map(|wp| wp.params(w, h));
     let (bw, bh) = (base.0 * x.scale, base.1 * x.scale);
     if bw < 1e-3 || bh < 1e-3 {
@@ -1108,7 +1108,7 @@ fn draw(
             let cov = wipe
                 .zip(axis)
                 .map_or(1.0, |(wp, ax)| wp.coverage(ax, px as f32 + 0.5, py as f32 + 0.5));
-            let cov = cov * mask.map_or(1.0, |m| mask_coverage(m, u, v, (bw, bh)));
+            let cov = cov * masks_coverage(layer, u, v, (bw, bh));
             let a = (c[3] as f32 * x.opacity * cov).round() as u8;
             let d = ((py * w + px) * 4) as usize;
             blend_over(&mut canvas[d..d + 4], [c[0], c[1], c[2], a], mode);
@@ -1118,22 +1118,15 @@ fn draw(
 
 /// Moves the canvas towards `fx`, the same picture with an adjustment layer's effects, by the layer's opacity,
 /// wipe and mask. Mixes with alpha, so transparent parts of a nested sequence stay transparent.
-fn adjust(
-    canvas: &mut [u8],
-    w: u32,
-    h: u32,
-    fx: &VideoFrame,
-    opacity: f32,
-    wipe: Option<&Wipe>,
-    mask: Option<&yarumi_timeline::Mask>,
-) {
+fn adjust(canvas: &mut [u8], w: u32, h: u32, fx: &VideoFrame, layer: &Layer) {
+    let wipe = layer.wipe.as_ref();
     let size = (w as f32, h as f32);
     let axis = wipe.map(|wp| wp.params(w, h));
     let px = canvas.as_chunks_mut::<4>().0.iter_mut().zip(fx.rgba.as_chunks::<4>().0);
     for (i, (d, s)) in px.enumerate() {
         let (x, y) = ((i as u32 % w) as f32 + 0.5, (i as u32 / w) as f32 + 0.5);
         let cov = wipe.zip(axis).map_or(1.0, |(wp, ax)| wp.coverage(ax, x, y));
-        let t = opacity * cov * mask.map_or(1.0, |m| mask_coverage(m, x / size.0, y / size.1, size));
+        let t = layer.xform.opacity * cov * masks_coverage(layer, x / size.0, y / size.1, size);
         let (da, sa) = (d[3] as f32 * (1.0 - t), s[3] as f32 * t);
         let a = da + sa;
         if a > 0.0 {
@@ -2178,6 +2171,26 @@ mod tests {
         assert_eq!(px(&c, 100, 50, 50), [255, 0, 0, 255]);
         assert_eq!(px(&c, 100, 25, 50), [255, 0, 0, 255]);
         assert_eq!(px(&c, 100, 15, 50), [0, 0, 0, 255]);
+        // The left half, plus the right quarter, minus the top half, within the middle row and below.
+        let part = |x, y, width, height| Mask {
+            x,
+            y,
+            width,
+            height,
+            ..rect
+        };
+        let several = Layer {
+            more_masks: vec![
+                (MaskOp::Add, part(87.5, 50.0, 25.0, 100.0)),
+                (MaskOp::Subtract, part(50.0, 25.0, 100.0, 50.0)),
+                (MaskOp::Intersect, part(50.0, 45.0, 100.0, 90.0)),
+            ],
+            ..masked(part(25.0, 50.0, 50.0, 100.0), Xform::IDENTITY)
+        };
+        let (c, _) = render(&[several], &mut Failing, 100, 100);
+        let red = |x, y| px(&c, 100, x, y)[0] == 255;
+        assert!(red(20, 70) && red(80, 70));
+        assert!(!red(60, 70) && !red(20, 30) && !red(80, 30) && !red(20, 95));
         let inverted = Mask { invert: true, ..rect };
         let (c, _) = render(&[masked(inverted, Xform::IDENTITY)], &mut Failing, 100, 100);
         assert_eq!(px(&c, 100, 50, 50), [0, 0, 0, 255]);
@@ -2233,6 +2246,7 @@ mod tests {
             wipe: None,
             pin: None,
             mask: None,
+            more_masks: Vec::new(),
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: BlendMode::Normal,
@@ -2290,6 +2304,7 @@ mod tests {
             wipe: None,
             pin: None,
             mask: None,
+            more_masks: Vec::new(),
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: BlendMode::Normal,
