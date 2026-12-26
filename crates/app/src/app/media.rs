@@ -88,6 +88,12 @@ impl App {
                         String::new(),
                         false,
                     ),
+                    AssetSource::Pattern {} => (
+                        "Pattern".into(),
+                        "Generated gradient, shapes or noise; each clip carries its own look".into(),
+                        String::new(),
+                        false,
+                    ),
                     AssetSource::Null {} => (
                         "Null object".into(),
                         "Draws nothing; other layers can follow it".into(),

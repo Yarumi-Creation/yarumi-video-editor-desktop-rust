@@ -430,3 +430,45 @@ fn gpu_blend_modes_and_adjustments_match_cpu() {
         assert!(worst <= 4, "{name}: GPU and CPU differ by up to {worst}");
     }
 }
+
+/// Every pattern is the same picture on both paths, plain, turned and hard-edged.
+#[test]
+fn gpu_patterns_match_cpu() {
+    use yarumi_compositor::PatternLook;
+    use yarumi_timeline::{Pattern, PatternKind};
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    for kind in PatternKind::ALL {
+        for (size, angle, shift, soft) in [(0.4, 0.0, 0.0, 1.0), (0.23, 33.0, 5.37, 0.3), (1.7, -120.0, -0.6, 0.0)] {
+            let look = PatternLook {
+                pattern: Pattern {
+                    kind,
+                    from: [250, 40, 10, 255],
+                    to: [20, 90, 240, 60],
+                    detail: 5,
+                    seed: 77,
+                },
+                size,
+                angle,
+                shift,
+                soft,
+            };
+            let layers = [Layer {
+                source: Source::Pattern(look),
+                ..Layer::matte([0; 4])
+            }];
+            let (cpu, _) = render(&layers, &mut Gradient, 160, 90);
+            let (got, errors) = gpu.render(&layers, &mut Gradient, 160, 90).unwrap();
+            assert!(errors.is_empty(), "{errors:?}");
+            // Rounding may put single pixels on the other side of a hard edge.
+            let off = cpu.iter().zip(&got).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+            assert!(
+                off * 500 < cpu.len(),
+                "{kind:?} at size {size}: {off} of {} values differ",
+                cpu.len()
+            );
+        }
+    }
+}

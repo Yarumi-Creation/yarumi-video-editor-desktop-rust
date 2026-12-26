@@ -115,7 +115,7 @@ pub const VARIABLES: [(&str, &str); 9] = [
 ];
 
 /// Names of the parameters after `this.`, `parent.` and `layer("name").`.
-pub const PROPS: [(&str, Prop); 18] = [
+pub const PROPS: [(&str, Prop); 22] = [
     ("x", Prop::PosX),
     ("y", Prop::PosY),
     ("scale", Prop::Scale),
@@ -134,6 +134,10 @@ pub const PROPS: [(&str, Prop); 18] = [
     ("mask_width", Prop::MaskWidth),
     ("mask_height", Prop::MaskHeight),
     ("mask_feather", Prop::MaskFeather),
+    ("pattern_size", Prop::PatternSize),
+    ("pattern_angle", Prop::PatternAngle),
+    ("pattern_shift", Prop::PatternShift),
+    ("pattern_soft", Prop::PatternSoft),
 ];
 
 #[derive(Debug, Clone, PartialEq)]

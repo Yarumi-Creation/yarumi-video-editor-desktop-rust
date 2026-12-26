@@ -5,7 +5,7 @@ use super::App;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
 use yarumi_core::ClipId;
-use yarumi_timeline::{Clip, EditCommand, Prop, TrackKind};
+use yarumi_timeline::{Clip, EditCommand, Pattern, PatternKind, Prop, TrackKind};
 use yarumi_ui::{MainWindow, ParamRow, ParamsUi};
 
 pub(super) fn unit(p: Prop) -> (&'static str, f32, i32) {
@@ -19,6 +19,9 @@ pub(super) fn unit(p: Prop) -> (&'static str, f32, i32) {
         Prop::Sharpen => ("%", 1.0, 0),
         Prop::MaskX | Prop::MaskY | Prop::MaskWidth | Prop::MaskHeight | Prop::MaskFeather => ("%", 0.25, 1),
         Prop::Ramp => ("%", 1.0, 0),
+        Prop::PatternSize | Prop::PatternSoft => ("%", 0.25, 1),
+        Prop::PatternAngle => ("°", 0.5, 1),
+        Prop::PatternShift => ("×", 0.01, 2),
     }
 }
 
@@ -41,6 +44,9 @@ impl App {
         };
         let mut rows = Vec::new();
         if let Some(v) = of_kind(TrackKind::Video) {
+            if self.pattern_clip(v).is_some() {
+                rows.extend(Prop::PATTERN.map(|p| (v, p)));
+            }
             // An adjustment layer always covers the whole frame.
             let placed = !self.is_adjustment(v);
             rows.extend(
@@ -184,6 +190,55 @@ impl App {
         }
     }
 
+    fn pattern_clip(&self, id: ClipId) -> Option<yarumi_timeline::Pattern> {
+        let c = self.clip(id)?;
+        let asset = self.project.asset(c.asset)?;
+        matches!(asset.source, yarumi_project::AssetSource::Pattern {}).then_some(c.pattern)
+    }
+
+    /// The selected clip and its look when it is a pattern.
+    fn selected_pattern(&self) -> Option<(ClipId, yarumi_timeline::Pattern)> {
+        let (id, _) = *self.param_rows().first()?;
+        Some((id, self.pattern_clip(id)?))
+    }
+
+    /// Changes one part of the selected pattern: "kind" (its number), "from", "to", "detail" or "seed".
+    fn set_pattern(&mut self, what: &str, value: &str) {
+        let Some((clip, mut p)) = self.selected_pattern() else {
+            return;
+        };
+        let text = value.trim();
+        let ok = match what {
+            "kind" => text
+                .parse()
+                .ok()
+                .and_then(|i: usize| PatternKind::ALL.get(i))
+                .map(|k| p.kind = *k)
+                .is_some(),
+            "from" => super::motion::parse_hex(text).map(|c| p.from = c).is_some(),
+            "to" => super::motion::parse_hex(text).map(|c| p.to = c).is_some(),
+            "detail" => match text.parse() {
+                Ok(n) if (1..=Pattern::MAX_DETAIL).contains(&n) => {
+                    p.detail = n;
+                    true
+                }
+                _ => false,
+            },
+            _ => text.parse().map(|n| p.seed = n).is_ok(),
+        };
+        if ok {
+            self.exec(EditCommand::SetPattern { clip, pattern: p });
+        } else {
+            let wanted = match what {
+                "detail" => "a whole number from 1 to 8",
+                "seed" => "a whole number from 0 to 65535",
+                _ => "a colour as #RRGGBB or #RRGGBBAA",
+            };
+            self.status(format!("\"{text}\" is not {wanted}"), true);
+        }
+        self.refresh();
+    }
+
     /// The selected clip when it is a title.
     pub(super) fn title_clip(&self) -> Option<ClipId> {
         let (id, _) = *self.param_rows().first()?;
@@ -258,6 +313,22 @@ impl App {
         g.set_in_range(in_range);
         let title = self.title_clip().and_then(|id| self.clip(id)).map(|c| c.text.clone());
         g.set_has_text(title.is_some());
+        let pattern = self.selected_pattern();
+        g.set_has_pattern(pattern.is_some());
+        if let Some((_, p)) = pattern {
+            g.set_pattern_kind(
+                PatternKind::ALL
+                    .iter()
+                    .position(|k| *k == p.kind)
+                    .map_or(-1, |i| i as i32),
+            );
+            g.set_pattern_random(p.kind.is_random());
+            g.set_pattern_from(super::motion::hex(p.from).into());
+            g.set_pattern_to(super::motion::hex(p.to).into());
+            let cells = p.kind == PatternKind::Cells;
+            g.set_pattern_detail(if cells { String::new() } else { p.detail.to_string() }.into());
+            g.set_pattern_seed(p.seed.to_string().into());
+        }
         let modes: Vec<_> = self
             .blendable()
             .iter()
@@ -465,6 +536,10 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     g.on_goto_key(move |i, next| a.borrow_mut().param_goto_key(i, next));
     let a = app.clone();
     g.on_reset(move || a.borrow_mut().param_reset());
+    let a = app.clone();
+    g.on_set_pattern(move |what, value| a.borrow_mut().set_pattern(&what, &value));
+    let names: Vec<slint::SharedString> = PatternKind::ALL.iter().map(|k| k.name().into()).collect();
+    g.set_pattern_kinds(slint::ModelRc::new(VecModel::from(names)));
     let names: Vec<slint::SharedString> = yarumi_timeline::BlendMode::ALL
         .iter()
         .map(|m| m.name().into())

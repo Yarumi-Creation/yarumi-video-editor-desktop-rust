@@ -241,6 +241,9 @@ pub struct Clip {
     /// Text look of a title clip.
     #[serde(default, skip_serializing_if = "TextStyle::is_default")]
     pub style: TextStyle,
+    /// Look of a pattern clip (unused by other clips).
+    #[serde(default, skip_serializing_if = "crate::Pattern::is_default")]
+    pub pattern: crate::Pattern,
     /// 3D LUT (.cube) applied to the clip's pixels before its grade; the file is only read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lut: Option<std::path::PathBuf>,
@@ -785,6 +788,7 @@ impl Clip {
             curves: Curves::default(),
             angle: None,
             layer: Default::default(),
+            pattern: Default::default(),
         }
     }
     /// Takes over how `from` looks and sounds: transform, colour, mask, blend mode, effects and volume with
@@ -794,7 +798,12 @@ impl Clip {
         self.params = from.params.clone();
         self.params.ramp = ramp;
         let shift = self.source_in - from.source_in;
-        for p in [Prop::Volume].into_iter().chain(Prop::VIDEO).chain(Prop::MASK) {
+        for p in [Prop::Volume]
+            .into_iter()
+            .chain(Prop::VIDEO)
+            .chain(Prop::MASK)
+            .chain(Prop::PATTERN)
+        {
             for k in &mut self.params.get_mut(p).keys {
                 k.frame += shift;
             }
@@ -809,6 +818,7 @@ impl Clip {
         self.mask = from.mask;
         self.wheels = from.wheels;
         self.curves = from.curves.clone();
+        self.pattern = from.pattern;
     }
     pub fn end(&self) -> i64 {
         self.start + self.duration
@@ -882,6 +892,7 @@ impl Clip {
             .into_iter()
             .chain([Prop::Volume, Prop::Ramp])
             .chain(Prop::MASK)
+            .chain(Prop::PATTERN)
         {
             for k in &mut self.params.get_mut(p).keys {
                 k.frame += shift;
@@ -909,6 +920,7 @@ impl Clip {
             .into_iter()
             .chain([Prop::Volume, Prop::Ramp])
             .chain(Prop::MASK)
+            .chain(Prop::PATTERN)
         {
             for k in &mut self.params.get_mut(p).keys {
                 k.frame = scale(k.frame);

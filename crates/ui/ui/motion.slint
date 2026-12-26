@@ -31,6 +31,7 @@ export global MotionUi {
     callback delete-look(string);
     // A violet matte with a centred ellipse (true) or rectangle mask, at the playhead.
     callback add-shape(bool);
+    callback add-pattern();
     // Animation presets (one-click keyframes) for the one selected video clip.
     in property <bool> can-animate;
     in property <[string]> presets;
@@ -80,6 +81,7 @@ export component TitleStylePanel inherits Panel {
                 TextButton { text: "Add title at playhead"; primary: true; clicked => { MotionUi.add-title(); root.done(); } }
                 TextButton { text: "Add rectangle"; tip: "A violet shape layer (a matte with a rectangle mask); size, position and feather in the Color workspace"; clicked => { MotionUi.add-shape(false); root.done(); } }
                 TextButton { text: "Add ellipse"; tip: "A violet shape layer (a matte with an ellipse mask); size, position and feather in the Color workspace"; clicked => { MotionUi.add-shape(true); root.done(); } }
+                TextButton { text: "Add pattern"; tip: "Gradient, stripes, grid, noise and more; choose which in the Inspector"; clicked => { MotionUi.add-pattern(); root.done(); } }
             }
         }
         if MotionUi.has-title: Flickable {

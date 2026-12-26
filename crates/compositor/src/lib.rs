@@ -7,11 +7,13 @@ mod blur;
 mod gpu;
 mod key;
 mod lut;
+mod pattern;
 mod pool;
 mod text;
 
 pub use gpu::GpuCompositor;
 pub use lut::{Lut3d, parse_cube};
+pub use pattern::PatternLook;
 pub use pool::DecoderPool;
 pub use text::font_families;
 
@@ -41,6 +43,8 @@ pub enum Source {
         text: String,
         style: TextStyle,
     },
+    /// A gradient, geometric pattern or noise.
+    Pattern(PatternLook),
     /// A nested sequence: its own layers at the nested frame, drawn into a `width`×`height`-shaped image.
     // shortcut: media in nested layers does not use proxies; pass them down if busy nests limit playback.
     Nested {
@@ -69,6 +73,7 @@ impl Source {
             Source::Media { .. }
                 | Source::MediaBlend { .. }
                 | Source::Text { .. }
+                | Source::Pattern(_)
                 | Source::Nested { .. }
                 | Source::Matted { .. }
                 | Source::Adjustment
@@ -575,6 +580,16 @@ fn clip_layer(
             text: c.text.clone(),
             style: c.style.clone(),
         },
+        Some(AssetSource::Pattern {}) => {
+            let p = |prop| seq.param(c, prop, frame) as f32;
+            Source::Pattern(PatternLook {
+                pattern: c.pattern,
+                size: p(Prop::PatternSize) / 100.0,
+                angle: p(Prop::PatternAngle),
+                shift: p(Prop::PatternShift),
+                soft: p(Prop::PatternSoft) / 100.0,
+            })
+        }
         Some(AssetSource::Adjustment {}) => Source::Adjustment,
         Some(AssetSource::Null {}) => return None,
         Some(AssetSource::Sequence { id }) => match project.sequence(*id) {
@@ -763,6 +778,7 @@ fn render_over(
             Source::Media { .. }
             | Source::MediaBlend { .. }
             | Source::Text { .. }
+            | Source::Pattern(_)
             | Source::Nested { .. }
             | Source::Matted { .. } => match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
                 Ok(f) if plain && x.is_identity() && matches!(layer.source, Source::Media { .. }) => {
@@ -828,6 +844,7 @@ fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Resul
             fa
         }
         Source::Text { text, style } => text::rasterize(text, style, bw, bh)?,
+        Source::Pattern(look) => pattern::draw(look, bw, bh),
         Source::Nested { layers, width, height } => {
             let (nw, nh) = nested_size(layer, *width, *height, w, h);
             let (rgba, errors) = render_over(layers, source, nw, nh, [0; 4]);

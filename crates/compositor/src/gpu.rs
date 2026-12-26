@@ -62,6 +62,8 @@ struct Fx {
     blur: wgpu::ComputePipeline,
     sharpen: wgpu::ComputePipeline,
     flatten: wgpu::ComputePipeline,
+    /// Draws a pattern (pattern.wgsl).
+    pattern: wgpu::ComputePipeline,
     no_lut: wgpu::TextureView,
     no_image: wgpu::TextureView,
 }
@@ -470,6 +472,13 @@ impl GpuCompositor {
         match &layer.source {
             // Filter plugins need the pixels on the CPU.
             _ if !layer.filters.is_empty() => {}
+            Source::Pattern(look) => {
+                let (w, h) = decode_box(&layer.xform, w, h);
+                let (none3, none2) = (&self.fx.no_lut, &self.fx.no_image);
+                let u = look.uniforms(w, h);
+                let view = self.compute(enc, &self.fx.pattern, u, (w, h), [none2, none3, none2, none2]);
+                return Ok((view, (w, h)));
+            }
             Source::Nested { layers, width, height } => {
                 let size = nested_size(layer, *width, *height, w, h);
                 let view =
@@ -728,6 +737,7 @@ impl GpuCompositor {
                 Source::Media { .. }
                 | Source::MediaBlend { .. }
                 | Source::Text { .. }
+                | Source::Pattern(_)
                 | Source::Nested { .. }
                 | Source::Matted { .. } => {
                     match self.input(enc, layer, source, w, h).and_then(|(input, size)| {
@@ -882,11 +892,12 @@ impl Fx {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let pipeline = |entry: &str| {
+        let patterns = device.create_shader_module(wgpu::include_wgsl!("pattern.wgsl"));
+        let pipeline = |shader: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),
-                module: &shader,
+                module: shader,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
@@ -911,10 +922,11 @@ impl Fx {
                 .create_view(&Default::default())
         };
         Self {
-            colour: pipeline("colour"),
-            blur: pipeline("blur"),
-            sharpen: pipeline("sharpen"),
-            flatten: pipeline("flatten"),
+            colour: pipeline(&shader, "colour"),
+            blur: pipeline(&shader, "blur"),
+            sharpen: pipeline(&shader, "sharpen"),
+            flatten: pipeline(&shader, "flatten"),
+            pattern: pipeline(&patterns, "pattern"),
             no_lut: blank(wgpu::TextureDimension::D3, wgpu::TextureFormat::Rgba32Float),
             no_image: blank(wgpu::TextureDimension::D2, FORMAT),
             layout,

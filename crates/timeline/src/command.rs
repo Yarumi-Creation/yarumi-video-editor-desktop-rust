@@ -258,6 +258,11 @@ pub enum EditCommand {
         clip: ClipId,
         style: TextStyle,
     },
+    /// Look of a pattern clip.
+    SetPattern {
+        clip: ClipId,
+        pattern: crate::Pattern,
+    },
     /// Input LUT of each clip; `None` removes it.
     SetLut {
         clips: Vec<ClipId>,
@@ -327,6 +332,7 @@ impl EditCommand {
             AddLayers { .. } => "Add Layer",
             SetComposition { .. } => "Composition Settings",
             SetGraph { .. } => "Node Graph",
+            SetPattern { .. } => "Pattern",
             SetExpr { expr: None, .. } => "Remove Formula",
             SetExpr { .. } => "Formula",
             SetParent { .. } => "Parent Layer",
@@ -501,6 +507,13 @@ impl EditCommand {
                     return Err(EditError::NoOp);
                 }
                 p.expr = expr.clone();
+            }
+            SetPattern { clip, pattern } => {
+                let c = clip_mut(seq, *clip)?;
+                if c.pattern == *pattern {
+                    return Err(EditError::NoOp);
+                }
+                c.pattern = *pattern;
             }
             SetGraph { graph } => {
                 if seq.comp.is_none() {

@@ -100,6 +100,7 @@ pub fn write_edl(project: &Project, seq: &Sequence) -> String {
             Some(AssetSource::Title {}) => out += &format!("* TITLE: {}\n", c.text.replace(['\r', '\n'], " ")),
             Some(AssetSource::Adjustment {}) => out += "* ADJUSTMENT LAYER\n",
             Some(AssetSource::Null {}) => out += "* NULL OBJECT\n",
+            Some(AssetSource::Pattern {}) => out += "* GENERATED PATTERN\n",
             _ => out += "* GENERATED COLOUR MATTE\n",
         }
         if c.dissolve_in > 0 {
@@ -162,6 +163,10 @@ pub fn write_otio(project: &Project, seq: &Sequence) -> String {
                     Some(AssetSource::Title {}) => json!({
                         "OTIO_SCHEMA": "GeneratorReference.1", "name": "", "generator_kind": "Title",
                         "parameters": { "text": c.text }, "available_range": null, "metadata": {}
+                    }),
+                    Some(AssetSource::Pattern {}) => json!({
+                        "OTIO_SCHEMA": "GeneratorReference.1", "name": "", "generator_kind": "Pattern",
+                        "parameters": { "pattern": c.pattern }, "available_range": null, "metadata": {}
                     }),
                     Some(AssetSource::Adjustment {}) => json!({
                         "OTIO_SCHEMA": "GeneratorReference.1", "name": "", "generator_kind": "Adjustment",
@@ -511,6 +516,8 @@ pub fn read_otio(
                     Some((b.generated(&name, AssetSource::ColorMatte { rgba }), None))
                 } else if rs.starts_with("GeneratorReference.") && r["generator_kind"] == "Title" {
                     Some((b.generated(&name, AssetSource::Title {}), None))
+                } else if rs.starts_with("GeneratorReference.") && r["generator_kind"] == "Pattern" {
+                    Some((b.generated(&name, AssetSource::Pattern {}), None))
                 } else if rs.starts_with("GeneratorReference.") && r["generator_kind"] == "Adjustment" {
                     Some((b.generated(&name, AssetSource::Adjustment {}), None))
                 } else {
@@ -526,6 +533,9 @@ pub fn read_otio(
                     clip.dissolve_in = std::mem::take(&mut dissolve);
                     if rs.starts_with("GeneratorReference.") && r["generator_kind"] == "Title" {
                         clip.text = r["parameters"]["text"].as_str().unwrap_or(&name).to_string();
+                    }
+                    if let Ok(p) = serde_json::from_value(r["parameters"]["pattern"].clone()) {
+                        clip.pattern = p;
                     }
                 }
                 at += dur;
@@ -805,6 +815,27 @@ mod tests {
         assert!(
             matches!(&got.assets[0].source, AssetSource::Media { path, .. } if path == Path::new("C:/clips/my shot.mp4"))
         );
+    }
+
+    #[test]
+    fn otio_round_trip_keeps_a_pattern() {
+        let (mut p, mut seq) = project();
+        let asset = Asset {
+            id: AssetId::new(),
+            name: "Pattern".into(),
+            source: AssetSource::Pattern {},
+        };
+        let mut c = Clip::new(asset.id, "Clouds", 150, 25, None);
+        c.pattern = yarumi_timeline::Pattern {
+            kind: yarumi_timeline::PatternKind::Noise,
+            seed: 7,
+            ..Default::default()
+        };
+        seq.tracks[0].clips.push(c.clone());
+        p.assets.push(asset);
+        let got = read_otio(&write_otio(&p, &seq), &Project::new("q"), probe).unwrap();
+        assert_eq!(got.sequence.tracks[0].clips[3].pattern, c.pattern);
+        assert!(got.assets.iter().any(|a| a.source == AssetSource::Pattern {}));
     }
 
     #[test]

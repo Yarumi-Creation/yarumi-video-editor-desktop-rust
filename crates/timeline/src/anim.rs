@@ -95,7 +95,11 @@ impl Param {
 
     /// The speed ramp at its default: no keys and 100 %.
     pub fn is_unramped(&self) -> bool {
-        self.keys.is_empty() && self.value == 100.0
+        self.is_still() && self.value == 100.0
+    }
+
+    fn is_quarter(&self) -> bool {
+        self.is_still() && self.value == 25.0
     }
 
     pub fn animated(&self) -> bool {
@@ -221,6 +225,12 @@ pub enum Prop {
     MaskWidth,
     MaskHeight,
     MaskFeather,
+    /// Pattern clips: size of one repeat in percent of the frame height, turn in degrees, movement in repeats
+    /// (for noise, change over time), and how gradual the change between the colours is in percent.
+    PatternSize,
+    PatternAngle,
+    PatternShift,
+    PatternSoft,
     /// Speed ramp multiplier in percent of the clip speed (100 = unchanged). Keyframed, it speeds up or
     /// slows down the media inside the clip without changing the clip's length.
     Ramp,
@@ -251,6 +261,14 @@ impl Prop {
         Prop::MaskFeather,
     ];
 
+    /// Shown only for pattern clips.
+    pub const PATTERN: [Prop; 4] = [
+        Prop::PatternSize,
+        Prop::PatternAngle,
+        Prop::PatternShift,
+        Prop::PatternSoft,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Prop::PosX => "Position X",
@@ -271,6 +289,10 @@ impl Prop {
             Prop::MaskWidth => "Mask width",
             Prop::MaskHeight => "Mask height",
             Prop::MaskFeather => "Mask feather",
+            Prop::PatternSize => "Size",
+            Prop::PatternAngle => "Angle",
+            Prop::PatternShift => "Shift",
+            Prop::PatternSoft => "Softness",
             Prop::Ramp => "Speed ramp",
         }
     }
@@ -290,6 +312,10 @@ impl Prop {
             Prop::MaskX | Prop::MaskY => (0.0, 100.0),
             Prop::MaskWidth | Prop::MaskHeight => (0.0, 200.0),
             Prop::MaskFeather => (0.0, 50.0),
+            Prop::PatternSize => (0.5, 1000.0),
+            Prop::PatternAngle => (-36_000.0, 36_000.0),
+            Prop::PatternShift => (-10_000.0, 10_000.0),
+            Prop::PatternSoft => (0.0, 100.0),
             Prop::Ramp => (10.0, 1000.0),
         }
     }
@@ -325,6 +351,14 @@ pub struct ClipParams {
     pub mask_height: Param,
     #[serde(skip_serializing_if = "Param::is_still")]
     pub mask_feather: Param,
+    #[serde(skip_serializing_if = "Param::is_quarter")]
+    pub pattern_size: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub pattern_angle: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub pattern_shift: Param,
+    #[serde(skip_serializing_if = "Param::is_unramped")]
+    pub pattern_soft: Param,
     #[serde(skip_serializing_if = "Param::is_unramped")]
     pub ramp: Param,
     /// Keyframes of a freeform mask's shape, sorted by frame (see `crate::shape_at`).
@@ -353,6 +387,10 @@ impl Default for ClipParams {
             mask_width: Param::constant(60.0),
             mask_height: Param::constant(60.0),
             mask_feather: Param::constant(2.0),
+            pattern_size: Param::constant(25.0),
+            pattern_angle: Param::constant(0.0),
+            pattern_shift: Param::constant(0.0),
+            pattern_soft: Param::constant(100.0),
             ramp: Param::constant(100.0),
             shape: Vec::new(),
         }
@@ -380,6 +418,10 @@ impl ClipParams {
             Prop::MaskWidth => &self.mask_width,
             Prop::MaskHeight => &self.mask_height,
             Prop::MaskFeather => &self.mask_feather,
+            Prop::PatternSize => &self.pattern_size,
+            Prop::PatternAngle => &self.pattern_angle,
+            Prop::PatternShift => &self.pattern_shift,
+            Prop::PatternSoft => &self.pattern_soft,
             Prop::Ramp => &self.ramp,
         }
     }
@@ -410,6 +452,10 @@ impl ClipParams {
             Prop::MaskWidth => &mut self.mask_width,
             Prop::MaskHeight => &mut self.mask_height,
             Prop::MaskFeather => &mut self.mask_feather,
+            Prop::PatternSize => &mut self.pattern_size,
+            Prop::PatternAngle => &mut self.pattern_angle,
+            Prop::PatternShift => &mut self.pattern_shift,
+            Prop::PatternSoft => &mut self.pattern_soft,
             Prop::Ramp => &mut self.ramp,
         }
     }
@@ -424,6 +470,7 @@ impl ClipParams {
             .into_iter()
             .chain([Prop::Volume, Prop::Ramp])
             .chain(Prop::MASK)
+            .chain(Prop::PATTERN)
             .map(|p| self.get(p))
     }
 }

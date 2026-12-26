@@ -115,6 +115,7 @@ impl App {
             Some(AssetSource::Title {}) => "Text",
             Some(AssetSource::Adjustment {}) => "Adjustment",
             Some(AssetSource::Null {}) => "Null",
+            Some(AssetSource::Pattern {}) => "Pattern",
             Some(AssetSource::Sequence { .. }) => "Comp",
             None => "Missing",
         }
@@ -366,6 +367,7 @@ impl App {
             }
             "adjustment" => self.add_generated(AssetSource::Adjustment {}, "Adjustment", |_| {}),
             "null" => self.add_generated(AssetSource::Null {}, "Null", |_| {}),
+            "pattern" => self.add_generated(AssetSource::Pattern {}, "Pattern", |_| {}),
             "duplicate" => self.duplicate_layer(),
             "delete" => self.delete_layer(),
             "up" | "down" => {

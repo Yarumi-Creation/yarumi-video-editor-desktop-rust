@@ -543,6 +543,9 @@ impl App {
                     }
                     Some(AssetSource::Title {}) => slint::Color::from_rgb_u8(235, 235, 235),
                     Some(AssetSource::Adjustment {}) => slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
+                    Some(AssetSource::Pattern {}) => {
+                        slint::Color::from_rgb_u8(c.pattern.from[0], c.pattern.from[1], c.pattern.from[2])
+                    }
                     Some(AssetSource::Null {}) => slint::Color::from_rgb_u8(60, 60, 70),
                     Some(AssetSource::Sequence { id }) if self.project.sequence(*id).is_some() => {
                         slint::Color::from_rgb_u8(0x5B, 0x3D, 0xB8)
@@ -655,6 +658,11 @@ impl App {
                         AssetSource::Adjustment {} => (
                             slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
                             "Adjustment layer · changes the tracks below it".into(),
+                            false,
+                        ),
+                        AssetSource::Pattern {} => (
+                            slint::Color::from_rgb_u8(0x8B, 0x5C, 0xF6),
+                            "Pattern · its look is edited per clip in the Inspector".into(),
                             false,
                         ),
                         AssetSource::Null {} => (
@@ -1548,7 +1556,8 @@ impl App {
             AssetSource::ColorMatte { .. }
             | AssetSource::Title {}
             | AssetSource::Adjustment {}
-            | AssetSource::Null {} => (true, false, None),
+            | AssetSource::Null {}
+            | AssetSource::Pattern {} => (true, false, None),
             AssetSource::Sequence { id } => {
                 let here = self.seq().id;
                 let Some(inner) = self.sequence_by_id(*id) else {

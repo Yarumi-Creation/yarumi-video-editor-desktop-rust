@@ -62,7 +62,7 @@ export global VfxUi {
     callback set-size(string);
     callback set-seconds(string);
     callback set-background(string);
-    // "new", "compose", "copy", "solid", "text", "rectangle", "ellipse", "adjustment", "null", "duplicate",
+    // "new", "compose", "copy", "solid", "text", "rectangle", "ellipse", "adjustment", "null", "pattern", "duplicate",
     // "delete", "up", "down"
     callback action(string);
     callback add-asset(int);
@@ -155,6 +155,7 @@ export component CompositionPanel inherits Panel {
                         alignment: start;
                         TextButton { text: "Null"; tip: "Invisible layer for others to follow"; clicked => { VfxUi.action("null"); root.done(); } }
                         TextButton { text: "Adjustment"; tip: "Its colour, blur and sharpen settings apply to every layer below"; clicked => { VfxUi.action("adjustment"); root.done(); } }
+                        TextButton { text: "Pattern"; tip: "Gradient, stripes, grid, noise and more; choose which in the Inspector"; clicked => { VfxUi.action("pattern"); root.done(); } }
                     }
                     Heading { text: "FROM THE BIN — click to add at the playhead"; wrap: word-wrap; }
                     if VfxUi.assets.length == 0: Text { text: "The project bin is empty. Import files in the Media workspace."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }

@@ -11,6 +11,7 @@ pub mod expr;
 mod layer;
 mod model;
 mod nodes;
+mod pattern;
 mod preset;
 mod snap;
 mod srt;
@@ -27,6 +28,7 @@ pub use model::{
     WipeShape, dip_strength, shape_at,
 };
 pub use nodes::{Node, NodeGraph, NodeKind};
+pub use pattern::{Pattern, PatternKind};
 pub use preset::{Preset, apply as apply_preset};
 pub use snap::snap;
 pub use srt::{Cue, parse_srt, parse_vtt, write_srt, write_vtt};

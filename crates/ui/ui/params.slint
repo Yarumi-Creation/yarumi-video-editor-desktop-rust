@@ -47,6 +47,19 @@ export global ParamsUi {
     in property <bool> has-text;
     in property <string> text;
     callback set-text(string);
+    // The selection is a pattern clip (gradient, shapes or noise); colours as #RRGGBB.
+    in property <bool> has-pattern;
+    in property <[string]> pattern-kinds;
+    in property <int> pattern-kind;
+    // Noise: it also has a seed (and detail).
+    in property <bool> pattern-random;
+    in property <string> pattern-from;
+    in property <string> pattern-to;
+    // Empty for kinds that have none.
+    in property <string> pattern-detail;
+    in property <string> pattern-seed;
+    // "kind" (its number), "from", "to", "detail" or "seed", and the new value.
+    callback set-pattern(string, string);
     callback preview(int, float);
     callback commit(int, float);
     callback commit-text(int, string);
@@ -492,6 +505,33 @@ export component ParamsPanel inherits VerticalLayout {
                     reject
                 }
             }
+        }
+    }
+    if ParamsUi.has-pattern: VerticalLayout {
+        spacing: 4px;
+        padding-bottom: 4px;
+        for line in [0, 1, 2]: HorizontalLayout {
+            spacing: 4px;
+            for n in [0, 1, 2, 3]: Chip {
+                horizontal-stretch: 1;
+                height: 20px;
+                text: ParamsUi.pattern-kinds[line * 4 + n];
+                on: ParamsUi.pattern-kind == line * 4 + n;
+                clicked => { ParamsUi.set-pattern("kind", line * 4 + n); root.done(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Text { text: "Colours"; width: 60px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Field { horizontal-stretch: 1; value: ParamsUi.pattern-from; label: "First colour as #RRGGBB or #RRGGBBAA"; accepted(t) => { ParamsUi.set-pattern("from", t); } done => { root.done(); } }
+            Field { horizontal-stretch: 1; value: ParamsUi.pattern-to; label: "Second colour as #RRGGBB or #RRGGBBAA"; accepted(t) => { ParamsUi.set-pattern("to", t); } done => { root.done(); } }
+        }
+        if ParamsUi.pattern-random: HorizontalLayout {
+            spacing: 4px;
+            if ParamsUi.pattern-detail != "": Text { text: "Detail"; width: 60px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            if ParamsUi.pattern-detail != "": Field { horizontal-stretch: 1; value: ParamsUi.pattern-detail; label: "Layers of finer noise, 1 to 8"; accepted(t) => { ParamsUi.set-pattern("detail", t); } done => { root.done(); } }
+            Text { text: "Seed"; width: ParamsUi.pattern-detail != "" ? 30px : 60px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Field { horizontal-stretch: 1; value: ParamsUi.pattern-seed; label: "Seed: another number gives another pattern"; accepted(t) => { ParamsUi.set-pattern("seed", t); } done => { root.done(); } }
         }
     }
     for r[i] in ParamsUi.rows: ParamLine { param: r; index: i; in-range: ParamsUi.in-range; done => { root.done(); } }

@@ -191,6 +191,16 @@ impl App {
         self.refresh();
     }
 
+    fn add_pattern(&mut self) {
+        if let Some(track) = self.place_generated(self.playhead, None, AssetSource::Pattern {}, "Pattern", |_| {}) {
+            self.status(
+                format!("Added a pattern on {track} — choose its kind and colours in the Inspector"),
+                false,
+            );
+        }
+        self.refresh();
+    }
+
     /// The bin's asset with this source, added under `name` when there is none.
     pub(super) fn generated_asset(&mut self, source: AssetSource, name: &str) -> AssetId {
         if let Some(a) = self.project.assets.iter().find(|a| a.source == source) {
@@ -288,6 +298,9 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
             MaskShape::Rectangle
         })
     });
+
+    let a = app.clone();
+    g.on_add_pattern(move || a.borrow_mut().add_pattern());
 
     // Reading every installed font's metadata takes a moment; do it off the UI thread.
     std::thread::spawn(|| {
