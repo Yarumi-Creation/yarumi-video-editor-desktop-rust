@@ -91,6 +91,16 @@ pub enum EditCommand {
         own_size: bool,
         frame: i64,
     },
+    /// Blurs what moves in clips, or stops doing so.
+    SetMotionBlur {
+        clips: Vec<ClipId>,
+        on: bool,
+    },
+    /// Shows a clip from its pictures at several moments, or stops doing so.
+    SetTimeFx {
+        clip: ClipId,
+        time: Option<crate::TimeFx>,
+    },
     /// Cuts a layer out by another layer's picture, or stops doing so.
     SetMatte {
         clip: ClipId,
@@ -413,6 +423,8 @@ impl EditCommand {
             SetParent { .. } => "Parent Layer",
             SetTie { .. } => "Tie Layer",
             SetInherit { .. } => "Follow Parent",
+            SetMotionBlur { .. } => "Motion Blur",
+            SetTimeFx { .. } => "Time Effect",
             SetMatte { matte: None, .. } => "Remove Matte",
             SetMatte { .. } => "Track Matte",
             SetSpace { .. } => "3D Layer",
@@ -570,6 +582,7 @@ impl EditCommand {
                 let comp = crate::Composition {
                     duration: comp.duration.max(1),
                     hold: comp.hold.map(|h| h.clamp(0, comp.duration.max(1) - 1)),
+                    shutter: comp.shutter.limited(),
                     ..*comp
                 };
                 match &mut seq.comp {
@@ -690,6 +703,25 @@ impl EditCommand {
                 own_size,
                 frame,
             } => seq.set_inherit(*clip, *own_turn, *own_size, *frame)?,
+            SetMotionBlur { clips, on } => {
+                let mut changed = false;
+                for id in clips {
+                    let c = clip_mut(seq, *id)?;
+                    changed |= c.layer.motion_blur != *on;
+                    c.layer.motion_blur = *on;
+                }
+                if !changed {
+                    return Err(EditError::NoOp);
+                }
+            }
+            SetTimeFx { clip, time } => {
+                let c = clip_mut(seq, *clip)?;
+                let time = time.map(crate::TimeFx::limited);
+                if c.layer.time == time {
+                    return Err(EditError::NoOp);
+                }
+                c.layer.time = time;
+            }
             SetMatte { clip, matte } => seq.set_matte(*clip, *matte)?,
             SetSpace { clip, on } => {
                 let c = clip_mut(seq, *clip)?;

@@ -50,6 +50,10 @@
   A layer can also keep its own turn or size while its parent moves it.
 - Puppet pins in compositions: click pins onto a layer's picture and drag them, and it bends like rubber, with keyframes.
   A pin can turn what is around it, and hang on another layer such as a null in an arm, like flesh on a bone.
+- Motion blur for layers of a composition, from their real movement, with shutter angle, offset and samples.
+- Time effects: Echo leaves fading copies behind, Mean averages the frames around, Denoise does so only where they are
+  alike, and Displace shows earlier moments where another layer is dark.
+- Media in nested sequences uses proxies too when they are on.
 - Solids have their colour in the Inspector.
 - Fixed: template settings for a mask's place, size or feather had no effect.
 - Keys can also take out the dark or the bright parts, grow, shrink and soften the edge, and show the matte.

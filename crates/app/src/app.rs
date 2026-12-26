@@ -42,6 +42,7 @@ mod sequences;
 mod shader;
 mod subtitles;
 mod template;
+mod time_fx;
 mod track;
 mod update;
 mod vfx;
@@ -804,13 +805,16 @@ impl App {
                 })
                 .collect();
             for l in &mut layers {
-                if let yarumi_compositor::Source::Media { path, .. } = &mut l.source
-                    && let Some(p) = proxies.get(path.as_path())
-                {
-                    *path = p.to_path_buf();
-                }
+                l.visit(&mut |l| {
+                    if let yarumi_compositor::Source::Media { path, .. } = &mut l.source
+                        && let Some(p) = proxies.get(path.as_path())
+                    {
+                        *path = p.to_path_buf();
+                    }
+                });
             }
         }
+        self.quicker(&mut layers);
         layers
     }
 
@@ -2438,6 +2442,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     particles::wire(ui, app);
     hearing::wire(ui, app);
     puppet::wire(ui, app);
+    time_fx::wire(ui, app);
     rig::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();

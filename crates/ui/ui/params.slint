@@ -81,6 +81,18 @@ export global ParamsUi {
     in property <bool> rig-child;
     in property <bool> rig-own-turn;
     in property <bool> rig-own-size;
+    // Motion blur and time effects; `time-kind` 0 is none.
+    in property <bool> has-time;
+    in property <bool> motion-blur;
+    in property <int> time-kind;
+    in property <string> time-count;
+    in property <string> time-step;
+    in property <string> time-amount;
+    in property <int> time-look;
+    in property <string> time-by;
+    in property <[string]> time-layers;
+    // "blur", "kind", "count", "step", "amount", "look" or "by", and the new value.
+    callback set-time(string, string);
     // "kind", "target" with a number; "on", "turn" and "size" switch.
     callback set-rig(string, int);
     // The selection has the sound of a media file; percent done while measuring it, or -1.
@@ -643,6 +655,29 @@ export component ParamsPanel inherits VerticalLayout {
             font-size: Theme.fs-small;
             wrap: word-wrap;
         }
+    }
+    if ParamsUi.has-time: VerticalLayout {
+        spacing: 4px;
+        padding-bottom: 4px;
+        function set(what: string, to: string) { ParamsUi.set-time(what, to); root.done(); }
+        ParticleChips { title: "Time"; names: ["None", "Echo", "Mean", "Denoise", "Displace"]; chosen: ParamsUi.time-kind; picked(i) => { set("kind", i); } }
+        if ParamsUi.time-kind > 0: HorizontalLayout {
+            spacing: 4px;
+            Text { text: ParamsUi.time-kind == 1 ? "Copies" : (ParamsUi.time-kind == 4 ? "Steps" : "Each side"); width: 54px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Field { horizontal-stretch: 1; value: ParamsUi.time-count; label: "How many moments are used"; accepted(t) => { ParamsUi.set-time("count", t); } done => { root.done(); } }
+            Text { text: "Frames apart"; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Field { horizontal-stretch: 1; value: ParamsUi.time-step; label: "Frames between them"; accepted(t) => { ParamsUi.set-time("step", t); } done => { root.done(); } }
+        }
+        if ParamsUi.time-kind == 1 || ParamsUi.time-kind == 3: HorizontalLayout {
+            spacing: 4px;
+            Text { text: ParamsUi.time-kind == 1 ? "Keeps" : "Strength"; width: 54px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Field { horizontal-stretch: 1; value: ParamsUi.time-amount; label: ParamsUi.time-kind == 1 ? "Per cent that is left from copy to copy" : "Per cent; more also evens out what moves"; accepted(t) => { ParamsUi.set-time("amount", t); } done => { root.done(); } }
+            Text { text: "%"; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+        }
+        if ParamsUi.time-kind == 1: ParticleChips { title: "Copies"; names: ["Behind", "In front", "Add", "Screen"]; chosen: ParamsUi.time-look; picked(i) => { set("look", i); } }
+        if ParamsUi.time-kind == 4: ChoiceField { title: "By layer"; value: ParamsUi.time-by; choices: ParamsUi.time-layers; picked(i) => { set("by", i); } }
+        if ParamsUi.time-kind == 4: Text { text: "Dark places of that layer show earlier moments than light ones. Hide its track if it should not be seen itself."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+        Chip { height: 20px; text: "Motion blur"; on: ParamsUi.motion-blur; clicked => { set("blur", ""); } }
     }
     if ParamsUi.can-measure || ParamsUi.measuring >= 0: VerticalLayout {
         spacing: 4px;

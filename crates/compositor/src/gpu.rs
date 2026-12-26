@@ -28,6 +28,10 @@ pub struct GpuCompositor {
     dots: [wgpu::RenderPipeline; 2],
     /// Draws a bent picture (puppet.wgsl).
     puppet: wgpu::RenderPipeline,
+    /// Adds a layer's pictures at several moments (moments.wgsl).
+    moments: wgpu::RenderPipeline,
+    /// While such pictures are drawn: how deep, and finished ones by layer, so that what only moves is made once.
+    made: std::cell::RefCell<(u32, Vec<Made>)>,
     /// Pipelines of custom shader effects, by their parameters and code.
     custom: std::cell::RefCell<std::collections::HashMap<String, Result<wgpu::ComputePipeline, String>>>,
     /// Adapter name and backend, for honest status reporting.
@@ -234,6 +238,7 @@ impl GpuCompositor {
         let fx = Fx::new(&device);
         let dots = [false, true].map(|add| dot_pipeline(&device, add));
         let puppet = puppet_pipeline(&device);
+        let moments = moments_pipeline(&device);
         Ok(Self {
             device,
             queue,
@@ -246,6 +251,8 @@ impl GpuCompositor {
             fx,
             dots,
             puppet,
+            moments,
+            made: Default::default(),
             custom: Default::default(),
             adapter: format!("{} ({:?})", info.name, info.backend),
         })
@@ -451,6 +458,116 @@ impl GpuCompositor {
         }
     }
 
+    /// A texture for a transparent canvas.
+    fn clear_texture(&self, w: u32, h: u32) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nested canvas"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: CLEAR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    }
+
+    /// The pictures of a `Source::Moments` put together. They are drawn one after another into the same texture, so
+    /// their number does not decide how much memory they need.
+    fn over_time(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        pictures: &[Option<Layer>],
+        how: &crate::Mixing,
+        source: &mut dyn FrameSource,
+        (w, h): (u32, u32),
+    ) -> Result<wgpu::TextureView, String> {
+        let textures = [(); 3].map(|()| self.clear_texture(w, h));
+        let views = textures.each_ref().map(|t| t.create_view(&Default::default()));
+        let canvas = |i: usize| Canvas {
+            w,
+            h,
+            texture: &textures[i],
+            view: &views[i],
+            transparent: true,
+        };
+        let (one, second, sum) = (canvas(0), canvas(1), canvas(2));
+        let mut errors = Vec::new();
+        let n = pictures.len();
+        let other = match how {
+            crate::Mixing::Even => None,
+            crate::Mixing::Guided(l) => Some(&**l),
+            crate::Mixing::Alike(_) => pictures[n / 2].as_ref(),
+        };
+        self.compose(
+            enc,
+            other.map_or(&[][..], std::slice::from_ref),
+            source,
+            second,
+            &mut errors,
+        );
+        for (i, l) in pictures.iter().enumerate() {
+            let l = l.as_ref().map_or(&[][..], std::slice::from_ref);
+            self.compose(enc, l, source, one, &mut errors);
+            let bytes: Vec<u8> = crate::moments::pass(how, i, n)
+                .iter()
+                .flat_map(|v| v.to_ne_bytes())
+                .collect();
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("moments"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.queue.write_buffer(&buffer, 0, &bytes);
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("moments"),
+                layout: &self.moments.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(one.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(second.view),
+                    },
+                ],
+            });
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("moments"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: sum.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: match i {
+                            0 => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            _ => wgpu::LoadOp::Load,
+                        },
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.moments);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("; "));
+        }
+        Ok(self.flatten(enc, sum, None))
+    }
+
     /// Draws `flat` (colours multiplied by alpha) bent by `mesh`.
     fn bend(&self, enc: &mut wgpu::CommandEncoder, canvas: Canvas<'_>, flat: &wgpu::TextureView, mesh: &crate::Mesh) {
         let numbers = mesh
@@ -556,20 +673,7 @@ impl GpuCompositor {
         (w, h): (u32, u32),
         then: impl FnOnce(&Self, &mut wgpu::CommandEncoder, Canvas<'_>, &mut dyn FrameSource) -> Result<T, String>,
     ) -> Result<T, String> {
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("nested canvas"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: CLEAR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
+        let texture = self.clear_texture(w, h);
         let canvas = Canvas {
             w,
             h,
@@ -620,6 +724,17 @@ impl GpuCompositor {
                 let view =
                     self.on_transparent(enc, layers, source, size, |g, enc, c, _| Ok(g.flatten(enc, c, None)))?;
                 return Ok((view, size));
+            }
+            Source::Moments { pictures, how } => {
+                let size = decode_box(&layer.xform, w, h);
+                self.made.borrow_mut().0 += 1;
+                let view = self.over_time(enc, pictures, how, source, size);
+                let mut made = self.made.borrow_mut();
+                made.0 -= 1;
+                if made.0 == 0 {
+                    made.1.clear();
+                }
+                return Ok((view?, size));
             }
             Source::Puppet { flat, mesh } => {
                 let [small, large] = mesh.sizes(&layer.xform, w, h);
@@ -965,13 +1080,38 @@ impl GpuCompositor {
                 | Source::Particles(_)
                 | Source::Nested { .. }
                 | Source::Matted { .. }
-                | Source::Puppet { .. } => {
-                    match self.input(enc, layer, source, w, h).and_then(|(input, size)| {
-                        let input = self.shaders(enc, input, size, layer, errors);
-                        let view = self.effects(enc, input, size, layer, w, h)?;
-                        Ok((view, fit(size.0, size.1, w, h)))
-                    }) {
-                        Ok(v) => v,
+                | Source::Puppet { .. }
+                | Source::Moments { .. } => {
+                    let key = (self.made.borrow().0 > 0).then(|| still(layer));
+                    let known = key.as_ref().and_then(|k| {
+                        let made = self.made.borrow();
+                        let same = |m: &&Made| {
+                            let grown = x.scale.max(1.0) / m.scale;
+                            m.size == (w, h) && (0.9..1.1).contains(&grown) && m.layer == *k
+                        };
+                        made.1.iter().find(same).map(|m| (m.view.clone(), m.base))
+                    });
+                    match known.map_or_else(
+                        || {
+                            let (input, size) = self.input(enc, layer, source, w, h)?;
+                            let input = self.shaders(enc, input, size, layer, errors);
+                            let view = self.effects(enc, input, size, layer, w, h)?;
+                            Ok((view, fit(size.0, size.1, w, h)))
+                        },
+                        Ok,
+                    ) {
+                        Ok(v) => {
+                            if let Some(layer) = key {
+                                self.made.borrow_mut().1.push(Made {
+                                    layer,
+                                    scale: x.scale.max(1.0),
+                                    size: (w, h),
+                                    view: v.0.clone(),
+                                    base: v.1,
+                                });
+                            }
+                            v
+                        }
                         Err(e) => {
                             errors.push(e);
                             (self.upload(1, 1, &OFFLINE), (w as f32, h as f32))
@@ -1221,6 +1361,64 @@ fn dot_pipeline(device: &wgpu::Device, add: bool) -> wgpu::RenderPipeline {
             topology: wgpu::PrimitiveTopology::TriangleStrip,
             ..Default::default()
         },
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// A finished layer picture, before it is placed.
+struct Made {
+    layer: Layer,
+    scale: f32,
+    size: (u32, u32),
+    view: wgpu::TextureView,
+    base: (f32, f32),
+}
+
+/// `layer` without what only places it.
+fn still(layer: &Layer) -> Layer {
+    Layer {
+        xform: crate::Xform::IDENTITY,
+        pin: None,
+        depth: None,
+        lit: None,
+        wipe: None,
+        mask: None,
+        more_masks: Vec::new(),
+        blend: Default::default(),
+        ..layer.clone()
+    }
+}
+
+fn moments_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("moments.wgsl"));
+    let add = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("moments"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: CLEAR_FORMAT,
+                blend: Some(wgpu::BlendState { color: add, alpha: add }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: Default::default(),
         depth_stencil: None,
         multisample: Default::default(),
         multiview_mask: None,

@@ -4,7 +4,7 @@
 //! docs/BENCHMARKS.md.
 
 use std::time::Instant;
-use yarumi_compositor::{Compositor, DecoderPool, Layer, Xform};
+use yarumi_compositor::{Compositor, DecoderPool, Layer, Mixing, Source, Xform};
 use yarumi_core::Rational;
 
 const FRAMES: i64 = 120;
@@ -25,6 +25,8 @@ fn main() {
     }
     std::fs::write(&lut, cube).expect("write the LUT");
 
+    // Exact, so that the same frame is always asked for at the same time.
+    let time = |f: i64| Rational::new(f * 1000, (fps * 1000.0).round() as i64).expect("non-zero");
     let small = |l: Layer, i: i32| Layer {
         xform: Xform {
             scale: 0.5,
@@ -61,6 +63,43 @@ fn main() {
             Box::new(|t| vec![one(t), small(one(t), 0), small(one(t), 1), small(one(t), 2)]),
         ),
     ];
+    // The frames around, as a time effect asks for them, and one frame exposed while it moves.
+    let moments = |pictures: Vec<Layer>, how| {
+        vec![Layer {
+            source: Source::Moments {
+                pictures: pictures.into_iter().map(Some).collect(),
+                how,
+            },
+            ..Layer::matte([0; 4])
+        }]
+    };
+    let around = |t: Rational, n: i64| -> Vec<Layer> {
+        let frame = (t.to_f64() * fps).round() as i64;
+        let at = |k: i64| one(time((frame + k).max(0)));
+        (-n..=n).map(at).collect()
+    };
+    let mut cases = cases;
+    cases.push((
+        "noise reduction, 2 frames to each side",
+        Box::new(|t| moments(around(t, 2), Mixing::Alike(0.3))),
+    ));
+    cases.push((
+        "mean of 8 frames to each side",
+        Box::new(|t| moments(around(t, 8), Mixing::Even)),
+    ));
+    for (name, samples) in [("motion blur, 6 samples", 6), ("motion blur, 16 samples", 16)] {
+        let moved = move |l: Layer, i: i32| Layer {
+            xform: Xform {
+                x: 0.01 * i as f32,
+                ..Xform::IDENTITY
+            },
+            ..l
+        };
+        cases.push((
+            name,
+            Box::new(move |t| moments((0..samples).map(|i| moved(one(t), i)).collect(), Mixing::Even)),
+        ));
+    }
     let mut comp = Compositor::new();
     println!("{} · {fps:.0} fps, {:.1} ms per frame\n", comp.describe(), 1000.0 / fps);
     println!(
@@ -74,9 +113,8 @@ fn main() {
             let mut pool = DecoderPool::new(8);
             let mut ms: Vec<f64> = (0..FRAMES)
                 .map(|f| {
-                    let time = Rational::new((f as f64 / fps * 1e6) as i64, 1_000_000).expect("non-zero");
                     let t = Instant::now();
-                    let (_, errors) = comp.render(&layers(time), &mut pool, w, h);
+                    let (_, errors) = comp.render(&layers(time(f)), &mut pool, w, h);
                     assert!(errors.is_empty(), "{errors:?}");
                     t.elapsed().as_secs_f64() * 1000.0
                 })

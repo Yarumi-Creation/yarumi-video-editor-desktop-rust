@@ -21,6 +21,7 @@ mod snap;
 mod sound;
 pub mod space;
 mod srt;
+mod time_fx;
 mod tracker;
 
 pub use anim::{ClipParams, Interp, Key, Param, Prop};
@@ -45,4 +46,5 @@ pub use snap::snap;
 pub use sound::{BANDS, Levels, Sound};
 pub use space::{LightKind, Pose};
 pub use srt::{Cue, parse_srt, parse_vtt, write_srt, write_vtt};
+pub use time_fx::{EchoLook, Shutter, TimeFx, TimeKind};
 pub use tracker::{Follow, MotionTrack, Sample, Steady};

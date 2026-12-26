@@ -18,6 +18,9 @@ pub struct Composition {
     /// Where a clip longer or shorter than this waits or skips (see `Sequence::held_frame`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<i64>,
+    /// Exposure of its layers with motion blur.
+    #[serde(default, skip_serializing_if = "crate::Shutter::is_default")]
+    pub shutter: crate::Shutter,
 }
 
 /// Which part of the matte layer's picture decides how much of a layer is seen.
@@ -73,6 +76,12 @@ pub struct LayerProps {
     pub own_turn: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub own_size: bool,
+    /// Its movement is blurred (see `Composition::shutter`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub motion_blur: bool,
+    /// Shown from its pictures at several moments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<crate::TimeFx>,
 }
 
 impl LayerProps {
@@ -97,6 +106,10 @@ impl LayerProps {
                     target: *ids.get(&t.target)?,
                     ..t
                 })
+            }),
+            time: self.time.map(|t| crate::TimeFx {
+                by: t.by.and_then(|b| ids.get(&b).copied()),
+                ..t
             }),
             ..self
         }
@@ -164,6 +177,7 @@ impl Sequence {
             background: [0; 4],
             duration: duration.max(1),
             hold: None,
+            shutter: Default::default(),
         });
         s
     }
@@ -467,6 +481,7 @@ mod tests {
                 background: [1, 2, 3, 255],
                 duration: 0,
                 hold: None,
+                shutter: Default::default(),
             },
         })
         .unwrap();

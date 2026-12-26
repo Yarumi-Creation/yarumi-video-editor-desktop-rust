@@ -70,6 +70,15 @@ opening the file, are left out.
 | blur + sharpen | 12.9 / 20.1 ms / 0 | 7.5 / 14.4 / 0 | 5.2 / 12.3 / 0 |
 | 4 layers of the same file | 26.3 / 33.1 ms / 5 of 110 | 14.8 / 21.3 / 0 | 9.4 / 16.2 / 0 |
 
+Time effects, 2026-12-26, same file, Direct3D 12 (one layer took 9.8 / 16.7 ms at Full in that run):
+
+| Layers | Full: median / 95 % / late | 1/2 | 1/4 |
+|---|---:|---:|---:|
+| motion blur, 16 samples | 19.9 / 27.2 ms / 0 | 10.1 / 17.0 / 0 | 6.4 / 13.4 / 0 |
+| motion blur, 6 samples (while playing) | 17.8 / 24.6 ms / 0 | 8.9 / 15.4 / 0 | 5.6 / 12.8 / 0 |
+| denoise, 2 frames to each side | 28.8 / 35.1 ms / 8 of 110 | 11.9 / 18.7 / 1 | 6.1 / 13.4 / 1 |
+| mean, 8 frames to each side | 83.0 / 118.9 ms / all | 21.1 / 23.6 / 1 | 8.6 / 9.3 / 1 |
+
 What the numbers decided:
 
 - **LUT textures are cached.** Uploading a 65³ LUT every frame cost about 2 ms (12.4 ms at Full before).

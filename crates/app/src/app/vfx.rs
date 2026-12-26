@@ -151,6 +151,7 @@ impl App {
         g.set_size(format!("{}×{}", seq.width, seq.height).into());
         g.set_rate(format!("{} fps", (fps * 1000.0).round() / 1000.0).into());
         g.set_seconds(format!("{:.2}", comp.duration as f64 / fps).into());
+        self.refresh_shutter(&g);
         g.set_background(if comp.background[3] == 0 {
             "none".into()
         } else {
@@ -246,7 +247,7 @@ impl App {
         self.status(format!("Created {name}; it is also in the bin"), false);
     }
 
-    fn set_composition(&mut self, change: impl FnOnce(&mut Composition)) {
+    pub(super) fn set_composition(&mut self, change: impl FnOnce(&mut Composition)) {
         if let Some(mut comp) = self.seq().comp {
             change(&mut comp);
             self.exec(EditCommand::SetComposition { comp });

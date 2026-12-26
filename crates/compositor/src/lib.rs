@@ -7,6 +7,7 @@ mod blur;
 mod gpu;
 mod key;
 mod lut;
+mod moments;
 mod particles;
 mod pattern;
 mod pool;
@@ -17,6 +18,7 @@ mod text;
 
 pub use gpu::GpuCompositor;
 pub use lut::{Lut3d, parse_cube};
+pub use moments::{Mixing, fewer_samples};
 pub use particles::{MAX_ALIVE, Swarm};
 pub use pattern::PatternLook;
 pub use pool::DecoderPool;
@@ -53,7 +55,6 @@ pub enum Source {
     Pattern(PatternLook),
     Particles(std::sync::Arc<Swarm>),
     /// A nested sequence: its own layers at the nested frame, drawn into a `width`×`height`-shaped image.
-    // shortcut: media in nested layers does not use proxies; pass them down if busy nests limit playback.
     Nested {
         layers: Vec<Layer>,
         width: u32,
@@ -70,6 +71,11 @@ pub enum Source {
     Puppet {
         flat: Box<Layer>,
         mesh: std::sync::Arc<Mesh>,
+    },
+    /// A layer as it is at several moments, put together; `None` where it draws nothing.
+    Moments {
+        pictures: Vec<Option<Layer>>,
+        how: Mixing,
     },
     /// An adjustment layer: the picture composited so far, with this layer's effects.
     Adjustment,
@@ -90,6 +96,7 @@ impl Source {
                 | Source::Nested { .. }
                 | Source::Matted { .. }
                 | Source::Puppet { .. }
+                | Source::Moments { .. }
                 | Source::Adjustment
         )
     }
@@ -303,6 +310,26 @@ pub struct Layer {
 }
 
 impl Layer {
+    /// Calls `f` with this layer and all those its picture is made of (not what particles take from others).
+    pub fn visit(&mut self, f: &mut dyn FnMut(&mut Layer)) {
+        f(self);
+        match &mut self.source {
+            Source::Nested { layers, .. } => layers.iter_mut().for_each(|l| l.visit(f)),
+            Source::Matted { fill, matte, .. } => {
+                fill.visit(f);
+                matte.iter_mut().for_each(|l| l.visit(f));
+            }
+            Source::Puppet { flat, .. } => flat.visit(f),
+            Source::Moments { pictures, how } => {
+                pictures.iter_mut().flatten().for_each(|l| l.visit(f));
+                if let Mixing::Guided(l) = how {
+                    l.visit(f);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn matte(rgba: [u8; 4]) -> Self {
         Self {
             source: Source::Matte(rgba),
@@ -450,10 +477,7 @@ fn track_layers(
     });
     clips
         .filter_map(|(c, fade)| {
-            let mut l = clip_layer(project, seq, frame, c, fade, depth)?;
-            if l.source != Source::Adjustment {
-                l = matted(project, seq, frame, c, l, depth);
-            }
+            let mut l = timed_layer(project, seq, frame, c, fade, depth, true)?;
             l.wipe = wipe.filter(|(id, ..)| *id == c.id).map(|(_, shape, p)| Wipe {
                 shape,
                 progress: p as f32,
@@ -564,12 +588,50 @@ fn one_layer(seq: &Sequence, mut layers: Vec<Layer>) -> Option<Layer> {
     }
 }
 
+/// `clip_layer` with the clip's motion blur and time effect, cut out by its matte if `cut`.
+fn timed_layer(
+    project: &Project,
+    seq: &Sequence,
+    frame: i64,
+    c: &yarumi_timeline::Clip,
+    fade: f64,
+    depth: u32,
+    cut: bool,
+) -> Option<Layer> {
+    let at = |f: i64| {
+        let l = clip_layer(project, seq, f, c, fade, depth)?;
+        let cut = cut && l.source != Source::Adjustment;
+        Some(if cut { matted(project, seq, f, c, l, depth) } else { l })
+    };
+    let fx = c.layer.time.and_then(|t| {
+        if t.kind != yarumi_timeline::TimeKind::Displace {
+            return Some((t, None));
+        }
+        let by = seq.clip(t.by?).filter(|m| m.contains(frame) && m.enabled)?;
+        let guide = clip_layer(project, seq, frame, by, 1.0, depth).filter(|l| l.source != Source::Adjustment)?;
+        Some((
+            t,
+            Some(Layer {
+                blend: BlendMode::Normal,
+                ..guide
+            }),
+        ))
+    });
+    let adjusts = project
+        .asset(c.asset)
+        .is_some_and(|a| a.source == AssetSource::Adjustment {});
+    if adjusts || (fx.is_none() && !c.layer.motion_blur) {
+        return at(frame);
+    }
+    moments::over_time(seq, c, frame, fx, &at)
+}
+
 /// `fill`, the layer of clip `c`, cut out by the clip's track matte if it has one.
 fn matted(project: &Project, seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fill: Layer, depth: u32) -> Layer {
     let Some((m, mode)) = c.layer.matte.and_then(|m| Some((seq.clip(m.layer)?, m.mode))) else {
         return fill;
     };
-    let matte = (m.contains(frame) && m.enabled).then(|| clip_layer(project, seq, frame, m, 1.0, depth));
+    let matte = (m.contains(frame) && m.enabled).then(|| timed_layer(project, seq, frame, m, 1.0, depth, false));
     let normal = |l| Layer {
         blend: BlendMode::Normal,
         ..l
@@ -985,7 +1047,8 @@ fn render_over(
             | Source::Particles(_)
             | Source::Nested { .. }
             | Source::Matted { .. }
-            | Source::Puppet { .. } => match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
+            | Source::Puppet { .. }
+            | Source::Moments { .. } => match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
                 Ok(f) if plain && x.is_identity() && matches!(layer.source, Source::Media { .. }) => {
                     blit_fit(&mut canvas, w, h, &f)
                 }
@@ -1094,6 +1157,7 @@ fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Resul
             };
             puppet::draw(&flat, mesh, large)
         }
+        Source::Moments { pictures, how } => moments::draw(pictures, how, source, (bw, bh))?,
         _ => return Err("layer has no pixels".into()),
     };
     let mut f = f;
@@ -1533,6 +1597,127 @@ mod tests {
     }
 
     #[test]
+    fn time_effects_put_moments_together() {
+        use yarumi_timeline::{EchoLook, Interp, Key, Shutter, TimeFx, TimeKind};
+        // A white square a quarter as wide as the 16×16 frame, moving one pixel per frame to the right.
+        let (p, mut ed, ids) = comp(&[([255; 4], 25.0), ([128, 128, 128, 255], 100.0)]);
+        let mut s = ed.sequence().clone();
+        (s.width, s.height) = (16, 16);
+        s.tracks[1].hidden = true;
+        let key = |frame, value, interp| Key { frame, value, interp };
+        s.tracks[0].clips[0].params.pos_x.keys = vec![key(0, -4.0, Interp::Linear), key(8, 4.0, Interp::Linear)];
+        ed = Editor::new(s);
+        let row = |ed: &Editor, frame| -> Vec<u8> {
+            let (c, errors) = render(&plan(&p, ed.sequence(), frame), &mut Failing, 16, 16);
+            assert!(errors.is_empty(), "{errors:?}");
+            (0..16).map(|x| px(&c, 16, x, 8)[0]).collect()
+        };
+        let lit = |r: &[u8]| (0..16).filter(|x| r[*x] > 0).collect::<Vec<_>>();
+        assert_eq!(lit(&row(&ed, 4)), [6, 7, 8, 9]);
+        assert_eq!(plan(&p, ed.sequence(), 4).len(), 1);
+        let comp = ed.sequence().comp.unwrap();
+        let shutter = |ed: &mut Editor, angle, offset| {
+            let shutter = Shutter {
+                angle,
+                offset,
+                samples: 32,
+            };
+            let comp = yarumi_timeline::Composition { shutter, ..comp };
+            ed.execute(EditCommand::SetComposition { comp }).unwrap();
+        };
+        // Open for two whole frames from now: the edges ramp over two pixels, and no light is lost.
+        shutter(&mut ed, 720, 0);
+        let clips = vec![ids[0]];
+        ed.execute(EditCommand::SetMotionBlur { clips, on: true }).unwrap();
+        let r = row(&ed, 4);
+        assert_eq!(lit(&r), [6, 7, 8, 9, 10, 11]);
+        assert_eq!((r[8], r[9]), (255, 255));
+        assert!(r[6] < r[7] && r[7] < 255 && r[10] > r[11], "{r:?}");
+        let sum: i32 = r.iter().map(|v| *v as i32).sum();
+        assert!((sum - 4 * 255).abs() < 6, "{sum}");
+        // Standing still, it is drawn once and exactly.
+        shutter(&mut ed, 180, 0);
+        assert_eq!(lit(&row(&ed, 9)), [10, 11, 12, 13]);
+        assert!(!matches!(plan(&p, ed.sequence(), 9)[0].source, Source::Moments { .. }));
+        // Before a held key it does not smear towards the next place.
+        let mut s = ed.sequence().clone();
+        s.tracks[0].clips[0].params.pos_x.keys[0].interp = Interp::Hold;
+        assert_eq!(lit(&row(&Editor::new(s), 7)), [2, 3, 4, 5]);
+        let clips = vec![ids[0]];
+        ed.execute(EditCommand::SetMotionBlur { clips, on: false }).unwrap();
+
+        let set = |ed: &mut Editor, fx| {
+            ed.execute(EditCommand::SetTimeFx {
+                clip: ids[0],
+                time: Some(fx),
+            })
+            .unwrap();
+        };
+        // Two echoes, four frames apart, each half as strong; before the clip there is nothing.
+        let echo = TimeFx {
+            count: 2,
+            step: 4,
+            amount: 50,
+            ..TimeFx::new(TimeKind::Echo)
+        };
+        set(&mut ed, echo);
+        let r = row(&ed, 8);
+        assert_eq!((r[2], r[6], r[10], r[1], r[14]), (64, 128, 255, 0, 0));
+        let r = row(&ed, 0);
+        assert_eq!((lit(&r), r[2]), (vec![2, 3, 4, 5], 255));
+        set(
+            &mut ed,
+            TimeFx {
+                look: EchoLook::Add,
+                step: 1,
+                ..echo
+            },
+        );
+        let r = row(&ed, 4);
+        // Where two overlap they cover five eighths, and light cannot be more than what is covered.
+        assert_eq!((r[4], r[5], r[6]), (64, 160, 255));
+        // The mean of three frames.
+        set(
+            &mut ed,
+            TimeFx {
+                count: 1,
+                ..TimeFx::new(TimeKind::Average)
+            },
+        );
+        let r = row(&ed, 4);
+        assert_eq!((r[4], r[5], r[6], r[7], r[10], r[11]), (0, 85, 170, 255, 85, 0));
+        // Unlike pictures are left out: the edges stay where they are.
+        set(
+            &mut ed,
+            TimeFx {
+                amount: 0,
+                ..TimeFx::new(TimeKind::Denoise)
+            },
+        );
+        let r = row(&ed, 4);
+        assert_eq!((lit(&r), r[6], r[9]), (vec![6, 7, 8, 9], 255, 255));
+        // Mid grey: halfway through four frames, between the second and the third.
+        let by = Some(ids[1]);
+        set(
+            &mut ed,
+            TimeFx {
+                count: 5,
+                step: 1,
+                by,
+                ..TimeFx::new(TimeKind::Displace)
+            },
+        );
+        let r = row(&ed, 8);
+        assert!(r[8] > 250 && r[7] < 5 + 128 && lit(&r)[0] >= 7, "{r:?}");
+        let mut few = plan(&p, ed.sequence(), 8);
+        crate::fewer_samples(&mut few, 2);
+        assert_eq!(few, plan(&p, ed.sequence(), 8), "only blur gets coarser");
+        // Without its layer it does nothing.
+        set(&mut ed, TimeFx::new(TimeKind::Displace));
+        assert_eq!(lit(&row(&ed, 4)), [6, 7, 8, 9]);
+    }
+
+    #[test]
     fn mattes_cut_layers_out_by_alpha_or_luma() {
         // A half-size grey matte (luma 100/255) over a full red layer on a 4×4 canvas: the middle 2×2 is covered.
         let (p, mut ed, ids) = comp(&[([200, 0, 0, 255], 100.0), ([100, 100, 100, 255], 50.0)]);
@@ -1575,6 +1760,7 @@ mod tests {
             background: [0, 0, 0, 255],
             duration: 10,
             hold: Some(6),
+            shutter: Default::default(),
         };
         ed.execute(EditCommand::SetComposition { comp: set }).unwrap();
         let colour = Control::new("Colour", layer, Field::Fill);
@@ -1614,6 +1800,7 @@ mod tests {
             background: [0, 0, 90, 255],
             duration: 5,
             hold: None,
+            shutter: Default::default(),
         };
         ed.execute(EditCommand::SetComposition { comp: set }).unwrap();
         let shot = |ed: &Editor, f| render(&plan(&p, ed.sequence(), f), &mut Failing, 4, 4).0;

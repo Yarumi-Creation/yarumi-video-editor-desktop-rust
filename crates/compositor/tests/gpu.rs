@@ -828,3 +828,77 @@ fn gpu_puppets_match_cpu() {
         assert!(off * 500 < cpu.len(), "{off} of {} values differ", cpu.len());
     }
 }
+
+/// Motion blur and time effects, flat and in space, on something with an effect.
+#[test]
+fn gpu_moments_match_cpu() {
+    use yarumi_core::{AssetId, FrameRate};
+    use yarumi_project::{Asset, AssetSource, Project};
+    use yarumi_timeline::{Clip, Interp, Key, PatternKind, Prop, Sequence, TimeFx, TimeKind, TrackKind};
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let asset = Asset {
+        id: AssetId::new(),
+        name: "a".into(),
+        source: AssetSource::Pattern {},
+    };
+    let mut c = Clip::new(asset.id, "p", 0, 90, None);
+    c.pattern.kind = PatternKind::Checker;
+    c.pattern.to = [250, 180, 20, 100];
+    let key = |frame, value| Key {
+        frame,
+        value,
+        interp: Interp::Linear,
+    };
+    c.params.get_mut(Prop::PosX).keys = vec![key(0, -300.0), key(20, 300.0)];
+    c.params.get_mut(Prop::Rotation).keys = vec![key(0, 0.0), key(20, 160.0)];
+    c.params.get_mut(Prop::Scale).keys = vec![key(0, 40.0), key(20, 90.0)];
+    c.params.get_mut(Prop::Blur).value = 6.0;
+    let mut guide = Clip::new(asset.id, "g", 0, 90, None);
+    guide.params.get_mut(Prop::PatternSoft).value = 100.0;
+    let fx = |kind| {
+        Some(TimeFx {
+            count: 3,
+            by: Some(guide.id),
+            ..TimeFx::new(kind)
+        })
+    };
+    let cases = [
+        (true, None, false),
+        (true, None, true),
+        (false, fx(TimeKind::Echo), false),
+        (true, fx(TimeKind::Average), false),
+        (false, fx(TimeKind::Denoise), false),
+        (false, fx(TimeKind::Displace), false),
+    ];
+    for (blur, time, space) in cases {
+        let mut c = c.clone();
+        (c.layer.motion_blur, c.layer.time, c.layer.space) = (blur, time, space);
+        let mut seq = Sequence::composition("s", FrameRate::new(30, 1).unwrap(), 640, 360, 90);
+        seq.push_track(TrackKind::Video);
+        seq.push_track(TrackKind::Video);
+        seq.tracks[0].clips = vec![guide.clone()];
+        seq.tracks[0].hidden = true;
+        seq.tracks[1].clips = vec![c];
+        let project = Project {
+            assets: vec![asset.clone()],
+            sequences: vec![seq.clone()],
+            ..Project::new("p")
+        };
+        let layers = yarumi_compositor::plan(&project, &seq, 9);
+        let (cpu, errors) = render(&layers, &mut Gradient, 320, 180);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        let lit = cpu.as_chunks::<4>().0.iter().filter(|p| p[0] > 20).count();
+        assert!(lit > 3000, "only {lit} pixels are drawn");
+        let off = cpu.iter().zip(&got).filter(|(a, b)| a.abs_diff(**b) > 4).count();
+        eprintln!(
+            "blur {blur}, {:?}, in space {space}: {lit} lit, {off} off",
+            time.map(|t| t.kind)
+        );
+        assert!(off * 200 < cpu.len(), "{off} of {} values differ", cpu.len());
+    }
+}

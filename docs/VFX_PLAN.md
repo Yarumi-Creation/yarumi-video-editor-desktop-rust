@@ -99,6 +99,16 @@ and what comes next. Nothing listed under "Next" exists yet.
   on each other. No stiffness or order of overlapping parts. Keys hold all pins at once and move in straight lines. A
   layer in space or with pinned corners is cut off at its frame; others may reach three times as far. At most 32 pins.
 
+- Motion blur and time effects (`timeline/src/time_fx.rs`, `compositor/src/moments.rs`, `moments.wgsl`): a layer is planned
+  at several frames and the pictures are put together in one pass each, into the same textures, so more of them need more
+  time but not more memory. A picture that only moves is made once. At most 17 frames per effect and 128 pictures per
+  layer. The decoder keeps up to 384 MB of frames once something looks back. Playing uses at most 6 samples of motion
+  blur unless the preview quality is Full; export uses all.
+- Limits of time effects: between two frames, movement is taken as even, so at most a curve within one frame is cut
+  short; a turn of more than half a circle per frame goes the short way. Particles are not blurred, they have streaks.
+  Movement inside a video is not blurred. Denoise compares places and does not follow what moves. The numbers have no
+  keyframes yet.
+
 ## Phase 5: 3D layers, cameras, lights, particles — done, with limits
 
 - `timeline/src/space.rs` places clips in space (a 3×4 matrix per clip, parents included). `compositor/src/space.rs` turns

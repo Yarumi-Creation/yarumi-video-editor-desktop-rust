@@ -39,6 +39,9 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
 - Optional clip field `masks`, for a clip with several: `{ at, op, others: [{ mask, op, params, shape }] }`. The mask in
   `mask` (keyframes in `params`) is number `at` in the order they are applied; `others` are the rest, each with its five
   parameters (x, y, width, height, feather) and shape keys. `op` is `"Add"`, `"Subtract"` or `"Intersect"`.
+- Optional clip fields in `layer`: `motion_blur`, and `time` (`kind`: `Echo`, `Average`, `Denoise` or `Displace`; `count`, `step`
+  in frames, `amount` in per cent, `look`, and `by`, the layer that displaces time). A composition's optional `shutter` has
+  `angle` and `offset` in degrees and `samples`.
 - Optional clip field `puppet`: `pins` (`rest` as fractions of the clip's frame, `turns`, and `on` with the `layer`, `offset` in
   its pixels and `turn` in degrees), `poses` by source frame (`at` and `turn` per pin; one pose unless `animated`) and
   `detail` (mesh cells across).

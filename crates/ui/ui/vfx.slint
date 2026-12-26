@@ -58,6 +58,10 @@ export global VfxUi {
     in property <string> rate;
     in property <string> seconds;
     in property <string> background;
+    // Motion blur: angle and offset in degrees, and how many samples.
+    in property <string> shutter;
+    in property <string> shutter-offset;
+    in property <string> samples;
     in property <[string]> assets;
     in property <[LayerRow]> layers;
     in property <[LayerKey]> keys;
@@ -70,6 +74,8 @@ export global VfxUi {
     callback set-size(string);
     callback set-seconds(string);
     callback set-background(string);
+    // "angle", "offset" or "samples", and what was typed.
+    callback set-shutter(string, string);
     // "new", "compose", "copy", "solid", "text", "rectangle", "ellipse", "adjustment", "null", "pattern", "duplicate",
     // "delete", "up", "down"
     callback action(string);
@@ -135,6 +141,15 @@ export component CompositionPanel inherits Panel {
                     Labelled { label: "Seconds"; Field { value: VfxUi.seconds; label: "Length in seconds"; accepted(t) => { VfxUi.set-seconds(t); } done => { root.done(); } } }
                     Labelled { label: "Background"; Field { value: VfxUi.background; label: "Background colour as #RRGGBB, or none for transparent"; accepted(t) => { VfxUi.set-background(t); } done => { root.done(); } } }
                     Labelled { label: "Frame rate"; Text { text: VfxUi.rate; color: Theme.text; font-size: Theme.fs; } }
+                    Labelled {
+                        label: "Shutter";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Field { horizontal-stretch: 1; value: VfxUi.shutter; label: "Shutter angle for motion blur, 0 to 720 degrees; 360 is a whole frame"; accepted(t) => { VfxUi.set-shutter("angle", t); } done => { root.done(); } }
+                            Field { horizontal-stretch: 1; value: VfxUi.shutter-offset; label: "Shutter offset in degrees; minus half the angle blurs evenly to both sides"; accepted(t) => { VfxUi.set-shutter("offset", t); } done => { root.done(); } }
+                            Field { horizontal-stretch: 1; value: VfxUi.samples; label: "Samples of motion blur, 2 to 64; playing uses at most 6"; accepted(t) => { VfxUi.set-shutter("samples", t); } done => { root.done(); } }
+                        }
+                    }
 
                     Heading { text: "ADD LAYER"; }
                     HorizontalLayout {

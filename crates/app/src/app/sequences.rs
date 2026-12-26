@@ -289,6 +289,7 @@ impl App {
                 background: [0; 4],
                 duration: nest.seq.duration(),
                 hold: None,
+                shutter: Default::default(),
             });
         }
         let track_of = |i: Option<usize>| i.map(|i| seq.tracks[i].id);
