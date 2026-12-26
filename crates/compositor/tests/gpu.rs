@@ -91,6 +91,7 @@ fn gpu_matches_cpu_reference() {
                 ..Default::default()
             }),
             wipe: None,
+            pin: None,
             mask: None,
             filters: Vec::new(),
             shaders: Vec::new(),
@@ -113,10 +114,17 @@ fn gpu_matches_cpu_reference() {
             wheels: None,
             curves: None,
             wipe: None,
+            pin: None,
             mask: None,
             filters: Vec::new(),
             shaders: Vec::new(),
             blend: Default::default(),
+        },
+        // Bent into a corner, partly outside, with a mask in its own frame.
+        Layer {
+            pin: yarumi_compositor::pinned([[0.55, 0.5], [1.1, 0.4], [0.9, 0.95], [0.6, 0.8]]),
+            mask: Some(yarumi_timeline::Mask::new(yarumi_timeline::MaskShape::Ellipse)),
+            ..Layer::media("g", Rational::ZERO)
         },
         Layer::media("g", Rational::ZERO), // identity media: CPU fast path vs GPU general path
         Layer {
@@ -207,6 +215,7 @@ fn gpu_matches_cpu_reference() {
             wheels: None,
             curves: None,
             wipe: None,
+            pin: None,
             mask: None,
             filters: Vec::new(),
             shaders: Vec::new(),
@@ -277,6 +286,29 @@ fn gpu_effects_match_cpu_one_by_one() {
             "key",
             Layer {
                 key: Some(yarumi_timeline::ChromaKey::new([30, 90, 200])),
+                ..plain.clone()
+            },
+        ),
+        (
+            "key edges",
+            Layer {
+                key: Some(yarumi_timeline::ChromaKey {
+                    by: yarumi_timeline::KeyBy::Dark,
+                    grow: -30.0,
+                    feather: 30.0,
+                    ..yarumi_timeline::ChromaKey::new([0; 3])
+                }),
+                ..plain.clone()
+            },
+        ),
+        (
+            "matte",
+            Layer {
+                key: Some(yarumi_timeline::ChromaKey {
+                    by: yarumi_timeline::KeyBy::Bright,
+                    show_matte: true,
+                    ..yarumi_timeline::ChromaKey::new([0; 3])
+                }),
                 ..plain.clone()
             },
         ),

@@ -19,6 +19,7 @@ yarumi-compositor = { path = "crates/compositor" }
 yarumi-audio = { path = "crates/audio" }
 yarumi-export = { path = "crates/export" }
 yarumi-ui = { path = "crates/ui" }
+yarumi-track = { path = "crates/track" }
 yarumi-transcribe = { path = "crates/transcribe" }
 
 serde = { version = "1.0.229", features = ["derive"] }
@@ -52,4 +53,7 @@ opt-level = 2
 
 # Pixel loops are unusably slow unoptimized; keep debug builds interactive.
 [profile.dev.package.yarumi-compositor]
+opt-level = 3
+
+[profile.dev.package.yarumi-track]
 opt-level = 3

@@ -364,6 +364,10 @@ pub struct ClipParams {
     /// Keyframes of a freeform mask's shape, sorted by frame (see `crate::shape_at`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shape: Vec<crate::ShapeKey>,
+    /// Corner pin: where the picture's corners (top-left, top-right, bottom-right, bottom-left) are on the
+    /// canvas (0..1 each way), sorted by frame. Takes the place of position, scale and rotation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pin: Vec<crate::ShapeKey>,
 }
 
 impl Default for ClipParams {
@@ -393,6 +397,7 @@ impl Default for ClipParams {
             pattern_soft: Param::constant(100.0),
             ramp: Param::constant(100.0),
             shape: Vec::new(),
+            pin: Vec::new(),
         }
     }
 }

@@ -2,7 +2,7 @@
 // blur.rs. One invocation per pixel; textures are 8-bit RGBA like the CPU path.
 
 struct Fx {
-    // Chroma key: on, key chroma direction (x, y), key chroma length, tolerance, tolerance + softness,
+    // Key: 0 none, 1 by colour, 2 dark parts, 3 bright parts; key chroma direction (x, y), key chroma length, tolerance, tolerance + softness,
     // spill, dominant channel.
     key_on: f32,
     kdir_x: f32,
@@ -71,7 +71,13 @@ fn colour(@builtin(global_invocation_id) id: vec3u) {
         let c = chroma(px.rgb / 255.0);
         let along = (c.x * fx.kdir_x + c.y * fx.kdir_y) / fx.klen;
         let across = abs(c.x * fx.kdir_y - c.y * fx.kdir_x) / fx.klen;
-        let d = sqrt(across * across + 0.25 * pow(min(along, 1.0) - 1.0, 2.0));
+        let light = dot(px.rgb, vec3f(0.2126, 0.7152, 0.0722)) / 255.0;
+        var d = sqrt(across * across + 0.25 * pow(min(along, 1.0) - 1.0, 2.0));
+        if fx.key_on > 2.5 {
+            d = 1.0 - light;
+        } else if fx.key_on > 1.5 {
+            d = light;
+        }
         let t = clamp((d - fx.t0) / (fx.t1 - fx.t0), 0.0, 1.0);
         px.a = round(px.a * t * t * (3.0 - 2.0 * t));
         let dom = u32(fx.dom);
@@ -93,6 +99,39 @@ fn colour(@builtin(global_invocation_id) id: vec3u) {
         );
     }
     textureStore(dst, vec2i(id.xy), px / 255.0);
+}
+
+// A key's edge, alpha only (same maths as key.rs::edges); `amount` says which step: 1 grow by `sigma` pixels (below
+// zero shrink) along one axis, 2 soften along one axis, 3 show the alpha as a picture.
+@compute @workgroup_size(8, 8)
+fn edge(@builtin(global_invocation_id) id: vec3u) {
+    let size = vec2i(textureDimensions(src));
+    let p = vec2i(id.xy);
+    if p.x >= size.x || p.y >= size.y {
+        return;
+    }
+    let c = textureLoad(src, p, 0);
+    if fx.amount > 2.5 {
+        textureStore(dst, p, vec4f(c.aaa, 1.0));
+        return;
+    }
+    let soften = fx.amount > 1.5;
+    let r = i32(select(abs(fx.sigma), ceil(3.0 * fx.sigma), soften));
+    let d = vec2i(i32(fx.dir_x), i32(fx.dir_y));
+    var most = 0.0;
+    var least = 1.0;
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var i = -r; i <= r; i++) {
+        let a = textureLoad(src, clamp(p + d * i, vec2i(0), size - 1), 0).a;
+        let w = exp(-f32(i * i) / (2.0 * fx.sigma * fx.sigma));
+        most = max(most, a);
+        least = min(least, a);
+        sum += w * a;
+        weight += w;
+    }
+    let a = select(select(least, most, fx.sigma > 0.0), round(sum / weight * 255.0) / 255.0, soften);
+    textureStore(dst, p, vec4f(c.rgb, a));
 }
 
 // One axis of a separable Gaussian (taps out to 3 sigma, edges repeat the border pixel).

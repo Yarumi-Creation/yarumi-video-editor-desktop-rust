@@ -16,6 +16,7 @@ mod pattern;
 mod preset;
 mod snap;
 mod srt;
+mod tracker;
 
 pub use anim::{ClipParams, Interp, Key, Param, Prop};
 pub use ass::{AssLine, parse_ass, parse_ass_styled, write_ass};
@@ -25,7 +26,7 @@ pub use edit::{Edge, EditError};
 pub use layer::{Composition, LayerProps, Matte, MatteMode, Placement};
 pub use model::eval as eval_curve;
 pub use model::{
-    AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, LinkId, Marker, Mask, MaskShape,
+    AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, KeyBy, LinkId, Marker, Mask, MaskShape,
     Outline, PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign, TextStyle, Track, TrackKind, Transition, Wheel,
     WipeShape, dip_strength, shape_at,
 };
@@ -34,3 +35,4 @@ pub use pattern::{Pattern, PatternKind};
 pub use preset::{Preset, apply as apply_preset};
 pub use snap::snap;
 pub use srt::{Cue, parse_srt, parse_vtt, write_srt, write_vtt};
+pub use tracker::{Follow, MotionTrack, Sample, Steady};

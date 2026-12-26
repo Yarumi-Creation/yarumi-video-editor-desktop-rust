@@ -4,7 +4,7 @@ use super::App;
 use slint::{ComponentHandle, Model};
 use std::rc::Rc;
 use yarumi_core::ClipId;
-use yarumi_timeline::{ChromaKey, ColorWheels, Curves, EditCommand, Mask, MaskShape, Prop, TrackKind, Wheel};
+use yarumi_timeline::{ChromaKey, ColorWheels, Curves, EditCommand, KeyBy, Mask, MaskShape, Prop, TrackKind, Wheel};
 use yarumi_ui::{ColorUi, CurvePt, MainWindow, WheelVal};
 
 impl App {
@@ -68,7 +68,14 @@ impl App {
         g.set_key_on(shared.is_some());
         if let Some(k) = shared {
             let [r, gr, b] = k.color;
-            g.set_key_hex(super::motion::hex([r, gr, b, 255]).into());
+            g.set_key_hex(match k.by {
+                KeyBy::Colour => super::motion::hex([r, gr, b, 255]).into(),
+                KeyBy::Dark => "dark".into(),
+                KeyBy::Bright => "bright".into(),
+            });
+            g.set_key_grow(k.grow);
+            g.set_key_feather(k.feather);
+            g.set_key_matte(k.show_matte);
             g.set_key_color(slint::Color::from_rgb_u8(r, gr, b));
             g.set_key_tolerance(k.tolerance);
             g.set_key_softness(k.softness);
@@ -379,8 +386,16 @@ impl App {
         if clips.is_empty() {
             return;
         }
+        let by = match hex {
+            "dark" => Some(KeyBy::Dark),
+            "bright" => Some(KeyBy::Bright),
+            _ => None,
+        };
         let key = if hex.trim().is_empty() {
             None
+        } else if let Some(by) = by {
+            let old = self.current_key().unwrap_or(ChromaKey::new(ChromaKey::GREEN));
+            Some(ChromaKey { by, ..old })
         } else {
             let Some([r, g, b, _]) = super::motion::parse_hex(hex) else {
                 self.status(format!("\"{hex}\" is not a colour; use #RRGGBB"), true);
@@ -389,6 +404,7 @@ impl App {
             // Keep tuned tolerance / softness / spill when only the colour changes.
             Some(ChromaKey {
                 color: [r, g, b],
+                by: KeyBy::Colour,
                 ..self.current_key().unwrap_or(ChromaKey::new([r, g, b]))
             })
         };
@@ -404,7 +420,10 @@ impl App {
         match which {
             0 => key.tolerance = v,
             1 => key.softness = v,
-            _ => key.spill = v,
+            2 => key.spill = v,
+            3 => key.grow = v,
+            4 => key.feather = v,
+            _ => key.show_matte = v > 0.5,
         }
         let clips = self.lut_targets();
         self.exec(EditCommand::SetKey { clips, key: Some(key) });

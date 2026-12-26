@@ -12,6 +12,7 @@ app (binary: state, interaction, wiring; preview worker thread)
  ├── project     versioned .yvproj format, assets, atomic save, migration
  │    └── timeline
  ├── timeline    Sequence/Track/Clip model, edit operations, EditCommand + Editor (undo/redo), snapping
+ │    ├── track    2D motion tracking on pictures in memory: points and flat regions (no dependencies)
  │    └── core
  ├── gpu         WGPU adapter discovery (wgpu 30)
  └── core        Rational time, FrameRate, timecode, typed ids

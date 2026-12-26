@@ -181,6 +181,12 @@ impl Sequence {
         out
     }
 
+    /// The corners a pinned clip's picture is drawn between at `frame` (see `ClipParams::pin`).
+    pub fn pin_at(&self, clip: &Clip, frame: i64) -> Option<[[f32; 2]; 4]> {
+        let corners = crate::shape_at(&clip.params.pin, clip.source_frame(frame))?;
+        corners.try_into().ok()
+    }
+
     /// Whether `clip` is `target` or follows it, directly or through other layers.
     pub fn follows(&self, clip: ClipId, target: ClipId) -> bool {
         let mut seen = Vec::new();

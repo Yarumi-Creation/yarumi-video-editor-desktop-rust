@@ -1,0 +1,244 @@
+import { Theme } from "theme.slint";
+import { TextButton, Chip, Field } from "widgets.slint";
+
+// Place and width as fractions of the layer's length.
+export struct TrackBar {
+    x: float,
+    w: float,
+    score: float,
+}
+
+// Motion tracking (VFX Studio); driven from Rust (crates/app/src/app/track.rs).
+export global TrackUi {
+    // Whether the panel is shown, and with it the overlay on the viewer.
+    in-out property <bool> open;
+    // Why the selected layer cannot be tracked; empty when it can.
+    in property <string> why;
+    in property <[string]> tracks;
+    in property <int> picked: -1;
+    in property <bool> region;
+    in property <string> pattern;
+    in property <string> search;
+    // Progress while tracking, otherwise empty.
+    in property <string> running;
+    in property <string> summary;
+    // Match over the layer's length, and the playhead there (0..1).
+    in property <[TrackBar]> bars;
+    in property <float> head;
+    in property <[string]> targets;
+    in property <int> target;
+    in property <bool> centre;
+    in property <string> seconds;
+    in property <bool> move-only;
+    in property <bool> keep-borders;
+    // SVG paths in a (1000 × aspect) × 1000 box over the frame, and the points as fractions of it.
+    in property <string> boxes;
+    in property <string> trail;
+    in property <[float]> point-x;
+    in property <[float]> point-y;
+    callback opened();
+    callback action(string);
+    callback number(string, string);
+    callback pick(int);
+    callback choose-target(int);
+    callback scrub(float);
+    callback pressed(float, float);
+    callback moved(float, float);
+    callback released();
+}
+
+component Heading inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.fs-small;
+    font-weight: 700;
+}
+
+component Line inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 20px;
+    background: root.on ? Theme.accent-dim : (ta.has-hover ? Theme.raised : transparent);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    Text { x: 6px; width: parent.width - 12px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Number inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> name;
+    callback done;
+    spacing: 6px;
+    height: 22px;
+    Text { width: 96px; text: root.label; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+    Field { width: 56px; value: root.value; label: root.label; accepted(t) => { TrackUi.number(root.name, t); } done => { root.done(); } }
+}
+
+// Over the viewer's picture.
+export component TrackOverlay inherits Rectangle {
+    in property <float> aspect;
+    clip: true;
+    for d[i] in [TrackUi.trail, TrackUi.boxes]: Rectangle {
+        if d != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1000 * root.aspect;
+            viewbox-height: 1000;
+            commands: d;
+            stroke: i == 0 ? Theme.accent : Theme.text;
+            stroke-width: 1px;
+        }
+    }
+    for px[i] in TrackUi.point-x: Rectangle {
+        x: px * parent.width - 4px;
+        y: TrackUi.point-y[i] * parent.height - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        border-width: 2px;
+        border-color: Theme.text;
+        background: Theme.accent;
+    }
+    TouchArea {
+        mouse-cursor: crosshair;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                TrackUi.pressed(self.mouse-x / self.width, self.mouse-y / self.height);
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                TrackUi.released();
+            }
+        }
+        moved => {
+            if self.pressed {
+                TrackUi.moved(self.mouse-x / self.width, self.mouse-y / self.height);
+            }
+        }
+    }
+}
+
+export component TrackPanel inherits HorizontalLayout {
+    callback done;
+    padding: 8px;
+    spacing: 14px;
+    function act(what: string) { TrackUi.action(what); root.done(); }
+    VerticalLayout {
+        width: 190px;
+        spacing: 4px;
+        Heading { text: "WHAT TO FOLLOW"; }
+        HorizontalLayout {
+            spacing: 4px;
+            TextButton { text: "+ Point"; enabled: TrackUi.why == ""; clicked => { root.act("point"); } }
+            TextButton { text: "+ Two"; enabled: TrackUi.why == ""; clicked => { root.act("points"); } }
+            TextButton { text: "+ Four"; enabled: TrackUi.why == ""; clicked => { root.act("four"); } }
+        }
+        TextButton { text: "+ Flat region (perspective)"; enabled: TrackUi.why == ""; clicked => { root.act("region"); } }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: TrackUi.tracks.length * 20px;
+            VerticalLayout {
+                alignment: start;
+                for t[i] in TrackUi.tracks: Line { text: t; on: i == TrackUi.picked; clicked => { TrackUi.pick(i); root.done(); } }
+            }
+        }
+        if TrackUi.picked >= 0: TextButton { text: "Delete track"; enabled: TrackUi.running == ""; clicked => { root.act("delete"); } }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 5px;
+        if TrackUi.picked < 0: Text {
+            vertical-stretch: 1;
+            text: TrackUi.why != "" ? TrackUi.why : "Add a point for something small with detail, two or four to follow turning and size as well, or a region for a flat surface such as a screen or a sign. This follows the picture in 2D; it does not work out the camera's place in space.";
+            color: Theme.text-dim;
+            font-size: Theme.fs;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if TrackUi.picked >= 0: HorizontalLayout {
+            spacing: 4px;
+            height: 24px;
+            alignment: start;
+            if TrackUi.running == "": TextButton { text: "Track back"; clicked => { root.act("back"); } }
+            if TrackUi.running == "": TextButton { text: "Track forward"; primary: true; clicked => { root.act("forward"); } }
+            if TrackUi.running == "": TextButton { text: "Both"; clicked => { root.act("both"); } }
+            if TrackUi.running != "": TextButton { text: "Stop"; primary: true; clicked => { root.act("stop"); } }
+            if TrackUi.running != "": Text { text: TrackUi.running; color: Theme.text; font-size: Theme.fs; vertical-alignment: center; }
+            if TrackUi.running == "": TextButton { text: "Restart here"; tip: "Forget the track and begin again at the playhead"; clicked => { root.act("restart"); } }
+            if TrackUi.running == "": TextButton { text: "Smooth"; tip: "Even out small jumps"; clicked => { root.act("smooth"); } }
+            if TrackUi.running == "": TextButton { text: "Save table…"; clicked => { root.act("export"); } }
+        }
+        if TrackUi.picked >= 0 && !TrackUi.region: HorizontalLayout {
+            spacing: 16px;
+            height: 22px;
+            alignment: start;
+            Number { label: "Pattern size %"; name: "pattern"; value: TrackUi.pattern; done => { root.done(); } }
+            Number { label: "Search area %"; name: "search"; value: TrackUi.search; done => { root.done(); } }
+        }
+        if TrackUi.picked >= 0: Heading { text: "MATCH OVER TIME"; }
+        if TrackUi.picked >= 0: Rectangle {
+            vertical-stretch: 1;
+            min-height: 30px;
+            background: Theme.panel-alt;
+            clip: true;
+            for s in TrackUi.bars: Rectangle {
+                x: s.x * parent.width;
+                y: (1 - s.score) * parent.height;
+                width: max(1px, s.w * parent.width);
+                height: s.score * parent.height;
+                background: s.score < 0.8 ? #eab308 : Theme.accent;
+            }
+            Rectangle { x: TrackUi.head * parent.width; width: 1px; background: Theme.text; }
+            TouchArea {
+                pointer-event(e) => { if e.kind == PointerEventKind.down { TrackUi.scrub(self.mouse-x / self.width); } }
+                moved => { TrackUi.scrub(self.mouse-x / self.width); }
+            }
+        }
+        if TrackUi.picked >= 0: Text { text: TrackUi.summary; color: Theme.text-dim; font-size: Theme.fs-small; wrap: word-wrap; }
+    }
+    if TrackUi.picked >= 0: VerticalLayout {
+        width: 250px;
+        spacing: 4px;
+        Heading { text: "LAYER TO DRIVE"; }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: TrackUi.targets.length * 20px;
+            VerticalLayout {
+                alignment: start;
+                for t[i] in TrackUi.targets: Line { text: t; on: i == TrackUi.target; clicked => { TrackUi.choose-target(i); root.done(); } }
+            }
+        }
+        Chip { text: "Put it on the point first"; on: TrackUi.centre; clicked => { root.act("centre"); } }
+        HorizontalLayout {
+            spacing: 4px;
+            TextButton { text: "Follow"; clicked => { root.act("follow"); } }
+            TextButton { text: "+ turn and size"; clicked => { root.act("follow-all"); } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            TextButton { text: "Move its mask"; clicked => { root.act("mask"); } }
+            TextButton { text: "Pin corners"; enabled: TrackUi.region; tip: "Fit its picture into the region, for screens and signs"; clicked => { root.act("pin"); } }
+            TextButton { text: "Unpin"; clicked => { root.act("unpin"); } }
+        }
+    }
+    if TrackUi.picked >= 0: VerticalLayout {
+        width: 200px;
+        spacing: 5px;
+        alignment: start;
+        Heading { text: "HOLD THIS LAYER STEADY"; }
+        Number { label: "Even out over s"; name: "seconds"; value: TrackUi.seconds; done => { root.done(); } }
+        Text { text: "0 holds what is tracked still; more keeps slow movement and removes the shake."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+        Chip { text: "Turn and size too"; on: !TrackUi.move-only; clicked => { root.act("move-only"); } }
+        Chip { text: "Enlarge to hide borders"; on: !TrackUi.keep-borders; clicked => { root.act("keep-borders"); } }
+        HorizontalLayout {
+            spacing: 4px;
+            TextButton { text: "Hold steady"; primary: true; clicked => { root.act("steady"); } }
+            TextButton { text: "Remove"; tip: "Back to the plain position, scale and rotation"; clicked => { root.act("unsteady"); } }
+        }
+    }
+}

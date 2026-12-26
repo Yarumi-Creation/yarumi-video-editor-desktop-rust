@@ -257,6 +257,9 @@ pub struct Layer {
     pub curves: Option<yarumi_timeline::Curves>,
     /// Wipe mask (the incoming clip of a wipe transition).
     pub wipe: Option<Wipe>,
+    /// Corner pin: takes a place on the canvas (0..1 each way) to one in the picture, in place of `xform`'s
+    /// position, scale and rotation (see `pinned`).
+    pub pin: Option<[f32; 9]>,
     /// The clip's shape mask, in the layer's own frame.
     pub mask: Option<yarumi_timeline::Mask>,
     /// Filter-plugin chains run on the pixels right after decoding (media, text and nested layers).
@@ -280,6 +283,7 @@ impl Layer {
             wheels: None,
             curves: None,
             wipe: None,
+            pin: None,
             mask: None,
             filters: Vec::new(),
             shaders: Vec::new(),
@@ -301,6 +305,7 @@ impl Layer {
             wheels: None,
             curves: None,
             wipe: None,
+            pin: None,
             mask: None,
             filters: Vec::new(),
             shaders: Vec::new(),
@@ -313,6 +318,7 @@ impl Layer {
             && self.shaders.is_empty()
             && self.xform.is_identity()
             && self.wipe.is_none()
+            && self.pin.is_none()
             && self.mask.is_none()
             && self.blend == BlendMode::Normal
     }
@@ -549,6 +555,13 @@ pub fn clip_xform(seq: &Sequence, c: &yarumi_timeline::Clip, frame: i64) -> Xfor
     }
 }
 
+/// Time in its media that `c` shows at `frame`.
+pub fn media_time(seq: &Sequence, c: &yarumi_timeline::Clip, frame: i64) -> Rational {
+    // Speed, reverse and ramp all land in the media frame; millisecond-of-a-frame precision.
+    let mf = (c.media_frame(frame) * 1000.0).round() as i64;
+    seq.rate.frame_to_seconds(1) * Rational::new(mf, 1000).unwrap_or(Rational::integer(0))
+}
+
 /// Layer for one visible clip, `fade` scaling its opacity (dissolves); `None` when it draws nothing.
 fn clip_layer(
     project: &Project,
@@ -577,9 +590,7 @@ fn clip_layer(
                 },
                 None => Source::Media {
                     path: path.clone(),
-                    // Speed, reverse and ramp all land in the media frame; millisecond-of-a-frame precision.
-                    time: seq.rate.frame_to_seconds(1)
-                        * Rational::new((mf * 1000.0).round() as i64, 1000).unwrap_or(Rational::integer(0)),
+                    time: media_time(seq, c, frame),
                 },
             }
         }
@@ -628,6 +639,20 @@ fn clip_grade(seq: &Sequence, c: &yarumi_timeline::Clip, frame: i64) -> Grade {
     }
 }
 
+/// The map from the canvas to a picture whose corners are at `corners`; `None` when they lie on a line.
+pub fn pinned(corners: [[f32; 2]; 4]) -> Option<[f32; 9]> {
+    use yarumi_track::{Model, Motion};
+    let picture = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let pairs: [_; 4] = std::array::from_fn(|i| (corners[i], picture[i]));
+    let m = Motion::fit(&pairs, Model::Planar)?.0;
+    // Above zero on the picture's side of the horizon.
+    let depth: f64 = corners
+        .iter()
+        .map(|p| m[6] * p[0] as f64 + m[7] * p[1] as f64 + m[8])
+        .sum();
+    Some(m.map(|v| (v / depth * 4.0) as f32))
+}
+
 /// `source` with the transform and effects of clip `c`; `None` when that draws nothing.
 fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, source: Source) -> Option<Layer> {
     let p = |prop| seq.param(c, prop, frame) as f32;
@@ -636,6 +661,19 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
     let adjustment = source == Source::Adjustment;
     // An adjustment covers the whole canvas; only its mask limits where it applies.
     let xform = if adjustment {
+        Xform {
+            opacity: xform.opacity,
+            ..Xform::IDENTITY
+        }
+    } else {
+        xform
+    };
+    let pin = match seq.pin_at(c, frame).filter(|_| !adjustment) {
+        Some(corners) => Some(pinned(corners)?),
+        None => None,
+    };
+    // Pinned, the picture fills the frame before it is bent.
+    let xform = if pin.is_some() {
         Xform {
             opacity: xform.opacity,
             ..Xform::IDENTITY
@@ -690,6 +728,7 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
         wheels,
         curves,
         wipe: None,
+        pin,
         mask: seq.mask_at(c, frame),
         filters,
         shaders,
@@ -784,15 +823,16 @@ fn render_over(
                 .map(|s| format!("{} is left out: shader effects need a GPU", s.name)),
         );
         let mode = layer.blend;
-        let plain = layer.wipe.is_none() && layer.mask.is_none() && mode == BlendMode::Normal;
+        let pin = layer.pin.as_ref();
+        let plain = layer.wipe.is_none() && pin.is_none() && layer.mask.is_none() && mode == BlendMode::Normal;
         let wipe = layer.wipe.as_ref();
         let mask = layer.mask.as_ref();
         let full = (w as f32, h as f32);
         match &layer.source {
             Source::Matte(c) if plain && x.is_placement_identity() => fill(&mut canvas, solid(*c)),
             Source::Missing if plain && x.is_placement_identity() => fill(&mut canvas, solid(OFFLINE)),
-            Source::Matte(c) => draw(&mut canvas, w, h, x, full, &Img::Solid(*c), wipe, mask, mode),
-            Source::Missing => draw(&mut canvas, w, h, x, full, &Img::Solid(OFFLINE), wipe, mask, mode),
+            Source::Matte(c) => draw(&mut canvas, w, h, x, pin, full, &Img::Solid(*c), wipe, mask, mode),
+            Source::Missing => draw(&mut canvas, w, h, x, pin, full, &Img::Solid(OFFLINE), wipe, mask, mode),
             Source::Adjustment => {
                 let below = VideoFrame {
                     width: w,
@@ -820,6 +860,7 @@ fn render_over(
                     w,
                     h,
                     x,
+                    pin,
                     fit(f.width, f.height, w, h),
                     &Img::Frame(&f),
                     wipe,
@@ -827,7 +868,7 @@ fn render_over(
                     mode,
                 ),
                 Err(e) => {
-                    draw(&mut canvas, w, h, x, full, &Img::Solid(OFFLINE), wipe, mask, mode);
+                    draw(&mut canvas, w, h, x, pin, full, &Img::Solid(OFFLINE), wipe, mask, mode);
                     errors.push(e);
                 }
             },
@@ -843,11 +884,16 @@ fn pixels(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Result
 }
 
 /// Blur and sharpen radii in pixels of a `fw`×`fh` frame (the frame may be letterboxed in its decode box).
-fn radii((fw, fh): (u32, u32), layer: &Layer, w: u32, h: u32) -> (f32, f32) {
+fn radii(size: (u32, u32), layer: &Layer, w: u32, h: u32) -> (f32, f32) {
+    let one = canvas_height(size, layer, w, h);
+    (layer.blur * one, SHARPEN_RADIUS * one)
+}
+
+/// The canvas height in pixels of a `fw`×`fh` frame.
+fn canvas_height((fw, fh): (u32, u32), layer: &Layer, w: u32, h: u32) -> f32 {
     let (bw, bh) = decode_box(&layer.xform, w, h);
     let (_, fitted_h) = fit(fw, fh, bw, bh);
-    let to_px = |r: f32| r * bh as f32 * fh as f32 / fitted_h.max(1.0);
-    (to_px(layer.blur), to_px(SHARPEN_RADIUS))
+    bh as f32 * fh as f32 / fitted_h.max(1.0)
 }
 
 /// The size a nested sequence of `width`×`height` is drawn at.
@@ -957,6 +1003,11 @@ fn colour_tables(layer: &Layer) -> Option<[[u8; 256]; 3]> {
 fn effects(mut f: VideoFrame, layer: &Layer, w: u32, h: u32) -> Result<VideoFrame, String> {
     if let Some(k) = &layer.key {
         key::apply(&mut f, k);
+        let px = canvas_height((f.width, f.height), layer, w, h) / 1080.0;
+        key::edges(&mut f, k, px);
+        if k.show_matte {
+            return Ok(f);
+        }
     }
     if let Some(path) = &layer.lut {
         let lut = lut::load(path)?;
@@ -1005,6 +1056,7 @@ fn draw(
     w: u32,
     h: u32,
     x: &Xform,
+    pin: Option<&[f32; 9]>,
     base: (f32, f32),
     img: &Img,
     wipe: Option<&Wipe>,
@@ -1025,13 +1077,27 @@ fn draw(
     let x1 = ((cx + ex).ceil().min(w as f32)) as u32;
     let y0 = ((cy - ey).floor().max(0.0)) as u32;
     let y1 = ((cy + ey).ceil().min(h as f32)) as u32;
+    // shortcut: a pinned layer looks at every pixel of the canvas; bound it if CPU previews of pins are slow.
+    let (x0, y0, x1, y1) = if pin.is_some() { (0, 0, w, h) } else { (x0, y0, x1, y1) };
     for py in y0..y1 {
         for px in x0..x1 {
             let (dx, dy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
             // Rotate back (clockwise rotation on screen with y pointing down).
             let lx = dx * cos + dy * sin;
             let ly = -dx * sin + dy * cos;
-            let (u, v) = (lx / bw + 0.5, ly / bh + 0.5);
+            let (u, v) = match pin {
+                None => (lx / bw + 0.5, ly / bh + 0.5),
+                Some(m) => {
+                    let (x, y) = ((px as f32 + 0.5) / w as f32, (py as f32 + 0.5) / h as f32);
+                    let row = |i: usize| m[i] * x + m[i + 1] * y + m[i + 2];
+                    // Not above zero: behind the viewer.
+                    let s = row(6);
+                    if s <= 0.0 {
+                        continue;
+                    }
+                    (row(0) / s, row(3) / s)
+                }
+            };
             if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
                 continue;
             }
@@ -1247,6 +1313,41 @@ mod tests {
     use yarumi_core::AssetId;
     use yarumi_project::Asset;
     use yarumi_timeline::{Clip, EditCommand, Editor, PlaceMode};
+
+    #[test]
+    fn a_pinned_picture_reaches_its_corners() {
+        // Four quarters: red, green, blue, white.
+        struct Quarters;
+        impl FrameSource for Quarters {
+            fn frame(&mut self, _: &std::path::Path, time: Rational, w: u32, h: u32) -> Result<VideoFrame, String> {
+                let c = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]];
+                let at = |x, y| c[(y >= h / 2) as usize * 2 + (x >= w / 2) as usize];
+                let rgba = (0..h).flat_map(|y| (0..w).flat_map(move |x| at(x, y))).collect();
+                Ok(VideoFrame {
+                    width: w,
+                    height: h,
+                    rgba,
+                    time,
+                })
+            }
+        }
+        let corners = [[0.2, 0.1], [0.9, 0.3], [0.8, 0.9], [0.1, 0.7]];
+        let layer = Layer {
+            pin: pinned(corners),
+            ..Layer::media("q", Rational::ZERO)
+        };
+        let (px, errors) = render(&[layer], &mut Quarters, 100, 100);
+        assert!(errors.is_empty());
+        let at = |x: f32, y: f32| px[((y * 100.0) as usize * 100 + (x * 100.0) as usize) * 4..][..3].to_vec();
+        // A little inside each corner, seen from the middle.
+        let near = |c: [f32; 2]| at(c[0] + (0.5 - c[0]) * 0.15, c[1] + (0.5 - c[1]) * 0.15);
+        assert_eq!(near(corners[0]), [255, 0, 0]);
+        assert_eq!(near(corners[1]), [0, 255, 0]);
+        assert_eq!(near(corners[2]), [255, 255, 255]);
+        assert_eq!(near(corners[3]), [0, 0, 255]);
+        assert_eq!(at(0.05, 0.05), [0, 0, 0], "nothing outside");
+        assert_eq!(pinned([[0.0, 0.0], [0.5, 0.5], [1.0, 1.0], [0.2, 0.2]]), None);
+    }
 
     #[test]
     fn layer_canvas_mapping_round_trips_and_rotates_clockwise() {
@@ -2130,6 +2231,7 @@ mod tests {
             wheels: None,
             curves: None,
             wipe: None,
+            pin: None,
             mask: None,
             filters: Vec::new(),
             shaders: Vec::new(),
@@ -2186,6 +2288,7 @@ mod tests {
             wheels: None,
             curves: None,
             wipe: None,
+            pin: None,
             mask: None,
             filters: Vec::new(),
             shaders: Vec::new(),

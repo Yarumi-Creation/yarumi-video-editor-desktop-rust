@@ -11,6 +11,7 @@ struct Layer {
     wipe: vec4f,     // a, b, c, progress (same maths as Wipe::coverage)
     mask_a: vec4f,   // shape centre (uv) and half size (uv)
     mask_b: vec4f,   // shape (0 none, 1 rectangle, 2 ellipse, 3 freeform), feather (share of height), invert, points
+    pin: array<vec4f, 3>, // corner pin: canvas (0..1) to picture, row by row; pin[0].w > 0 when there is one
     poly: array<vec4f, 48>, // freeform outline points in the mask box (0..1), two per vec4 (Outline::MAX_POLYGON)
 };
 
@@ -65,7 +66,16 @@ fn shade(pos: vec4f) -> vec4f {
     let d = pos.xy - layer.center;
     let lx = d.x * layer.rot.y + d.y * layer.rot.x;
     let ly = -d.x * layer.rot.x + d.y * layer.rot.y;
-    let uv = vec2f(lx / layer.size.x + 0.5, ly / layer.size.y + 0.5);
+    var uv = vec2f(lx / layer.size.x + 0.5, ly / layer.size.y + 0.5);
+    if (layer.pin[0].w > 0.5) {
+        // The centre of an unmoved layer is the middle of the canvas.
+        let p = vec3f(pos.xy / (layer.center * 2.0), 1.0);
+        let s = dot(layer.pin[2].xyz, p);
+        if (s <= 0.0) {
+            discard;
+        }
+        uv = vec2f(dot(layer.pin[0].xyz, p), dot(layer.pin[1].xyz, p)) / s;
+    }
     if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) {
         discard;
     }

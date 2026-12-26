@@ -16,8 +16,9 @@ import { TitleStylePanel, MotionUi } from "motion.slint";
 import { Field } from "widgets.slint";
 import { CompositionPanel, LayersPanel, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick } from "vfx.slint";
 import { NodesUi, NodeRow, WireRow } from "nodes.slint";
+import { TrackUi, TrackBar, TrackOverlay } from "track.slint";
 
-export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow }
+export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar }
 
 // Color workspace scopes, computed in Rust (crates/app/src/scopes.rs) from the preview frame.
 export struct WheelVal {
@@ -48,6 +49,9 @@ export global ColorUi {
     in property <float> key-tolerance;
     in property <float> key-softness;
     in property <float> key-spill;
+    in property <float> key-grow;
+    in property <float> key-feather;
+    in property <bool> key-matte;
     // Turns the key on (or changes its colour) for the selected clips; "" = remove.
     callback set-key(string);
     // 0 = tolerance, 1 = softness, 2 = spill; percent.
@@ -284,7 +288,7 @@ component WheelsPanel inherits Panel {
 component KeyPanel inherits Panel {
     callback done;
     VerticalLayout {
-        PanelHeader { title: "CHROMA KEY (applied first; media clips)"; }
+        PanelHeader { title: "KEY (applied first; media clips)"; }
         VerticalLayout {
             padding: 8px;
             spacing: 6px;
@@ -295,6 +299,13 @@ component KeyPanel inherits Panel {
                 Chip { text: "Off"; on: !ColorUi.key-on && !ColorUi.key-mixed; clicked => { ColorUi.set-key(""); } }
                 Chip { text: "Green screen"; on: ColorUi.key-on && ColorUi.key-hex == "#00B140"; clicked => { ColorUi.set-key("#00B140"); } }
                 Chip { text: "Blue screen"; on: ColorUi.key-on && ColorUi.key-hex == "#0047BB"; clicked => { ColorUi.set-key("#0047BB"); } }
+                Chip { text: "Dark"; on: ColorUi.key-hex == "dark"; clicked => { ColorUi.set-key("dark"); } }
+                Chip { text: "Bright"; on: ColorUi.key-hex == "bright"; clicked => { ColorUi.set-key("bright"); } }
+            }
+            if ColorUi.lut-target: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Text { text: "Colour"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
                 Rectangle { width: 20px; height: 20px; y: 2px; border-radius: 3px; border-width: 1px; border-color: Theme.border; background: ColorUi.key-on ? ColorUi.key-color : transparent; }
                 Field {
                     width: 80px;
@@ -314,6 +325,17 @@ component KeyPanel inherits Panel {
                 Field { width: 44px; value: ColorUi.key-spill.to-fixed(0); label: "Spill suppression in percent"; accepted(t) => { ColorUi.set-key-param(2, t.to-float()); } done => { root.done(); } }
                 Text { text: "%"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
             }
+            if ColorUi.lut-target && ColorUi.key-on: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Text { text: "Grow edge"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                Field { width: 44px; value: ColorUi.key-grow.to-fixed(1); label: "Grow what remains, below zero shrink it, in pixels at 1080 lines"; accepted(t) => { ColorUi.set-key-param(3, t.to-float()); } done => { root.done(); } }
+                Text { text: "Soften"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                Field { width: 44px; value: ColorUi.key-feather.to-fixed(1); label: "Soften the edge, in pixels at 1080 lines"; accepted(t) => { ColorUi.set-key-param(4, t.to-float()); } done => { root.done(); } }
+                Text { text: "px"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+                Chip { text: "Show matte"; on: ColorUi.key-matte; clicked => { ColorUi.set-key-param(5, ColorUi.key-matte ? 0 : 1); } }
+            }
+            if ColorUi.lut-target && ColorUi.key-on && ColorUi.key-matte: Text { text: "White stays, black goes. Exports show the matte too until this is off."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
         }
     }
 }
@@ -675,6 +697,8 @@ component Monitor inherits Panel {
     in property <string> note;
     in property <bool> playing;
     in property <float> aspect: 16 / 9;
+    // Shows the motion track over the picture while its panel is open.
+    in property <bool> tracking;
     callback transport(string);
     VerticalLayout {
         PanelHeader {
@@ -765,6 +789,11 @@ component Monitor inherits Panel {
                         }
                         TouchArea { clicked => { MulticamUi.cut(n); } }
                     }
+                }
+                if root.tracking && TrackUi.open && VfxUi.is-comp: TrackOverlay {
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    aspect: root.aspect;
                 }
                 if MaskOverlay.active: Rectangle {
                     width: parent.width - 2px;
@@ -1610,6 +1639,7 @@ export component MainWindow inherits Window {
                             note: root.monitor-note;
                             playing: root.playing;
                             aspect: root.sequence-aspect;
+                            tracking: true;
                             transport(t) => { root.transport(t); keys.focus(); }
                         }
                         Inspector {

@@ -166,6 +166,25 @@ fn still_images_and_bad_files() {
     assert!(probe(Path::new("Z:/does/not/exist.mov")).is_err());
 }
 
+/// A jump to any frame shows that frame, also just before a keyframe that earlier frames follow (open GOP).
+#[test]
+fn every_frame_is_found_by_seeking() {
+    let p = dir().join("seek_160.mp4");
+    let make = "-f lavfi -i testsrc2=s=160x90:r=30:d=2 -c:v libx264 -g 20 -bf 3 -x264-params open-gop=1:b-adapt=0 -pix_fmt yuv420p";
+    let mut args: Vec<&str> = make.split(' ').collect();
+    args.push(p.to_str().unwrap());
+    if !ffmpeg(&args) {
+        eprintln!("SKIPPED: ffmpeg CLI not available to generate test media");
+        return;
+    }
+    let mut d = VideoDecoder::open_software(&p).unwrap();
+    // Backwards, so that each one is a seek.
+    for f in (0..60).rev() {
+        assert_eq!(d.frame_at(secs(f, 30), 160, 90).unwrap().time, secs(f, 30), "frame {f}");
+        d.frame_at(secs(if f < 30 { 59 } else { 0 }, 30), 160, 90).unwrap();
+    }
+}
+
 /// Hardware decoding gives the same pictures and timing as software decoding, including after seeks.
 /// Reports SKIPPED (and verifies nothing about hardware) when no hardware decoder is used here.
 #[test]

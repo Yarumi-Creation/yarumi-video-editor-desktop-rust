@@ -271,6 +271,9 @@ pub struct Clip {
     /// Values for the controls of the composition this clip shows, by control id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub settings: std::collections::BTreeMap<u32, crate::Setting>,
+    /// Motion tracks of its picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trackers: Vec<crate::MotionTrack>,
 }
 
 /// Master and per-channel tone curves. Each curve is a list of `[input, output]` points in 0..1, sorted by
@@ -477,6 +480,18 @@ impl ColorWheels {
     }
 }
 
+/// What a key takes away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum KeyBy {
+    /// Pixels like the key colour.
+    #[default]
+    Colour,
+    /// The dark parts, for light on black such as fire and sparks.
+    Dark,
+    /// The bright parts, for dark drawings on white.
+    Bright,
+}
+
 /// Chroma key settings. Distances are measured in the BT.709 Cb/Cr plane, so brightness changes in the
 /// backdrop (shadows, uneven light) do not matter.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -488,9 +503,22 @@ pub struct ChromaKey {
     pub softness: f32,
     /// Percent; how much of the key colour's excess is removed from what remains (spill suppression).
     pub spill: f32,
+    #[serde(default)]
+    pub by: KeyBy,
+    /// Moves the edge of what remains outwards, or inwards below zero, in pixels of a 1080-line picture.
+    #[serde(default)]
+    pub grow: f32,
+    /// Softens that edge over about this many pixels of a 1080-line picture.
+    #[serde(default)]
+    pub feather: f32,
+    /// Shows what remains as white on black instead of the picture, to check the key.
+    #[serde(default)]
+    pub show_matte: bool,
 }
 
 impl ChromaKey {
+    /// Largest `grow` (either way) and `feather`.
+    pub const MAX_EDGE: f32 = 30.0;
     pub const GREEN: [u8; 3] = [0, 177, 64];
     pub const BLUE: [u8; 3] = [0, 71, 187];
 
@@ -500,16 +528,26 @@ impl ChromaKey {
             tolerance: 30.0,
             softness: 10.0,
             spill: 50.0,
+            by: KeyBy::Colour,
+            grow: 0.0,
+            feather: 0.0,
+            show_matte: false,
         }
     }
 
-    /// The same key with each percentage in 0..=100.
+    /// The same key with each value in its range.
     pub fn clamped(self) -> Self {
         let c = |v: f32| if v.is_finite() { v.clamp(0.0, 100.0) } else { 0.0 };
         Self {
             tolerance: c(self.tolerance),
             softness: c(self.softness),
             spill: c(self.spill),
+            grow: if self.grow.is_finite() {
+                self.grow.clamp(-Self::MAX_EDGE, Self::MAX_EDGE)
+            } else {
+                0.0
+            },
+            feather: c(self.feather).min(Self::MAX_EDGE),
             ..self
         }
     }
@@ -796,6 +834,7 @@ impl Clip {
             layer: Default::default(),
             fill: None,
             settings: Default::default(),
+            trackers: Vec::new(),
             pattern: Default::default(),
         }
     }
@@ -816,7 +855,7 @@ impl Clip {
                 k.frame += shift;
             }
         }
-        for k in &mut self.params.shape {
+        for k in self.params.shape.iter_mut().chain(&mut self.params.pin) {
             k.frame += shift;
         }
         self.blend_mode = from.blend_mode;
@@ -906,6 +945,14 @@ impl Clip {
                 k.frame += shift;
             }
         }
+        for k in self.params.shape.iter_mut().chain(&mut self.params.pin) {
+            k.frame += shift;
+        }
+        // What was tracked is on the picture, which now runs the other way.
+        for t in &mut self.trackers {
+            t.start = len - 1 - t.span().1;
+            t.samples.reverse();
+        }
         self.source_in = new_in;
         self.reversed = on;
         true
@@ -934,6 +981,18 @@ impl Clip {
                 k.frame = scale(k.frame);
             }
             self.params.get_mut(p).keys.dedup_by_key(|k| k.frame);
+        }
+        for keys in [&mut self.params.shape, &mut self.params.pin] {
+            keys.iter_mut().for_each(|k| k.frame = scale(k.frame));
+            keys.dedup_by_key(|k| k.frame);
+        }
+        for t in &mut self.trackers {
+            let (a, b) = t.span();
+            let first = scale(a);
+            // shortcut: the nearest sample, so slowed clips move in steps; track again for in-between positions.
+            let at = |f: i64| t.at(((f as f64 / r).round() as i64).clamp(a, b)).cloned();
+            t.samples = (first..=scale(b)).filter_map(at).collect();
+            t.start = first;
         }
         self.speed = speed;
     }

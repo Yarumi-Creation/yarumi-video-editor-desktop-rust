@@ -5,6 +5,7 @@ import { KeyGraph, FormulaBox, ParamsUi } from "params.slint";
 import { NodeEditor, NodesUi } from "nodes.slint";
 import { ShaderEditor } from "shader.slint";
 import { ControlsEditor } from "template.slint";
+import { TrackPanel, TrackUi } from "track.slint";
 
 // VFX Studio workspace (compositions and their layers); driven from Rust (crates/app/src/app/vfx.rs).
 export struct SequenceRow {
@@ -298,10 +299,11 @@ export component LayersPanel inherits Panel {
     callback done;
     property <length> row-h: 24px;
     property <length> list-w: 640px;
-    // Shown in place of the layers: "Graph", "Nodes", "Formula", "Effects", "Controls" or "".
+    // Shown in place of the layers: "Graph", "Nodes", "Formula", "Effects", "Controls", "Track" or "".
     property <string> tool;
     // Counts requests to show the whole graph.
     property <int> fits;
+    init => { TrackUi.open = false; }
     VerticalLayout {
         PanelHeader {
             title: root.tool == "" ? "LAYERS — top layer first" : root.tool.to-uppercase();
@@ -311,7 +313,17 @@ export component LayersPanel inherits Panel {
                 padding: 2px;
                 alignment: start;
                 spacing: 4px;
-                for name in ["Graph", "Nodes", "Formula", "Effects", "Controls"]: Chip { height: 20px; text: name; on: root.tool == name; clicked => { root.tool = root.tool == name ? "" : name; root.done(); } }
+                for name in ["Graph", "Nodes", "Formula", "Effects", "Controls", "Track"]: Chip {
+                    height: 20px;
+                    text: name;
+                    on: root.tool == name;
+                    clicked => {
+                        root.tool = root.tool == name ? "" : name;
+                        TrackUi.open = root.tool == "Track";
+                        TrackUi.opened();
+                        root.done();
+                    }
+                }
                 if root.tool == "Nodes": Chip { height: 20px; text: "Use nodes"; on: NodesUi.on; clicked => { NodesUi.action("on"); root.fits += 1; root.done(); } }
                 if root.tool == "Nodes": Chip { height: 20px; text: "+ Merge"; clicked => { NodesUi.action("merge"); root.done(); } }
                 if root.tool == "Nodes": Chip { height: 20px; text: "+ Matte"; clicked => { NodesUi.action("matte"); root.done(); } }
@@ -375,6 +387,10 @@ export component LayersPanel inherits Panel {
             vertical-alignment: center;
         }
         if VfxUi.is-comp && root.tool == "Controls": ControlsEditor {
+            vertical-stretch: 1;
+            done => { root.done(); }
+        }
+        if VfxUi.is-comp && root.tool == "Track": TrackPanel {
             vertical-stretch: 1;
             done => { root.done(); }
         }

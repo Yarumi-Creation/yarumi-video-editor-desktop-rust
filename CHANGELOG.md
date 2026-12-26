@@ -28,6 +28,15 @@
   posterize, CRT screen, digital glitch and plasma. They work on footage, solids and adjustment layers. The VFX Studio
   has an editor for their code (WGSL) with colours, mistakes by line and a live picture, and saves your own effects.
   Shader effects need a GPU; without one they are left out and reported.
+- Motion tracking in the VFX Studio: one, two or four points, or a flat region in perspective, followed through a video
+  layer forwards, backwards or both, with the match shown for every frame. It stops and says so where something is
+  lost; you move it by hand there and track on. A track can move a layer or a new null object, move a mask, pin a
+  picture's corners to a screen or sign, hold the shot steady (enlarged just enough to hide the borders), or be saved
+  as a table.
+- Keys can also take out the dark or the bright parts, grow, shrink and soften the edge, and show the matte.
+- Fixed: jumping to one of the last frames before a keyframe could show the keyframe instead, in videos with open GOPs
+  such as Yarumi's own H.264 exports.
+- Fixed: a freeform mask's shape keyframes did not move along when a clip was reversed or its speed changed.
 - Nested sequences and track mattes are drawn on the GPU, about 7 to 8 times faster than before at 1080p.
 - Projects are saved in format 3. Earlier projects open as before; earlier versions of Yarumi cannot open new ones.
 - Yarumi's own code is now under the MIT licence. The packages as a whole are under GPL-3.0 because of FFmpeg.

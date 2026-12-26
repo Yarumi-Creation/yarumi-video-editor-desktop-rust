@@ -19,6 +19,11 @@ pub const EQ_RANGE_DB: f64 = 18.0;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)] // one command per user action; boxing the clip would only add noise
 pub enum EditCommand {
+    /// A clip's motion tracks.
+    SetTrackers {
+        clip: ClipId,
+        trackers: Vec<crate::MotionTrack>,
+    },
     /// The composition's controls, in the order they are shown.
     SetControls {
         controls: Vec<crate::Control>,
@@ -343,6 +348,7 @@ impl EditCommand {
             SetComposition { .. } => "Composition Settings",
             SetGraph { .. } => "Node Graph",
             SetPattern { .. } => "Pattern",
+            SetTrackers { .. } => "Motion Track",
             SetControls { .. } => "Template Controls",
             SetSetting { .. } => "Template Setting",
             SetExpr { expr: None, .. } => "Remove Formula",
@@ -527,6 +533,17 @@ impl EditCommand {
                     return Err(EditError::NoOp);
                 }
                 c.pattern = *pattern;
+            }
+            SetTrackers { clip, trackers } => {
+                trackers
+                    .iter()
+                    .try_for_each(|t| t.check())
+                    .map_err(EditError::Invalid)?;
+                let c = clip_mut(seq, *clip)?;
+                if c.trackers == *trackers {
+                    return Err(EditError::NoOp);
+                }
+                c.trackers = trackers.clone();
             }
             SetControls { controls } => {
                 if seq.comp.is_none() {

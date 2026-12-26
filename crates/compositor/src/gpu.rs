@@ -4,7 +4,9 @@
 // shortcut: frames are decoded to RGBA on the CPU, uploaded and read back every frame; move YUV→RGB
 // conversion to the GPU and display the texture in Slint directly once preview uses a shared device.
 
-use crate::{FrameSource, Layer, OFFLINE, Source, colour_tables, decode_box, decoded, fit, nested_size, radii};
+use crate::{
+    FrameSource, Layer, OFFLINE, Source, canvas_height, colour_tables, decode_box, decoded, fit, nested_size, radii,
+};
 use yarumi_timeline::{BlendMode, MatteMode};
 
 pub struct GpuCompositor {
@@ -64,6 +66,7 @@ struct Fx {
     colour: wgpu::ComputePipeline,
     blur: wgpu::ComputePipeline,
     sharpen: wgpu::ComputePipeline,
+    edge: wgpu::ComputePipeline,
     flatten: wgpu::ComputePipeline,
     /// Draws a pattern (pattern.wgsl).
     pattern: wgpu::ComputePipeline,
@@ -639,12 +642,33 @@ impl GpuCompositor {
         };
         let (none3, none2) = (&self.fx.no_lut, &self.fx.no_image);
         let mut cur = input;
-        if layer.key.is_some() || lut.is_some() || tables.is_some() {
+        if let Some(k) = &layer.key {
+            let p = crate::key::params(k);
             let mut u = [0.0f32; 24];
-            if let Some(k) = &layer.key {
-                let p = crate::key::params(k);
-                u[..8].copy_from_slice(&[1.0, p.dir[0], p.dir[1], p.klen, p.t0, p.t1, p.spill, p.dom as f32]);
+            u[..8].copy_from_slice(&[p.by, p.dir[0], p.dir[1], p.klen, p.t0, p.t1, p.spill, p.dom as f32]);
+            cur = pass(&self.fx.colour, u, &cur, none3, none2, none2);
+            let px = canvas_height((fw, fh), layer, w, h) / 1080.0;
+            let (grow, sigma, show) = crate::key::edge_steps(k, px);
+            // What `edge` does, its reach or sigma, and its direction.
+            let mut steps = Vec::new();
+            for (dx, dy) in [(1.0, 0.0), (0.0, 1.0)] {
+                steps.extend((grow != 0).then_some((1.0, grow as f32, dx, dy)));
             }
+            for (dx, dy) in [(1.0, 0.0), (0.0, 1.0)] {
+                steps.extend(sigma.map(|s| (2.0, s, dx, dy)));
+            }
+            steps.extend(show.then_some((3.0, 0.0, 0.0, 0.0)));
+            for (what, size, dx, dy) in steps {
+                let mut u = [0.0f32; 24];
+                u[20..].copy_from_slice(&[size, dx, dy, what]);
+                cur = pass(&self.fx.edge, u, &cur, none3, none2, none2);
+            }
+            if show {
+                return Ok(cur);
+            }
+        }
+        if lut.is_some() || tables.is_some() {
+            let mut u = [0.0f32; 24];
             let lut_view = lut.as_ref().map(|l| {
                 let (min, max) = l.domain();
                 u[8] = 1.0;
@@ -864,7 +888,16 @@ impl GpuCompositor {
                 mask[6],
                 mask[7],
             ];
-            let bytes: Vec<u8> = head.iter().chain(&poly).flat_map(|v| v.to_ne_bytes()).collect();
+            // Rows of the corner pin, each filled up to a vec4; the first one's end says whether there is one.
+            let pin: [f32; 12] = layer.pin.map_or([0.0; 12], |m| {
+                [m[0], m[1], m[2], 1.0, m[3], m[4], m[5], 0.0, m[6], m[7], m[8], 0.0]
+            });
+            let bytes: Vec<u8> = head
+                .iter()
+                .chain(&pin)
+                .chain(&poly)
+                .flat_map(|v| v.to_ne_bytes())
+                .collect();
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("layer"),
                 size: bytes.len() as u64,
@@ -972,6 +1005,7 @@ impl Fx {
             colour: pipeline(&shader, "colour"),
             blur: pipeline(&shader, "blur"),
             sharpen: pipeline(&shader, "sharpen"),
+            edge: pipeline(&shader, "edge"),
             flatten: pipeline(&shader, "flatten"),
             pattern: pipeline(&patterns, "pattern"),
             no_lut: blank(wgpu::TextureDimension::D3, wgpu::TextureFormat::Rgba32Float),

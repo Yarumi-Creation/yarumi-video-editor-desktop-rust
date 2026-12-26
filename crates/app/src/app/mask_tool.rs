@@ -82,22 +82,22 @@ pub(super) struct Drag {
 }
 
 /// The selected clip's placement at a frame: transform and fitted size on the `w`×`h` canvas.
-struct Placement {
+pub(super) struct Placement {
     clip: ClipId,
     x: Xform,
-    base: (f32, f32),
-    w: u32,
-    h: u32,
+    pub(super) base: (f32, f32),
+    pub(super) w: u32,
+    pub(super) h: u32,
     mask: Option<Mask>,
 }
 
 impl Placement {
-    fn to_canvas(&self, (u, v): (f32, f32)) -> (f32, f32) {
+    pub(super) fn to_canvas(&self, (u, v): (f32, f32)) -> (f32, f32) {
         let (px, py) = layer_to_canvas(&self.x, self.base, self.w, self.h, (u, v));
         (px / self.w as f32, py / self.h as f32)
     }
 
-    fn to_layer(&self, (fx, fy): (f32, f32)) -> Option<(f32, f32)> {
+    pub(super) fn to_layer(&self, (fx, fy): (f32, f32)) -> Option<(f32, f32)> {
         canvas_to_layer(
             &self.x,
             self.base,
@@ -163,8 +163,16 @@ impl App {
         let c = self.selection.iter().find_map(|id| {
             let (t, i) = seq.find_clip(*id)?;
             let c = &seq.tracks[t].clips[i];
-            (seq.tracks[t].kind == TrackKind::Video && c.start <= frame && frame < c.end()).then_some(c)
+            // A pinned picture is bent, which the handles do not follow.
+            let plain = seq.tracks[t].kind == TrackKind::Video && c.params.pin.is_empty();
+            (plain && c.contains(frame)).then_some(c)
         })?;
+        Some(self.placed(c, frame))
+    }
+
+    /// `c` placed as the compositor draws it, corner pins aside.
+    pub(super) fn placed(&self, c: &yarumi_timeline::Clip, frame: i64) -> Placement {
+        let seq = self.seq();
         let (w, h) = (seq.width.max(1), seq.height.max(1));
         let x = yarumi_compositor::clip_xform(seq, c, frame);
         // Same fitted size as the compositor: media and nested sequences keep their aspect, the rest fill.
@@ -174,14 +182,14 @@ impl App {
             _ => None,
         }
         .unwrap_or((w as f32, h as f32));
-        Some(Placement {
+        Placement {
             clip: c.id,
             x,
             base,
             w,
             h,
             mask: seq.mask_at(c, frame),
-        })
+        }
     }
 
     pub(super) fn refresh_mask_overlay(&self, ui: &MainWindow) {

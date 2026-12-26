@@ -270,7 +270,7 @@ impl App {
     }
 
     /// Adds a generated layer over the whole length of the composition.
-    fn add_generated(&mut self, source: AssetSource, name: &str, setup: impl FnOnce(&mut Clip)) {
+    pub(super) fn add_generated(&mut self, source: AssetSource, name: &str, setup: impl FnOnce(&mut Clip)) {
         let Some(comp) = self.seq().comp else {
             return self.status("Open or create a composition first", true);
         };

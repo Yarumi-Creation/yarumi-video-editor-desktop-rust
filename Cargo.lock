@@ -6138,6 +6138,7 @@ dependencies = [
  "yarumi-media",
  "yarumi-project",
  "yarumi-timeline",
+ "yarumi-track",
  "yarumi-transcribe",
  "yarumi-ui",
 ]
@@ -6169,6 +6170,7 @@ dependencies = [
  "yarumi-media",
  "yarumi-project",
  "yarumi-timeline",
+ "yarumi-track",
 ]
 
 [[package]]
@@ -6249,7 +6251,12 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
  "yarumi-core",
+ "yarumi-track",
 ]
+
+[[package]]
+name = "yarumi-track"
+version = "0.3.0"
 
 [[package]]
 name = "yarumi-transcribe"

@@ -126,10 +126,26 @@ impl VideoDecoder {
         Rational::new((pts - self.start_pts) * self.tb.0, self.tb.1).unwrap_or(Rational::ZERO)
     }
 
+    /// Goes to the last keyframe shown at or before the target and decodes its frame.
     fn seek(&mut self, target_pts: i64) -> Result<()> {
+        let mut from = target_pts;
+        let mut back = (self.tb.1 / self.tb.0.max(1) / 2).max(1);
+        loop {
+            self.jump(from)?;
+            self.next = self.decode_one()?;
+            // Files are searched by decoding time, which runs ahead of the time shown: just before a keyframe
+            // that finds the keyframe after the target, so look further back.
+            if from <= self.start_pts || self.next.as_ref().is_none_or(|n| n.pts <= target_pts) {
+                return Ok(());
+            }
+            from = (target_pts - back).max(self.start_pts);
+            back *= 2;
+        }
+    }
+
+    fn jump(&mut self, target_pts: i64) -> Result<()> {
         let t = self.pts_to_seconds(target_pts);
         let us = (t * Rational::integer(1_000_000)).floor();
-        // Seek to the last keyframe at or before the target, then decode forward.
         self.input.seek(us, ..us).map_err(ff(&self.path))?;
         self.decoder.flush();
         self.prev = None;

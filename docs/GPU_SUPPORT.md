@@ -25,7 +25,7 @@ lists what was found. Nothing else is inferred from the GPU name.
   decoded pixels: chroma key, 3D LUT (trilinear from a 3D texture), colour wheels and curves (as one
   table per channel), Gaussian blur (separable, exact kernel) and sharpen (unsharp mask). The test
   `gpu_effects_match_cpu_one_by_one` checks each against the CPU reference: key and LUT match exactly,
-  blur and sharpen within a mean of one 8-bit level.
+  key edges, blur and sharpen within a mean of one 8-bit level.
 - These still run **on the CPU in both modes**, before upload: decoding to RGBA, title rasterizing,
   nested sequences' inner layers, and **filter plugins** (they are FFmpeg filter graphs, which run on
   the CPU; Yarumi does not use FFmpeg's GPU filters).

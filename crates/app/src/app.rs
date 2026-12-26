@@ -37,6 +37,7 @@ mod sequences;
 mod shader;
 mod subtitles;
 mod template;
+mod track;
 mod update;
 mod vfx;
 
@@ -198,6 +199,7 @@ pub struct App {
     /// Parameter whose formula is shown, with a text that could not be applied and its clip.
     formula: Option<(yarumi_timeline::Prop, Option<(ClipId, String)>)>,
     shader: shader::Draft,
+    track: track::State,
     /// The user's own templates: name and project file.
     templates: Vec<(String, PathBuf)>,
     /// Pen tool: the key pressed on (clip, property, sequence frame), moved or removed on release.
@@ -426,6 +428,7 @@ impl App {
             graph: None,
             formula: None,
             shader: shader::Draft::default(),
+            track: track::State::new(),
             templates: template::load(),
             pen_grab: None,
             curve_drag: None,
@@ -739,6 +742,7 @@ impl App {
         self.refresh_params(ui);
         self.refresh_mask_values(ui);
         self.refresh_mask_overlay(ui);
+        self.refresh_track(ui);
         self.refresh_vfx_playhead(ui);
         if ui.get_workspace() == subtitles::SUBTITLES_WORKSPACE {
             self.refresh_subtitles(ui);
@@ -2392,6 +2396,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     formula::wire(ui, app);
     shader::wire(ui, app);
     template::wire(ui, app);
+    track::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));

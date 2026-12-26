@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 yarumi-core.workspace = true
 yarumi-timeline.workspace = true
+yarumi-track.workspace = true
 yarumi-project.workspace = true
 yarumi-media.workspace = true
 yarumi-gpu.workspace = true

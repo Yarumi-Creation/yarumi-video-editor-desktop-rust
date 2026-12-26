@@ -42,7 +42,7 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Limits: a node used twice is drawn twice (graphs that would exceed 512 node visits are refused); a new layer has
   to be connected by hand; no node groups, comments, copy and paste, multi-selection, search or thumbnails yet.
 
-## Phase 3: procedural animation and graphics — in progress
+## Phase 3: procedural animation and graphics — done
 
 - Formulas for every clip parameter except the speed ramp (`timeline/src/expr.rs`). `Sequence::param` applies them, so
   preview, export and the mixer agree; `Clip::param` is the plain value that the Inspector edits.
@@ -55,12 +55,28 @@ and what comes next. Nothing listed under "Next" exists yet.
   compositor applies them to a copy of the composition when it plans a frame, so caches, export and undo need nothing
   new. The library is project files, written by the same code as "collect files".
 
+## Phase 4: tracking, stabilization, masks and keys — in progress
+
+- `crates/track` looks at pictures and nothing else; it has no dependencies. Points: the pattern's best match (normalized
+  cross-correlation, from small to full size), then Lucas–Kanade to a fraction of a pixel. Regions: many corners
+  followed there and back, one motion fitted to those that agree (RANSAC), measured against the first picture so
+  errors do not add up. Every result has a score; a poor one ends the track instead of guessing.
+- `timeline/src/tracker.rs` turns tracks into ordinary keyframes: following, masks, corner pins, steadying. They can be
+  edited afterwards, and changing the track later does not change them until it is applied again.
+- `app/src/app/track.rs` runs the search on a worker thread and writes the result as one undo step.
+- OpenCV was considered and left out: it would add a large native library to every package for these few methods.
+- Limits: this is 2D tracking of video files. It does not solve the camera's place in space, and nested compositions,
+  titles and stills cannot be tracked. A changed speed ramp does not move a track. A pinned layer ignores its parent, and
+  the mask tool cannot be used on it in the viewer. Pinned pictures drawn much smaller than they are may shimmer.
+- Still to do: several masks per layer with add and subtract, open-ended Bézier masks, variable feather, difference
+  keys, light wrap, true camera solving, optional AI selection.
+
 ## Next
 
 | Phase | Content |
 |---|---|
 | 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
-| 4 | Point tracking, stabilization, animated roto masks, better keying |
+| 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked masks *(done)*, better keying *(partly)*, roto masks |
 | 5 | 3D layers, cameras, lights, particles |
 | 6 | Rigging, deformation, time effects, audio-driven parameters, Manim as layers |
 | 7 | Plugin nodes, interchange, optimization, documentation |
