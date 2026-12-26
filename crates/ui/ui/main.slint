@@ -1,6 +1,6 @@
 import { Theme, Hint } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, TextButton, PanelHeader, Panel, NotImplemented, Chip, KeyActivation } from "widgets.slint";
+import { IconButton, TextButton, PanelHeader, Panel, NotImplemented, Chip, KeyActivation, ChoiceField } from "widgets.slint";
 import { Timeline, TrackRow, ClipView, KeyMark, Tick, Tools } from "timeline.slint";
 import { ExportWorkspace, ExportUi, OptionRow } from "export.slint";
 import { ParamsPanel, ParamsUi, ParamRow, GraphKey, GraphLever } from "params.slint";
@@ -961,15 +961,12 @@ component Inspector inherits Panel {
                 TextButton { text: "Reverse"; tip: "Play the clip (and its linked audio) backwards, or forwards again"; clicked => { root.toggle-reversed(); } }
                 TextButton { text: "Blend frames"; tip: "Slow or ramped motion: mix the two nearest frames instead of repeating one"; clicked => { root.toggle-blend(false); } }
             }
-            if ParamsUi.blend-mode != -1: HorizontalLayout {
-                spacing: 4px;
-                alignment: start;
-                Text { text: "Blend"; color: Theme.text-dim; font-size: Theme.fs; width: 48px; vertical-alignment: center; }
-                for m[i] in ParamsUi.blend-modes: Chip {
-                    text: m;
-                    on: i == ParamsUi.blend-mode;
-                    clicked => { ParamsUi.set-blend-mode(i); root.params-done(); }
-                }
+            if ParamsUi.blend-mode != -1: ChoiceField {
+                title: "Blend";
+                // -2: the selected clips differ.
+                value: ParamsUi.blend-mode < 0 ? "Several" : ParamsUi.blend-modes[ParamsUi.blend-mode];
+                choices: ParamsUi.blend-modes;
+                picked(i) => { ParamsUi.set-blend-mode(i); root.params-done(); }
             }
             HorizontalLayout {
                 alignment: start;

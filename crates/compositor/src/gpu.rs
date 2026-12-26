@@ -142,6 +142,16 @@ impl GpuCompositor {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -193,10 +203,11 @@ impl GpuCompositor {
             modes: BlendMode::ALL
                 .iter()
                 .map(|m| match m {
-                    BlendMode::Normal => normal(),
                     BlendMode::Multiply => on_opaque("fs_multiply", (F::Dst, F::Zero)),
                     BlendMode::Screen => on_opaque("fs_light", (F::OneMinusDst, F::One)),
                     BlendMode::Add => on_opaque("fs_light", (F::One, F::One)),
+                    // The shader has already mixed the others with what is below.
+                    _ => normal(),
                 })
                 .collect(),
             adjustment: normal(),
@@ -211,13 +222,13 @@ impl GpuCompositor {
             modes: BlendMode::ALL
                 .iter()
                 .map(|m| match m {
-                    BlendMode::Normal => vec![on_clear("fs_light", over, over)],
                     BlendMode::Multiply => vec![
                         on_clear("fs_multiply", (F::Dst, F::Zero), (F::Zero, F::One)),
                         on_clear("fs_light", join, join),
                     ],
                     BlendMode::Screen => vec![on_clear("fs_light", (F::OneMinusDst, F::One), join)],
                     BlendMode::Add => vec![on_clear("fs_light", (F::One, F::One), join)],
+                    _ => vec![on_clear("fs_light", over, over)],
                 })
                 .collect(),
             adjustment: vec![
@@ -1173,9 +1184,16 @@ impl GpuCompositor {
                 progress,
             ];
             // Rows of the corner pin, each filled up to a vec4; the first one's end says whether there is one.
-            let pin: [f32; 12] = layer.pin.map_or([0.0; 12], |m| {
+            let mut pin: [f32; 12] = layer.pin.map_or([0.0; 12], |m| {
                 [m[0], m[1], m[2], 1.0, m[3], m[4], m[5], 0.0, m[6], m[7], m[8], 0.0]
             });
+            let mut below = None;
+            if crate::blend::needs_below(layer.blend) && !matches!(layer.source, Source::Adjustment) {
+                pin[7] = layer.blend as u8 as f32;
+                below = Some(self.canvas_copy(enc, canvas, &groups, clear));
+                groups.clear();
+                clear = false;
+            }
             // How it lies in space, then the lights, their number beside the first.
             let mut lit = Vec::with_capacity(16 + 16 * MAX_LIGHTS);
             if let Some(l) = &layer.lit {
@@ -1220,6 +1238,10 @@ impl GpuCompositor {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(below.as_ref().unwrap_or(&self.fx.no_image)),
                     },
                 ],
             });

@@ -167,7 +167,7 @@ and what does not: see [Not built](#not-built).
 What the specification asks for and Yarumi does not have. The limits above say more about the parts that exist.
 
 - **Compositions:** colour space, pixel aspect ratio and quality of their own; another frame rate than the sequence.
-- **Layers:** 3D models, layer groups, searching properties; blend modes beyond Normal, Multiply, Screen and Add.
+- **Layers:** 3D models, layer groups, searching properties.
 - **Nodes:** groups, comments, copy and paste, multi-selection, search, thumbnails, templates; channel, colour-space, depth
   and normal nodes.
 - **Animation:** velocity graph, motion paths in the viewer, reversing keyframes, turning in 3D by quaternions.

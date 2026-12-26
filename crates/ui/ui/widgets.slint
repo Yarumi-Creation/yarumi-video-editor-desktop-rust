@@ -303,6 +303,31 @@ export component MenuItem inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+// What a drop-down list shows: its choices, scrolled when there are many.
+export component Choices inherits Rectangle {
+    in property <string> value;
+    in property <[string]> choices;
+    callback picked(int);
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.accent;
+    Flickable {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        content-width: self.width;
+        content-height: root.choices.length * 22px;
+        VerticalLayout {
+            for c[k] in root.choices: MenuItem {
+                text: c;
+                on: c == root.value;
+                clicked => { root.picked(k); }
+            }
+        }
+    }
+}
+
 // A title and a button that shows a list to choose from.
 export component ChoiceField inherits HorizontalLayout {
     in property <string> title;
@@ -317,26 +342,8 @@ export component ChoiceField inherits HorizontalLayout {
         menu := PopupWindow {
             y: parent.height;
             width: parent.width;
-            height: min(root.choices.length, 8) * 22px + 2px;
-            Rectangle {
-                background: Theme.panel;
-                border-width: 1px;
-                border-color: Theme.accent;
-                Flickable {
-                    x: 1px;
-                    y: 1px;
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
-                    content-width: self.width;
-                    content-height: root.choices.length * 22px;
-                    VerticalLayout {
-                        for c[k] in root.choices: MenuItem {
-                            text: c;
-                            clicked => { root.picked(k); menu.close(); }
-                        }
-                    }
-                }
-            }
+            height: min(root.choices.length, 9) * 22px + 2px;
+            Choices { value: root.value; choices: root.choices; picked(k) => { root.picked(k); menu.close(); } }
         }
     }
 }

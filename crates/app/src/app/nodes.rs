@@ -28,11 +28,6 @@ fn input_at(g: &NodeGraph, size: Size, x: f32, y: f32) -> Option<(u32, usize)> {
     Some((n.id, row.min(n.kind.inputs().len() - 1)))
 }
 
-fn next<T: Copy + PartialEq>(all: &[T], cur: T) -> T {
-    let i = all.iter().position(|m| *m == cur).map_or(0, |i| i + 1);
-    all[i % all.len()]
-}
-
 impl App {
     /// `seq` with the viewed node connected to the output, while there is one.
     pub(super) fn viewed_sequence(&self, seq: &Sequence) -> Option<Sequence> {
@@ -281,12 +276,16 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
             .edit_graph(|g| g.link(None, id as u32, input.max(0) as usize));
     });
     let a = app.clone();
-    g.on_cycle_mode(move |id| {
+    let names = |all: Vec<&str>| slint::ModelRc::new(slint::VecModel::from_iter(all.into_iter().map(Into::into)));
+    g.set_blend_modes(names(BlendMode::ALL.map(BlendMode::name).to_vec()));
+    g.set_matte_modes(names(MatteMode::ALL.map(MatteMode::name).to_vec()));
+    g.on_set_mode(move |id, mode| {
+        let mode = mode.max(0) as usize;
         a.borrow_mut().edit_graph(|g| {
             if let Some(n) = g.nodes.iter_mut().find(|n| n.id == id as u32) {
                 n.kind = match n.kind {
-                    NodeKind::Merge(m) => NodeKind::Merge(next(&BlendMode::ALL, m)),
-                    NodeKind::Matte(m) => NodeKind::Matte(next(&MatteMode::ALL, m)),
+                    NodeKind::Merge(m) => NodeKind::Merge(*BlendMode::ALL.get(mode).unwrap_or(&m)),
+                    NodeKind::Matte(m) => NodeKind::Matte(*MatteMode::ALL.get(mode).unwrap_or(&m)),
                     k => k,
                 };
             }
@@ -317,9 +316,5 @@ mod tests {
         ] {
             assert_eq!(input_at(&g, size, x, y), want, "{x}, {y}");
         }
-        assert_eq!(
-            next(&BlendMode::ALL, *BlendMode::ALL.last().unwrap()),
-            BlendMode::ALL[0]
-        );
     }
 }

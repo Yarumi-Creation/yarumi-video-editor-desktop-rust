@@ -58,6 +58,8 @@
   shows one shot or the other.
 - Numbered pictures (`shot_0001.exr`, …) import as one video: "Image sequence…" in the Media workspace. OpenEXR, DPX and
   TGA pictures can be chosen too.
+- Fourteen more blend modes, among them overlay, soft and hard light, dodge, burn, difference, hue and luminosity, for
+  clips and merge nodes. Both are now chosen from a list.
 - Motion data as a table: "Export timeline…" writes the movement of layers, cameras and tracked points as CSV.
 - Plugins may name the plugin version they need, and the guide for writing them now covers shader effects.
 - Pictures used by several nodes or clips of a frame are drawn once with a GPU.

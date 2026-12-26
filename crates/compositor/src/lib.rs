@@ -3,6 +3,7 @@
 // shortcut: CPU compositor (8-bit sRGB, letterboxed layers, no blend modes); replace with the WGPU
 // compositor in Phase 3 while keeping this as the reference/fallback path.
 
+mod blend;
 mod blur;
 mod gpu;
 mod key;
@@ -1517,6 +1518,8 @@ fn blend_over(dst: &mut [u8], src: [u8; 4], mode: BlendMode) {
     if a <= 0.0 {
         return;
     }
+    let part = |c: &[u8]| [0, 1, 2].map(|i| c[i] as f32 / 255.0);
+    let both = blend::mix(mode, part(&src), part(dst));
     for i in 0..3 {
         let (s, d) = (src[i] as f32 / 255.0, dst[i] as f32 / 255.0);
         let mixed = |b: f32| a * (1.0 - da) * s + (1.0 - a) * da * d + a * da * b;
@@ -1525,6 +1528,7 @@ fn blend_over(dst: &mut [u8], src: [u8; 4], mode: BlendMode) {
             BlendMode::Multiply => mixed(s * d),
             BlendMode::Screen => mixed(s + d - s * d),
             BlendMode::Add => (s * a + d * da).min(oa),
+            _ => mixed(both[i]),
         };
         dst[i] = (o / oa * 255.0).round() as u8;
     }
@@ -2866,6 +2870,29 @@ mod tests {
             [89, 139, 25, 255],
             "halfway to the multiplied colour"
         );
+        for (mode, want) in [
+            (BlendMode::Darken, [100, 100, 0]),
+            (BlendMode::Lighten, [200, 200, 50]),
+            (BlendMode::Overlay, [157, 188, 0]),
+            (BlendMode::HardLight, [188, 157, 0]),
+            (BlendMode::Dodge, [255, 255, 50]),
+            (BlendMode::Burn, [57, 115, 0]),
+            (BlendMode::Difference, [100, 100, 50]),
+            (BlendMode::Exclusion, [143, 143, 50]),
+            (BlendMode::Subtract, [0, 100, 50]),
+        ] {
+            let c = at(mode, 1.0, base);
+            assert!(
+                c[..3].iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1),
+                "{mode:?}: {c:?}"
+            );
+        }
+        // Grey has neither hue nor saturation to give; the brightness below stays.
+        let light = |c: [u8; 4]| 0.3 * c[0] as f32 + 0.59 * c[1] as f32 + 0.11 * c[2] as f32;
+        for mode in [BlendMode::Hue, BlendMode::Saturation, BlendMode::Color] {
+            assert!((light(at(mode, 1.0, base)) - light(base)).abs() < 1.5, "{mode:?}");
+        }
+        assert!((light(at(BlendMode::Luminosity, 1.0, base)) - light([200, 100, 0, 255])).abs() < 1.5);
         // Over nothing (a transparent nest) every mode shows the layer itself.
         for mode in BlendMode::ALL {
             let mut top = Layer::matte([200, 100, 0, 255]);

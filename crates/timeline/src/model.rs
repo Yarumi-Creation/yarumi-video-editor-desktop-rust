@@ -61,10 +61,50 @@ pub enum BlendMode {
     Screen,
     /// Adds light, clipping at white.
     Add,
+    /// The darker or the lighter of the two, for red, green and blue alone.
+    Darken,
+    Lighten,
+    /// Multiply where the picture below is dark, screen where it is light.
+    Overlay,
+    /// The same decided by the layer, gently or fully.
+    SoftLight,
+    HardLight,
+    /// Brightens or darkens the picture below towards the layer's colours, with strong contrast.
+    Dodge,
+    Burn,
+    Difference,
+    /// Difference with less contrast.
+    Exclusion,
+    /// The picture below less the layer.
+    Subtract,
+    /// The layer's hue, saturation, both or brightness; the rest from below.
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
 }
 
 impl BlendMode {
-    pub const ALL: [Self; 4] = [Self::Normal, Self::Multiply, Self::Screen, Self::Add];
+    pub const ALL: [Self; 18] = [
+        Self::Normal,
+        Self::Multiply,
+        Self::Screen,
+        Self::Add,
+        Self::Darken,
+        Self::Lighten,
+        Self::Overlay,
+        Self::SoftLight,
+        Self::HardLight,
+        Self::Dodge,
+        Self::Burn,
+        Self::Difference,
+        Self::Exclusion,
+        Self::Subtract,
+        Self::Hue,
+        Self::Saturation,
+        Self::Color,
+        Self::Luminosity,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -72,6 +112,20 @@ impl BlendMode {
             Self::Multiply => "Multiply",
             Self::Screen => "Screen",
             Self::Add => "Add",
+            Self::Darken => "Darken",
+            Self::Lighten => "Lighten",
+            Self::Overlay => "Overlay",
+            Self::SoftLight => "Soft light",
+            Self::HardLight => "Hard light",
+            Self::Dodge => "Color dodge",
+            Self::Burn => "Color burn",
+            Self::Difference => "Difference",
+            Self::Exclusion => "Exclusion",
+            Self::Subtract => "Subtract",
+            Self::Hue => "Hue",
+            Self::Saturation => "Saturation",
+            Self::Color => "Color",
+            Self::Luminosity => "Luminosity",
         }
     }
     fn is_normal(&self) -> bool {

@@ -51,7 +51,8 @@ struct Layer {
     soft: f32,       // wipe edge feather (1 with no wipe)
     grade: vec4f,    // brightness, contrast, saturation, wipe mode (0 edge, 1 iris, 2 clock)
     wipe: vec4f,     // a, b, c, progress (same maths as Wipe::coverage)
-    pin: array<vec4f, 3>, // corner pin: canvas (0..1) to picture, row by row; pin[0].w > 0 when there is one
+    pin: array<vec4f, 3>, // corner pin: canvas (0..1) to picture, row by row; pin[0].w > 0 when there is one;
+                          // pin[1].w is the blend mode when that needs `below`, or 0
     corner: vec4f,   // top left corner in space, number of lights
     across: vec4f,   // along the top edge
     down: vec4f,     // along the left edge
@@ -70,6 +71,77 @@ fn corner(m: i32, i: i32) -> vec2f {
 @group(0) @binding(0) var<uniform> layer: Layer;
 @group(0) @binding(1) var tex: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
+// The canvas so far, with straight alpha; used by modes that need it.
+@group(0) @binding(3) var below: texture_2d<f32>;
+
+// Same maths as blend.rs, by place in BlendMode::ALL.
+fn hard(s: vec3f, d: vec3f) -> vec3f {
+    return select(1.0 - 2.0 * (1.0 - s) * (1.0 - d), 2.0 * s * d, s <= vec3f(0.5));
+}
+
+fn light_of(c: vec3f) -> f32 {
+    return dot(c, vec3f(0.3, 0.59, 0.11));
+}
+
+fn low_of(c: vec3f) -> f32 {
+    return min(c.r, min(c.g, c.b));
+}
+
+fn high_of(c: vec3f) -> f32 {
+    return max(c.r, max(c.g, c.b));
+}
+
+fn set_saturation(c: vec3f, to: f32) -> vec3f {
+    let span = high_of(c) - low_of(c);
+    if (span <= 0.0) {
+        return vec3f(0.0);
+    }
+    return (c - low_of(c)) * to / span;
+}
+
+fn set_light(from_colour: vec3f, to: f32) -> vec3f {
+    let c = from_colour + to - light_of(from_colour);
+    let l = light_of(c);
+    var k = 1.0;
+    if (low_of(c) < 0.0) {
+        k = min(k, l / (l - low_of(c)));
+    }
+    if (high_of(c) > 1.0) {
+        k = min(k, (1.0 - l) / (high_of(c) - l));
+    }
+    return l + (c - l) * k;
+}
+
+fn mixed(mode: i32, s: vec3f, d: vec3f) -> vec3f {
+    let one = vec3f(1.0);
+    let zero = vec3f(0.0);
+    switch mode {
+        case 4: { return min(s, d); }
+        case 5: { return max(s, d); }
+        case 6: { return hard(d, s); }
+        case 7: {
+            let curve = select(sqrt(d), ((16.0 * d - 12.0) * d + 4.0) * d, d <= vec3f(0.25));
+            return select(d + (2.0 * s - 1.0) * (curve - d), d - (1.0 - 2.0 * s) * d * (1.0 - d), s <= vec3f(0.5));
+        }
+        case 8: { return hard(s, d); }
+        case 9: {
+            let v = select(min(d / max(1.0 - s, vec3f(1e-6)), one), one, s >= one);
+            return select(v, zero, d <= zero);
+        }
+        case 10: {
+            let v = select(1.0 - min((1.0 - d) / max(s, vec3f(1e-6)), one), zero, s <= zero);
+            return select(v, one, d >= one);
+        }
+        case 11: { return abs(s - d); }
+        case 12: { return s + d - 2.0 * s * d; }
+        case 13: { return max(d - s, zero); }
+        case 14: { return set_light(set_saturation(s, high_of(d) - low_of(d)), light_of(d)); }
+        case 15: { return set_light(set_saturation(d, high_of(s) - low_of(s)), light_of(d)); }
+        case 16: { return set_light(s, light_of(d)); }
+        case 17: { return set_light(d, light_of(s)); }
+        default: { return s; }
+    }
+}
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -193,5 +265,10 @@ fn shade(pos: vec4f) -> vec4f {
         }
     }
     covered = layer.opacity * cov * masked;
+    let mode = i32(layer.pin[1].w);
+    if (mode > 0) {
+        let under = textureLoad(below, vec2i(pos.xy), 0);
+        rgb = mix(rgb, mixed(mode, rgb, under.rgb), under.a);
+    }
     return vec4f(rgb, c.a * covered);
 }

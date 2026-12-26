@@ -15,7 +15,11 @@ const BUILT_IN: [(&str, &str, &str); 14] = [
         "Position, scale and rotation",
     ),
     ("", "Opacity", "Blends the clip over the tracks below"),
-    ("", "Blend mode", "Normal, Multiply, Screen or Add, in the Inspector"),
+    (
+        "",
+        "Blend mode",
+        "How a clip's colours mix with what is below: multiply, screen, overlay, difference and others, in the Inspector",
+    ),
     (
         "",
         "Brightness & Contrast",
