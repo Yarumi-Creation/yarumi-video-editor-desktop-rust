@@ -372,12 +372,16 @@ impl GpuCompositor {
     }
 
     /// Draws what is queued, then returns a copy of the canvas for an adjustment layer to work on.
-    fn canvas_copy(&self, canvas: Canvas<'_>, queue: &[Draw<'_>], clear: bool) -> wgpu::TextureView {
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        self.draw(&mut enc, canvas, queue, clear);
+    fn canvas_copy(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        canvas: Canvas<'_>,
+        queue: &[Draw<'_>],
+        clear: bool,
+    ) -> wgpu::TextureView {
+        self.draw(enc, canvas, queue, clear);
         if canvas.transparent {
-            self.queue.submit([enc.finish()]);
-            return self.flatten(canvas, None);
+            return self.flatten(enc, canvas, None);
         }
         let size = canvas.texture.size();
         let copy = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -391,13 +395,17 @@ impl GpuCompositor {
             view_formats: &[],
         });
         enc.copy_texture_to_texture(canvas.texture.as_image_copy(), copy.as_image_copy(), size);
-        self.queue.submit([enc.finish()]);
         copy.create_view(&Default::default())
     }
 
     /// The transparent canvas as an ordinary picture, cut out by a matte's canvas (`None` in the pair: the matte
     /// shows nothing).
-    fn flatten(&self, canvas: Canvas<'_>, matte: Option<(Option<&wgpu::TextureView>, MatteMode)>) -> wgpu::TextureView {
+    fn flatten(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        canvas: Canvas<'_>,
+        matte: Option<(Option<&wgpu::TextureView>, MatteMode)>,
+    ) -> wgpu::TextureView {
         let mut u = [0.0f32; 24];
         u[11] = match matte {
             None => 0.0,
@@ -408,20 +416,18 @@ impl GpuCompositor {
         };
         let (none3, none2) = (&self.fx.no_lut, &self.fx.no_image);
         let matte = matte.and_then(|m| m.0).unwrap_or(none2);
-        let mut enc = self.device.create_command_encoder(&Default::default());
         let views = [canvas.view, none3, none2, matte];
-        let out = self.compute(&mut enc, &self.fx.flatten, u, (canvas.w, canvas.h), views);
-        self.queue.submit([enc.finish()]);
-        out
+        self.compute(enc, &self.fx.flatten, u, (canvas.w, canvas.h), views)
     }
 
     /// Draws `layers` on a new transparent canvas and hands it to `then`.
     fn on_transparent<T>(
         &self,
+        enc: &mut wgpu::CommandEncoder,
         layers: &[Layer],
         source: &mut dyn FrameSource,
         (w, h): (u32, u32),
-        then: impl FnOnce(&Self, Canvas<'_>, &mut dyn FrameSource) -> Result<T, String>,
+        then: impl FnOnce(&Self, &mut wgpu::CommandEncoder, Canvas<'_>, &mut dyn FrameSource) -> Result<T, String>,
     ) -> Result<T, String> {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("nested canvas"),
@@ -445,17 +451,17 @@ impl GpuCompositor {
             transparent: true,
         };
         let mut errors = Vec::new();
-        let enc = self.compose(layers, source, canvas, &mut errors);
-        self.queue.submit([enc.finish()]);
+        self.compose(enc, layers, source, canvas, &mut errors);
         if !errors.is_empty() {
             return Err(errors.join("; "));
         }
-        then(self, canvas, source)
+        then(self, enc, canvas, source)
     }
 
     /// A layer's picture before its effects, and the picture's size. The GPU version of `crate::decoded`.
     fn input(
         &self,
+        enc: &mut wgpu::CommandEncoder,
         layer: &Layer,
         source: &mut dyn FrameSource,
         w: u32,
@@ -466,16 +472,17 @@ impl GpuCompositor {
             _ if !layer.filters.is_empty() => {}
             Source::Nested { layers, width, height } => {
                 let size = nested_size(layer, *width, *height, w, h);
-                let view = self.on_transparent(layers, source, size, |g, c, _| Ok(g.flatten(c, None)))?;
+                let view =
+                    self.on_transparent(enc, layers, source, size, |g, enc, c, _| Ok(g.flatten(enc, c, None)))?;
                 return Ok((view, size));
             }
             Source::Matted { fill, matte, mode } => {
                 let size = decode_box(&layer.xform, w, h);
                 let fill = std::slice::from_ref(&**fill);
-                let view = self.on_transparent(fill, source, size, |g, fill, source| match matte {
-                    None => Ok(g.flatten(fill, Some((None, *mode)))),
-                    Some(m) => g.on_transparent(std::slice::from_ref(&**m), source, size, |g, m, _| {
-                        Ok(g.flatten(fill, Some((Some(m.view), *mode))))
+                let view = self.on_transparent(enc, fill, source, size, |g, enc, fill, source| match matte {
+                    None => Ok(g.flatten(enc, fill, Some((None, *mode)))),
+                    Some(m) => g.on_transparent(enc, std::slice::from_ref(&**m), source, size, |g, enc, m, _| {
+                        Ok(g.flatten(enc, fill, Some((Some(m.view), *mode))))
                     }),
                 })?;
                 return Ok((view, size));
@@ -546,6 +553,7 @@ impl GpuCompositor {
     /// with the same maths as the CPU reference (`crate::effects`).
     fn effects(
         &self,
+        enc: &mut wgpu::CommandEncoder,
         input: wgpu::TextureView,
         (fw, fh): (u32, u32),
         layer: &Layer,
@@ -559,14 +567,13 @@ impl GpuCompositor {
         if layer.key.is_none() && lut.is_none() && tables.is_none() && blur_sigma.is_none() && layer.sharpen <= 0.0 {
             return Ok(input);
         }
-        let mut enc = self.device.create_command_encoder(&Default::default());
         let mut pass = |pipeline: &wgpu::ComputePipeline,
                         u: [f32; 24],
                         src: &wgpu::TextureView,
                         lut: &wgpu::TextureView,
                         tables: &wgpu::TextureView,
                         blurred: &wgpu::TextureView| {
-            self.compute(&mut enc, pipeline, u, (fw, fh), [src, lut, tables, blurred])
+            self.compute(enc, pipeline, u, (fw, fh), [src, lut, tables, blurred])
         };
         let (none3, none2) = (&self.fx.no_lut, &self.fx.no_image);
         let mut cur = input;
@@ -617,7 +624,6 @@ impl GpuCompositor {
             u[23] = layer.sharpen;
             cur = pass(&self.fx.sharpen, u, &cur, none3, none2, &blurred);
         }
-        self.queue.submit([enc.finish()]);
         Ok(cur)
     }
 
@@ -639,7 +645,9 @@ impl GpuCompositor {
             transparent: false,
         };
         let mut errors = Vec::new();
-        let mut enc = self.compose(layers, source, canvas, &mut errors);
+        // One submission a frame: with nested pictures split over several, Vulkan now and then drew one blank.
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.compose(&mut enc, layers, source, canvas, &mut errors);
         enc.copy_texture_to_buffer(
             t.texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -682,14 +690,15 @@ impl GpuCompositor {
         Ok((out, errors))
     }
 
-    /// Queues the drawing of `layers` onto `canvas`; the returned commands finish it.
+    /// Records the drawing of `layers` onto `canvas`.
     fn compose(
         &self,
+        enc: &mut wgpu::CommandEncoder,
         layers: &[Layer],
         source: &mut dyn FrameSource,
         canvas: Canvas<'_>,
         errors: &mut Vec<String>,
-    ) -> wgpu::CommandEncoder {
+    ) {
         let (w, h) = (canvas.w, canvas.h);
         let pipes = if canvas.transparent {
             &self.transparent
@@ -705,10 +714,10 @@ impl GpuCompositor {
                 Source::Matte(c) => (self.upload(1, 1, c), (w as f32, h as f32)),
                 Source::Missing => (self.upload(1, 1, &OFFLINE), (w as f32, h as f32)),
                 Source::Adjustment => {
-                    let below = self.canvas_copy(canvas, &groups, clear);
+                    let below = self.canvas_copy(enc, canvas, &groups, clear);
                     groups.clear();
                     clear = false;
-                    match self.effects(below, (w, h), layer, w, h) {
+                    match self.effects(enc, below, (w, h), layer, w, h) {
                         Ok(view) => (view, (w as f32, h as f32)),
                         Err(e) => {
                             errors.push(e);
@@ -721,8 +730,8 @@ impl GpuCompositor {
                 | Source::Text { .. }
                 | Source::Nested { .. }
                 | Source::Matted { .. } => {
-                    match self.input(layer, source, w, h).and_then(|(input, size)| {
-                        let view = self.effects(input, size, layer, w, h)?;
+                    match self.input(enc, layer, source, w, h).and_then(|(input, size)| {
+                        let view = self.effects(enc, input, size, layer, w, h)?;
                         Ok((view, fit(size.0, size.1, w, h)))
                     }) {
                         Ok(v) => v,
@@ -822,9 +831,7 @@ impl GpuCompositor {
             groups.push((pipelines, group));
         }
 
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        self.draw(&mut enc, canvas, &groups, clear);
-        enc
+        self.draw(enc, canvas, &groups, clear);
     }
 }
 
