@@ -313,6 +313,14 @@ fn numbered_pictures_are_a_video() {
                 );
             }
             assert!(near(px(10)[3], 127.5) && px(50)[3] == 255);
+            // Smaller, which goes through the scaler.
+            let half = dec.frame_at(rate.frame_to_seconds(i), 32, 16).unwrap();
+            assert_eq!(half.width, 32);
+            for x in [5, 25] {
+                let (small, full) = (&half.rgba[(8 * 32 + x) * 4..][..4], px(2 * x));
+                let same = small.iter().zip(full).all(|(a, b)| a.abs_diff(*b) <= 2);
+                assert!(same, "{ext} {i}: {small:?} instead of {full:?}");
+            }
         }
     }
     std::fs::remove_file(d.join("s.009.png")).unwrap();

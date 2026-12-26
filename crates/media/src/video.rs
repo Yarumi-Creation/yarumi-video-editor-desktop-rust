@@ -277,19 +277,22 @@ impl VideoDecoder {
         let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64);
         let ow = ((w as f64 * scale).round() as u32).max(2);
         let oh = ((h as f64 * scale).round() as u32).max(2);
+        let to = if self.light { Pixel::GBRAPF32LE } else { Pixel::RGBA };
+        // Nothing to convert; for float pictures FFmpeg 6 would then copy only the left half.
+        let as_is = fmt == to && (w, h) == (ow, oh);
         let fresh = !matches!(&self.scaler, Some((f, iw, ih, sw, sh, _)) if *f == fmt && *iw == w && *ih == h && *sw == ow && *sh == oh);
-        if fresh {
-            let to = if self.light { Pixel::GBRAPF32LE } else { Pixel::RGBA };
+        if fresh && !as_is {
             let ctx = scaling::Context::get(fmt, w, h, to, ow, oh, scaling::Flags::BILINEAR).map_err(ff(&self.path))?;
             self.scaler = Some((fmt, w, h, ow, oh, ctx));
         }
-        let mut out = frame::Video::empty();
-        self.scaler
-            .as_mut()
-            .expect("created above")
-            .5
-            .run(src, &mut out)
-            .map_err(ff(&self.path))?;
+        let mut scaled = frame::Video::empty();
+        let out = if as_is {
+            src
+        } else {
+            let scaler = &mut self.scaler.as_mut().expect("created above").5;
+            scaler.run(src, &mut scaled).map_err(ff(&self.path))?;
+            &scaled
+        };
         let row = ow as usize * 4;
         let mut rgba = Vec::with_capacity(row * oh as usize);
         let screen = screen_values();
