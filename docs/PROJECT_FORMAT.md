@@ -1,7 +1,7 @@
 # Project format (`.yvproj`)
 
 UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment layers or blend modes and version 2
-(0.2.0–0.3.0) no compositions; both are read as they are.
+(0.2.0–0.3.0) no compositions; both are read as they are. Version 3 is written since 0.4.0.
 
 ```jsonc
 {

@@ -115,13 +115,18 @@ fn probe(name: &'static str, label: &'static str, kind: Kind) -> EncoderInfo {
 
 /// Preferred pixel format for `codec`: yuv420p when supported (widest player compatibility).
 pub(crate) fn pixel_format(codec: ffmpeg_next::Codec) -> format::Pixel {
+    if codec.id() == codec::Id::MJPEG && codec.name() == "mjpeg" {
+        return format::Pixel::YUVJ420P; // it rejects limited-range yuv420p
+    }
+    if codec.id() == codec::Id::TIFF {
+        return format::Pixel::RGB24; // lossless, and its YUV carries no label
+    }
     let list: Vec<format::Pixel> = codec
         .video()
         .ok()
         .and_then(|v| v.formats().map(|f| f.collect()))
         .unwrap_or_default();
     [
-        format::Pixel::YUVJ420P, // only MJPEG lists it; it rejects limited-range yuv420p
         format::Pixel::YUV420P,
         format::Pixel::NV12,
         format::Pixel::YUV422P, // DNxHR HQ
@@ -131,6 +136,20 @@ pub(crate) fn pixel_format(codec: ffmpeg_next::Codec) -> format::Pixel {
     .find(|p| list.contains(p))
     .or_else(|| list.first().copied())
     .unwrap_or(format::Pixel::YUV420P)
+}
+
+/// How `codec` stores `pix`: BT.709 for video, BT.601 for pictures as their formats demand; none for RGB.
+pub(crate) fn yuv(codec: codec::Id, pix: format::Pixel) -> Option<yarumi_media::Yuv> {
+    use ffmpeg_next::color::Space;
+    let name = pix.descriptor()?.name();
+    let picture = matches!(codec, codec::Id::MJPEG | codec::Id::WEBP);
+    ["yuv", "nv", "p0"]
+        .iter()
+        .any(|n| name.starts_with(n))
+        .then_some(yarumi_media::Yuv {
+            space: if picture { Space::BT470BG } else { Space::BT709 },
+            full: codec == codec::Id::MJPEG,
+        })
 }
 
 /// Sample format we can fill from f32 stereo, in order of preference.
@@ -184,7 +203,20 @@ pub(crate) fn open_video(
                 crate::Hdr::Hlg => color::TransferCharacteristic::ARIB_STD_B67,
             });
         }
-        None => enc.set_format(alpha.unwrap_or_else(|| pixel_format(codec))),
+        None => {
+            let pix = alpha.unwrap_or_else(|| pixel_format(codec));
+            enc.set_format(pix);
+            if let Some(yuv) = yuv(codec.id(), pix) {
+                enc.set_colorspace(yuv.space);
+                enc.set_color_range(if yuv.full {
+                    color::Range::JPEG
+                } else {
+                    color::Range::MPEG
+                });
+                enc.set_color_primaries(color::Primaries::BT709);
+                enc.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+            }
+        }
     }
     enc.set_time_base(time_base);
     enc.set_frame_rate(Some((time_base.1, time_base.0)));

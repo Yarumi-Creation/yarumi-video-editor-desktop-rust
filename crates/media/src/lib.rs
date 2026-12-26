@@ -5,6 +5,7 @@
 //! owns its own decoders.
 
 mod audio;
+mod colour;
 mod filter;
 mod hw;
 mod loudness;
@@ -13,6 +14,7 @@ mod probe;
 mod video;
 
 pub use audio::AudioDecoder;
+pub use colour::{Yuv, set_yuv};
 pub use filter::{apply_chain, validate_chain};
 pub use hw::available as hardware_decoding;
 pub use hw::vaapi_libraries;

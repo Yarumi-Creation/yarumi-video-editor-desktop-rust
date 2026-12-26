@@ -538,12 +538,18 @@ fn run(
     let mut frames = match &video {
         Some(v) => {
             let pix = v.enc.format();
-            let scaler = scaling::Context::get(format::Pixel::RGBA, w, h, pix, w, h, scaling::Flags::BILINEAR)
+            let mut scaler = scaling::Context::get(format::Pixel::RGBA, w, h, pix, w, h, scaling::Flags::BILINEAR)
                 .map_err(ff("scaler"))?;
+            let label = v.enc.codec().and_then(|c| registry::yuv(c.id(), pix));
+            let label = label.filter(|_| s.hdr.is_none());
+            if let Some(yuv) = label {
+                yarumi_media::set_yuv(&mut scaler, yuv);
+            }
             Some((
                 scaler,
                 frame::Video::new(format::Pixel::RGBA, w, h),
                 frame::Video::new(pix, w, h),
+                label,
             ))
         }
         None => None,
@@ -572,10 +578,16 @@ fn run(
     let mut media_errors = BTreeSet::new();
 
     for f in start..end {
-        if let (Some(video), Some((scaler, rgba, yuv))) = (video.as_mut(), frames.as_mut()) {
+        if let (Some(video), Some((scaler, rgba, yuv, label))) = (video.as_mut(), frames.as_mut()) {
             // A fresh frame each time: some encoders (GIF) keep a reference to the last frame sent and
             // diff against it, so refilling the same buffer would make every frame look unchanged.
             *yuv = frame::Video::new(yuv.format(), w, h);
+            if let Some(label) = *label {
+                // ProRes takes its label from the frames, not from the encoder's settings.
+                yuv.set_color_space(label.space);
+                yuv.set_color_primaries(ffmpeg_next::color::Primaries::BT709);
+                yuv.set_color_transfer_characteristic(ffmpeg_next::color::TransferCharacteristic::BT709);
+            }
             let layers = plan(project, seq, f);
             let (mut pixels, errors) = if s.alpha {
                 comp.render_clear(&layers, &mut pool, w, h)

@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-26">
+      <description><p>VFX Studio: compositions, nodes, shader effects, motion tracking, 3D layers, particles and rigging. Colours are read and written correctly.</p></description>
+    </release>
     <release version="0.3.0" date="2026-12-24">
       <description><p>Tells you when a new version is out, and updates itself.</p></description>
     </release>

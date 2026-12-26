@@ -6118,7 +6118,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "yarumi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "directories",
@@ -6145,7 +6145,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-audio"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cpal",
  "rtrb",
@@ -6158,7 +6158,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-compositor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ab_glyph",
  "fontdb",
@@ -6175,7 +6175,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6185,7 +6185,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-export"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ffmpeg-next",
  "thiserror 2.0.21",
@@ -6201,7 +6201,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-gpu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pollster 0.4.0",
  "wgpu",
@@ -6209,7 +6209,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-installer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embed-resource",
  "flate2",
@@ -6221,7 +6221,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-media"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ffmpeg-next",
  "serde",
@@ -6233,7 +6233,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-project"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6245,7 +6245,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-timeline"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6257,11 +6257,11 @@ dependencies = [
 
 [[package]]
 name = "yarumi-track"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "yarumi-transcribe"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "whisper-rs",
  "yarumi-media",
@@ -6270,7 +6270,7 @@ dependencies = [
 
 [[package]]
 name = "yarumi-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "slint",
  "slint-build",

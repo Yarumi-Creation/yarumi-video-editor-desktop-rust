@@ -28,6 +28,9 @@ impl std::fmt::Debug for VideoFrame {
     }
 }
 
+/// Format, size, size wanted and colours of what a scaler was made for.
+type Conversion = (Pixel, u32, u32, u32, u32, crate::Yuv);
+
 struct Decoded {
     pts: i64,
     frame: frame::Video,
@@ -48,7 +51,7 @@ pub struct VideoDecoder {
     next: Option<Decoded>,
     eof_sent: bool,
     exhausted: bool,
-    scaler: Option<(Pixel, u32, u32, u32, u32, scaling::Context)>,
+    scaler: Option<(Conversion, scaling::Context)>,
     /// Hardware API and its surface format, when one was attached.
     hw: Option<(&'static str, ffmpeg_next::ffi::AVPixelFormat)>,
     /// The last frame returned came from hardware.
@@ -280,16 +283,20 @@ impl VideoDecoder {
         let to = if self.light { Pixel::GBRAPF32LE } else { Pixel::RGBA };
         // Nothing to convert; for float pictures FFmpeg 8.0 would then copy only the left half.
         let as_is = fmt == to && (w, h) == (ow, oh);
-        let fresh = !matches!(&self.scaler, Some((f, iw, ih, sw, sh, _)) if *f == fmt && *iw == w && *ih == h && *sw == ow && *sh == oh);
-        if fresh && !as_is {
-            let ctx = scaling::Context::get(fmt, w, h, to, ow, oh, scaling::Flags::BILINEAR).map_err(ff(&self.path))?;
-            self.scaler = Some((fmt, w, h, ow, oh, ctx));
+        // From the decoded frame: the copy of a hardware frame does not carry it.
+        let yuv = crate::Yuv::of(&pick.frame);
+        let key = (fmt, w, h, ow, oh, yuv);
+        if !as_is && self.scaler.as_ref().is_none_or(|(k, _)| *k != key) {
+            let mut ctx =
+                scaling::Context::get(fmt, w, h, to, ow, oh, scaling::Flags::BILINEAR).map_err(ff(&self.path))?;
+            crate::set_yuv(&mut ctx, yuv);
+            self.scaler = Some((key, ctx));
         }
         let mut scaled = frame::Video::empty();
         let out = if as_is {
             src
         } else {
-            let scaler = &mut self.scaler.as_mut().expect("created above").5;
+            let scaler = &mut self.scaler.as_mut().expect("created above").1;
             scaler.run(src, &mut scaled).map_err(ff(&self.path))?;
             &scaled
         };

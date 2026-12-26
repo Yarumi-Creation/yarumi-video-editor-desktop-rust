@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-26
+
+- Fixed: colours of imported videos. Yarumi ignored whether a file uses the full range of values and which colour matrix
+  it has, so full-range videos had too much contrast and HD videos slightly shifted colours. Projects may look a little
+  different, and right, in this version.
+- Fixed: exported H.264 used the full range of values and no file said which matrix it has, which some players show
+  wrongly. Videos are now BT.709 with the usual range, and labelled. TIFF pictures are lossless RGB.
 - VFX Studio workspace, first part: compositions with their own size, length and background, made new or from
   selected clips, and usable as clips in any sequence with the same frame rate.
 - Layers: solids, text, shapes, null objects, adjustments and bin items, with order, solo, lock, labels, trimming
@@ -28,11 +35,11 @@
   posterize, CRT screen, digital glitch, plasma, directional blur, zoom and spin blur, lens blur, wave, VHS tape and
   old film. They work on footage, solids and adjustment layers. The VFX Studio
   has an editor for their code (WGSL) with colours, mistakes by line and a live picture, and saves your own effects.
+  Shader effects need a GPU; without one they are left out and reported.
 - Three more shader effects: lens flare, heat distortion and pixel sorting.
 - Effect settings take keyframes: ◇ beside each setting in Effects adds one at the playhead, ◀ and ▶ go between them.
   The effects of the selected clip now stand at the top of that panel.
 - Fixed: "Paste attributes" moved the puppet poses of the clip that was pasted onto.
-  Shader effects need a GPU; without one they are left out and reported.
 - Motion tracking in the VFX Studio: one, two or four points, or a flat region in perspective, followed through a video
   layer forwards, backwards or both, with the match shown for every frame. It stops and says so where something is
   lost; you move it by hand there and track on. A track can move a layer or a new null object, move a mask, pin a

@@ -333,3 +333,41 @@ fn numbered_pictures_are_a_video() {
     let gap = d.join("s.[007-018@24].png");
     assert!(probe(&gap).is_err() && !yarumi_media::present(&gap));
 }
+
+/// Range and matrix come from the file, with and without the graphics card's decoder.
+#[test]
+fn colours_follow_the_files_labels() {
+    for (label, matrix, range) in [
+        ("bt709", "bt709", "pc"),
+        ("bt709", "bt709", "tv"),
+        ("smpte170m", "bt601", "pc"),
+    ] {
+        let p = dir().join(format!("label-{label}-{range}.mp4"));
+        let ok = ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=0x1EA046:s=640x360:r=25:d=0.4,format=rgb24",
+            "-vf",
+            &format!("scale=out_color_matrix={matrix}:out_range={range},format=yuv420p"),
+            "-c:v",
+            "libx264",
+            "-color_range",
+            range,
+            "-colorspace",
+            label,
+            &p.to_string_lossy(),
+        ]);
+        if !ok {
+            return eprintln!("SKIPPED: ffmpeg CLI not available");
+        }
+        for mut d in [
+            VideoDecoder::open(&p).unwrap(),
+            VideoDecoder::open_software(&p).unwrap(),
+        ] {
+            let px = d.frame_at(Rational::ZERO, 640, 360).unwrap().rgba;
+            let near = px[..3].iter().zip([30u8, 160, 70]).all(|(a, b)| a.abs_diff(b) <= 5);
+            assert!(near, "{label} {range} through {:?}: {:?}", d.hardware(), &px[..3]);
+        }
+    }
+}

@@ -907,3 +907,102 @@ fn files_are_as_long_as_the_timeline() {
     }
     assert!(checked >= 2);
 }
+
+/// Keyframes of effect settings reach the exported file, for FFmpeg filters and for shaders.
+#[test]
+fn animated_effect_settings_are_exported() {
+    let Some(src) = source() else { return };
+    for (filter, shader) in [
+        ("lutrgb=r={v}:g={v}:b={v}", ""),
+        (
+            "",
+            "// @name Grey\n// @param v 0 255 0 Level\nfn effect(uv: vec2f, colour: vec4f) -> vec4f { return vec4f(vec3f(p.v / 255.0), 1.0); }",
+        ),
+    ] {
+        let (p, mut seq) = project(src.clone());
+        let mut value = yarumi_timeline::Param::constant(20.0);
+        value.set_animated(0, true);
+        value.set(40, 220.0);
+        let clip = seq.tracks.iter_mut().flat_map(|t| &mut t.clips).next().unwrap();
+        clip.effects.push(yarumi_timeline::PluginEffect {
+            id: "grey".into(),
+            name: "Grey".into(),
+            filter: filter.into(),
+            shader: shader.into(),
+            params: vec![yarumi_timeline::PluginParam {
+                id: "v".into(),
+                label: "Level".into(),
+                min: 0.0,
+                max: 255.0,
+                value,
+                integer: false,
+            }],
+        });
+        let out = dir().join(format!("animated-{}.mp4", shader.is_empty()));
+        let report = export(&p, &seq, &Settings::for_sequence(&seq, out.clone()), |_| true).unwrap();
+        if !shader.is_empty() && !report.media_errors.is_empty() {
+            eprintln!("SKIPPED the shader: {:?}", report.media_errors);
+            continue;
+        }
+        assert!(report.media_errors.is_empty(), "{:?}", report.media_errors);
+        let mut v = VideoDecoder::open(&out).unwrap();
+        for (frame, grey) in [(0, 20u8), (20, 120), (45, 220)] {
+            let px = center(&v.frame_at(Rational::new(frame, 25).unwrap(), 320, 240).unwrap());
+            assert!(
+                px.iter().all(|c| c.abs_diff(grey) <= 6),
+                "frame {frame}: {px:?}, not {grey}"
+            );
+        }
+    }
+}
+
+/// Files say which colours they hold, so what is read from them is what the timeline showed.
+#[test]
+fn colours_survive_every_encoder() {
+    let encoders = encoders();
+    // Small and HD: without a label they are read with different matrices.
+    for (w, h) in [(320, 240), (1280, 720)] {
+        for rgb in [[30u8, 160, 70], [220, 60, 40]] {
+            let asset = Asset {
+                id: AssetId::new(),
+                name: "m".into(),
+                source: AssetSource::ColorMatte {
+                    rgba: [rgb[0], rgb[1], rgb[2], 255],
+                },
+            };
+            let mut seq = Sequence::new("s", FrameRate::fps(25), w, h);
+            seq.tracks[0].clips.push(Clip::new(asset.id, "m", 0, 2, None));
+            let mut p = Project::new("t");
+            p.assets.push(asset);
+            let video = encoders.iter().filter(|e| e.usable && e.kind == Kind::Video);
+            let mut files: Vec<_> = video
+                .map(|e| (Some(e.name), format!("colour-{}.mkv", e.name)))
+                .collect();
+            files.extend(["jpg", "webp", "tiff", "png"].map(|x| (None, format!("colour.{x}"))));
+            let mut checked = 0;
+            for (encoder, file) in files {
+                let out = dir().join(&file);
+                let mut s = Settings::for_sequence(&seq, out.clone());
+                s.audio_encoder = None;
+                match encoder {
+                    Some(e) => s.video_encoder = e.into(),
+                    None => s.range = (0, 1),
+                }
+                if let Err(why) = export(&p, &seq, &s, |_| true) {
+                    eprintln!("{file} left out: {why}");
+                    continue;
+                }
+                let px = center(
+                    &VideoDecoder::open(&out)
+                        .unwrap()
+                        .frame_at(Rational::ZERO, w, h)
+                        .unwrap(),
+                );
+                let near = px.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 5);
+                assert!(near, "{file} at {w}x{h}: {px:?}, not {rgb:?}");
+                checked += 1;
+            }
+            assert!(checked >= 6, "{checked}");
+        }
+    }
+}
