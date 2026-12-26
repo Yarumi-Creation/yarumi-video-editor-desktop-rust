@@ -25,7 +25,8 @@
   while its beginning and end keep their speed. Any composition can become a template: choose under "Controls" in the
   VFX Studio what clips may change, and save it with its media in your template folder.
 - Shader effects: glow, light rays, turbulent displacement, ripple, swirl, lens distortion, kaleidoscope, halftone,
-  posterize, CRT screen, digital glitch and plasma. They work on footage, solids and adjustment layers. The VFX Studio
+  posterize, CRT screen, digital glitch, plasma, directional blur, zoom and spin blur, lens blur, wave, VHS tape and
+  old film. They work on footage, solids and adjustment layers. The VFX Studio
   has an editor for their code (WGSL) with colours, mistakes by line and a live picture, and saves your own effects.
   Shader effects need a GPU; without one they are left out and reported.
 - Motion tracking in the VFX Studio: one, two or four points, or a flat region in perspective, followed through a video
@@ -55,6 +56,7 @@
   alike, and Displace shows earlier moments where another layer is dark.
 - Optical flow for slow and ramped clips: new frames in between that follow what moves, instead of fading. Across a cut it
   shows one shot or the other.
+- "+ Effect" in the node editor adds an effect node after the selected one.
 - Transparent export: ProRes 4444, FFV1, VP9 (WebM) and PNG, TIFF or WebP pictures keep the places no clip covers
   transparent.
 - Exporting a timeline to OpenTimelineIO or EDL now says what the format cannot hold.

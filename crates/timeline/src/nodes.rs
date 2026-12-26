@@ -143,6 +143,28 @@ impl NodeGraph {
         Ok(())
     }
 
+    /// Puts `new` right after `after`, or before the output: it takes that picture, and what used it takes `new`.
+    pub fn insert(&mut self, new: u32, after: Option<u32>) -> Result<(), EditError> {
+        let out = self.output().map(|n| n.id);
+        let after = after.filter(|a| Some(*a) != out && *a != new && self.node(*a).is_some());
+        let from = after.or(self.output().and_then(|n| n.inputs[0]));
+        for n in self.nodes.iter_mut().filter(|n| n.id != new) {
+            // A loose end after nothing goes to the output alone.
+            let takes = |i: Option<u32>| if from.is_some() { i == from } else { Some(n.id) == out };
+            for i in n.inputs.iter_mut().take(n.kind.inputs().len()) {
+                if takes(*i) {
+                    *i = Some(new);
+                }
+            }
+        }
+        let place = from.or(out).and_then(|f| self.node(f)).map(|n| n.at);
+        self.link(from, new, 0)?;
+        if let Some([x, y]) = place {
+            self.node_mut(new)?.at = [x + STEP[0] / 2.0, y + STEP[1]];
+        }
+        Ok(())
+    }
+
     /// Removes a merge or matte node; what used it takes its first input instead. Other nodes stand for the
     /// composition itself, so they stay.
     pub fn remove(&mut self, id: u32) -> Result<(), EditError> {
@@ -303,6 +325,32 @@ mod tests {
         g.remove(m).unwrap();
         assert_eq!(g.node(2).unwrap().inputs[0], Some(1));
         assert!(g.remove(0).is_err() && g.remove(1).is_err() && g.remove(2).is_err());
+        assert_eq!(g.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_node_is_put_into_the_chain() {
+        let (s, mut g) = graph(3);
+        let t = |i: usize| NodeKind::Layer(s.tracks[i].id);
+        // Background, three layers in a row, output.
+        let (a, b, out) = (1, 2, 4);
+        let new = g.add(t(0), [0.0; 2]);
+        g.insert(new, Some(a)).unwrap();
+        assert_eq!(g.node(new).unwrap().inputs[0], Some(a));
+        assert_eq!(g.node(b).unwrap().inputs[0], Some(new));
+        // After the output, or after nothing, means before the output.
+        for after in [Some(out), None] {
+            let last = g.output().unwrap().inputs[0];
+            let new = g.add(t(0), [0.0; 2]);
+            g.insert(new, after).unwrap();
+            assert_eq!(g.output().unwrap().inputs[0], Some(new));
+            assert_eq!(g.node(new).unwrap().inputs[0], last);
+        }
+        g.link(None, out, 0).unwrap();
+        let new = g.add(t(0), [0.0; 2]);
+        g.insert(new, None).unwrap();
+        assert_eq!(g.output().unwrap().inputs[0], Some(new));
+        assert_eq!(g.node(0).unwrap().inputs, [None; 2]);
         assert_eq!(g.check(), Ok(()));
     }
 

@@ -660,7 +660,7 @@ fn shipped_shaders_work() {
         assert!(change > 1.0, "{path:?} changes the picture by {change}");
         n += 1;
     }
-    assert_eq!(n, 12);
+    assert_eq!(n, 18);
 }
 
 /// Preview, multicam grid and export each have a GPU device of their own, and none may lose a picture.

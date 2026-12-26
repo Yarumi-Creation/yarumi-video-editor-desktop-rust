@@ -54,7 +54,7 @@ const BUILT_IN: [(&str, &str); 4] = [
     ),
 ];
 
-const SHADERS: [(&str, &str); 12] = [
+const SHADERS: [(&str, &str); 18] = [
     ("glow", include_str!("../../../assets/shaders/glow.wgsl")),
     ("light-rays", include_str!("../../../assets/shaders/light-rays.wgsl")),
     (
@@ -73,6 +73,15 @@ const SHADERS: [(&str, &str); 12] = [
     ("crt", include_str!("../../../assets/shaders/crt.wgsl")),
     ("glitch", include_str!("../../../assets/shaders/glitch.wgsl")),
     ("plasma", include_str!("../../../assets/shaders/plasma.wgsl")),
+    (
+        "directional-blur",
+        include_str!("../../../assets/shaders/directional-blur.wgsl"),
+    ),
+    ("zoom-blur", include_str!("../../../assets/shaders/zoom-blur.wgsl")),
+    ("lens-blur", include_str!("../../../assets/shaders/lens-blur.wgsl")),
+    ("wave", include_str!("../../../assets/shaders/wave.wgsl")),
+    ("vhs", include_str!("../../../assets/shaders/vhs.wgsl")),
+    ("old-film", include_str!("../../../assets/shaders/old-film.wgsl")),
 ];
 
 /// The user's plugin folder (may not exist yet).

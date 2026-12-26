@@ -192,6 +192,33 @@ impl App {
                     self.select_node(id);
                 }
             }
+            // An adjustment layer changes what its node is given, so it is the effect node.
+            // shortcut: two undo steps, the layer and its connection; one command for both if that annoys.
+            "effect" => {
+                if !self.seq().graph.as_ref().is_some_and(|g| g.on) {
+                    return self.status("Press \"Use nodes\" first", true);
+                }
+                let (after, layers) = (self.node, self.seq().tracks.len());
+                self.add_generated(AssetSource::Adjustment {}, "Effect", |_| {});
+                let clip = self.selection.iter().next().copied();
+                let track = clip.and_then(|c| self.seq().find_clip(c)).map(|(t, _)| t);
+                let Some(track) = track.filter(|_| self.seq().tracks.len() > layers) else {
+                    return;
+                };
+                let kind = NodeKind::Layer(self.seq().tracks[track].id);
+                let mut id = None;
+                self.edit_graph(|g| {
+                    id = g.nodes.iter().find(|n| n.kind == kind).map(|n| n.id);
+                    id.map_or(Ok(()), |new| g.insert(new, after))
+                });
+                if let Some(id) = id {
+                    self.select_node(id);
+                    self.status(
+                        "Effect node added: give it shader effects, colour, blur or a mask like any layer",
+                        false,
+                    );
+                }
+            }
             "arrange" => self.edit_graph(|g| {
                 g.arrange();
                 Ok(())
