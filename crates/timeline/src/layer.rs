@@ -125,10 +125,10 @@ impl Placement {
 
 const TRANSFORM: [Prop; 4] = [Prop::PosX, Prop::PosY, Prop::Scale, Prop::Rotation];
 
-impl Clip {
+impl Sequence {
     /// The clip's own placement at `frame`: it turns and scales around its anchor, which sits at its position.
-    fn own_placement(&self, frame: i64) -> Placement {
-        let p = |prop| self.param(prop, frame);
+    fn own_placement(&self, clip: &Clip, frame: i64) -> Placement {
+        let p = |prop| self.param(clip, prop, frame);
         let (scale, rotation) = (p(Prop::Scale) / 100.0, p(Prop::Rotation));
         let (ax, ay) = turn(p(Prop::AnchorX) * scale, p(Prop::AnchorY) * scale, rotation);
         Placement {
@@ -138,10 +138,12 @@ impl Clip {
             rotation,
         }
     }
+}
 
-    /// Whether position, scale or rotation has keyframes.
+impl Clip {
+    /// Whether position, scale or rotation has keyframes or a formula.
     pub fn moves(&self) -> bool {
-        TRANSFORM.iter().any(|p| self.params.get(*p).animated())
+        TRANSFORM.iter().any(|p| !self.params.get(*p).is_still())
     }
 }
 
@@ -164,12 +166,12 @@ impl Sequence {
 
     /// Placement of `clip` at `frame` with every parent applied.
     pub fn placement(&self, clip: &Clip, frame: i64) -> Placement {
-        let mut out = clip.own_placement(frame);
+        let mut out = self.own_placement(clip, frame);
         let mut at = clip;
         // Commands refuse parent loops; the bound keeps a damaged project file from hanging here.
         for _ in 0..self.tracks.iter().map(|t| t.clips.len()).sum() {
             let Some(p) = self.parent_of(at) else { break };
-            out = out.within(p.own_placement(frame));
+            out = out.within(self.own_placement(p, frame));
             at = p;
         }
         out

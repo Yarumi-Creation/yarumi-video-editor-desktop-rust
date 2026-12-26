@@ -42,11 +42,16 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Limits: a node used twice is drawn twice (graphs that would exceed 512 node visits are refused); a new layer has
   to be connected by hand; no node groups, comments, copy and paste, multi-selection, search or thumbnails yet.
 
+## Phase 3: procedural animation and graphics — in progress
+
+- Formulas for every clip parameter except the speed ramp (`timeline/src/expr.rs`). `Sequence::param` applies them, so
+  preview, export and the mixer agree; `Clip::param` is the plain value that the Inspector edits.
+
 ## Next
 
 | Phase | Content |
 |---|---|
-| 3 | Expressions, shape and gradient generators, templates, custom WGSL effects |
+| 3 | Expressions *(done)*, shape and gradient generators, templates, custom WGSL effects |
 | 4 | Point tracking, stabilization, animated roto masks, better keying |
 | 5 | 3D layers, cameras, lights, particles |
 | 6 | Rigging, deformation, time effects, audio-driven parameters, Manim as layers |

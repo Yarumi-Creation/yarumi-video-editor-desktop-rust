@@ -111,7 +111,17 @@ fn plan_at(project: &Project, seq: &Sequence, rate: u32, depth: u32) -> Vec<Segm
             if let Some(AssetSource::Sequence { id }) = project.asset(c.asset).map(|a| &a.source) {
                 if let Some(inner) = project.sequence(*id).filter(|_| depth < MAX_NEST_DEPTH) {
                     let window = (s(c.start), s(c.end()));
-                    let segs = nested(project, inner, rate, depth, t, c, s(c.start) - s(c.source_in), window);
+                    let volume = seq.param(c, Prop::Volume, c.start);
+                    let segs = nested(
+                        project,
+                        inner,
+                        rate,
+                        depth,
+                        t,
+                        volume,
+                        s(c.start) - s(c.source_in),
+                        window,
+                    );
                     out.extend(segs.into_iter().map(|seg| Segment { bus, send, ..seg }));
                 }
                 continue;
@@ -133,7 +143,7 @@ fn plan_at(project: &Project, seq: &Sequence, rate: u32, depth: u32) -> Vec<Segm
             let progress = |f: i64, (s, len): (i64, i64)| ((f - s) as f64 / len as f64).clamp(0.0, 1.0);
             let fader = db_to_gain(t.volume);
             let gain = |f: i64| {
-                let mut g = db_to_gain(c.param(Prop::Volume, f)) * fader;
+                let mut g = db_to_gain(seq.param(c, Prop::Volume, f)) * fader;
                 if let Some(w) = fade_in {
                     g *= if dip_in {
                         1.0 - dip_strength(w, c.start, f as f64)
@@ -150,7 +160,7 @@ fn plan_at(project: &Project, seq: &Sequence, rate: u32, depth: u32) -> Vec<Segm
                 }
                 g
             };
-            let shaped = c.params.volume.animated() || fade_in.is_some() || fade_out.is_some();
+            let shaped = !c.params.volume.is_still() || fade_in.is_some() || fade_out.is_some();
             let seg = Segment {
                 path: path.clone(),
                 start: s(first),
@@ -162,7 +172,7 @@ fn plan_at(project: &Project, seq: &Sequence, rate: u32, depth: u32) -> Vec<Segm
                     (s(c.source_frame(first)) as f64 * c.speed).round() as i64
                 },
                 speed: if c.reversed { -c.speed } else { c.speed },
-                gain: db_to_gain(c.param(Prop::Volume, c.start)) * fader,
+                gain: db_to_gain(seq.param(c, Prop::Volume, c.start)) * fader,
                 balance: [(1.0 - t.pan).min(1.0) as f32, (1.0 + t.pan).min(1.0) as f32],
                 track: t.id,
                 eq: t.eq.map(|g| g as f32),
@@ -248,11 +258,11 @@ fn nested(
     rate: u32,
     depth: u32,
     t: &yarumi_timeline::Track,
-    c: &yarumi_timeline::Clip,
+    volume: f64,
     shift: i64,
     (lo, hi): (i64, i64),
 ) -> Vec<Segment> {
-    let g = db_to_gain(c.param(Prop::Volume, c.start)) * db_to_gain(t.volume);
+    let g = db_to_gain(volume) * db_to_gain(t.volume);
     let bal = [(1.0 - t.pan).min(1.0) as f32, (1.0 + t.pan).min(1.0) as f32];
     plan_at(project, inner, rate, depth + 1)
         .into_iter()

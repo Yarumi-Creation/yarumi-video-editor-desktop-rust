@@ -7,6 +7,7 @@ mod anim;
 mod ass;
 mod command;
 mod edit;
+pub mod expr;
 mod layer;
 mod model;
 mod nodes;

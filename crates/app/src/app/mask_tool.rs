@@ -180,7 +180,7 @@ impl App {
             base,
             w,
             h,
-            mask: c.mask_at(c.source_frame(frame)),
+            mask: seq.mask_at(c, frame),
         })
     }
 

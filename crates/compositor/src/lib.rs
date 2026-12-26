@@ -534,7 +534,7 @@ pub fn clip_xform(seq: &Sequence, c: &yarumi_timeline::Clip, frame: i64) -> Xfor
         y: p.y as f32 / seq.height.max(1) as f32,
         scale: p.scale as f32,
         rotation: p.rotation as f32,
-        opacity: (c.param(Prop::Opacity, frame) as f32 / 100.0).clamp(0.0, 1.0),
+        opacity: (seq.param(c, Prop::Opacity, frame) as f32 / 100.0).clamp(0.0, 1.0),
     }
 }
 
@@ -548,7 +548,7 @@ fn clip_layer(
     depth: u32,
 ) -> Option<Layer> {
     let source = match project.asset(c.asset).map(|a| &a.source) {
-        Some(AssetSource::ColorMatte { rgba }) => Source::Matte(clip_grade(c, frame).apply(*rgba)),
+        Some(AssetSource::ColorMatte { rgba }) => Source::Matte(clip_grade(seq, c, frame).apply(*rgba)),
         Some(AssetSource::Media { path, info }) if info.video.is_some() => {
             let mf = c.media_frame(frame);
             let fps = info.video.as_ref().and_then(|v| v.frame_rate).map(|r| r.to_f64());
@@ -590,8 +590,8 @@ fn clip_layer(
     dressed(seq, frame, c, fade, source)
 }
 
-fn clip_grade(c: &yarumi_timeline::Clip, frame: i64) -> Grade {
-    let p = |prop| c.param(prop, frame) as f32 / 100.0;
+fn clip_grade(seq: &Sequence, c: &yarumi_timeline::Clip, frame: i64) -> Grade {
+    let p = |prop| seq.param(c, prop, frame) as f32 / 100.0;
     Grade {
         brightness: p(Prop::Brightness),
         contrast: p(Prop::Contrast),
@@ -601,7 +601,7 @@ fn clip_grade(c: &yarumi_timeline::Clip, frame: i64) -> Grade {
 
 /// `source` with the transform and effects of clip `c`; `None` when that draws nothing.
 fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, source: Source) -> Option<Layer> {
-    let p = |prop| c.param(prop, frame) as f32;
+    let p = |prop| seq.param(c, prop, frame) as f32;
     let mut xform = clip_xform(seq, c, frame);
     xform.opacity *= fade as f32;
     let adjustment = source == Source::Adjustment;
@@ -615,7 +615,7 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
         xform
     };
     let grade = if source.has_pixels() {
-        clip_grade(c, frame)
+        clip_grade(seq, c, frame)
     } else {
         Grade::IDENTITY
     };
@@ -651,7 +651,7 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
         wheels,
         curves,
         wipe: None,
-        mask: c.mask_at(c.source_frame(frame)),
+        mask: seq.mask_at(c, frame),
         filters,
         blend: if adjustment { BlendMode::Normal } else { c.blend_mode },
     })

@@ -929,7 +929,7 @@ impl App {
                     text: c.text.clone(),
                 },
                 style: c.style.clone(),
-                scale: c.param(yarumi_timeline::Prop::Scale, c.start),
+                scale: seq.param(c, yarumi_timeline::Prop::Scale, c.start),
             })
             .collect();
         cues.sort_by_key(|l| l.cue.start_ms);

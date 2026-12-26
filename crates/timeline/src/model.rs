@@ -673,7 +673,7 @@ pub struct Mask {
     pub invert: bool,
 }
 
-fn mask_field(m: &mut Mask, prop: Prop) -> Option<&mut f32> {
+pub(crate) fn mask_field(m: &mut Mask, prop: Prop) -> Option<&mut f32> {
     match prop {
         Prop::MaskX => Some(&mut m.x),
         Prop::MaskY => Some(&mut m.y),

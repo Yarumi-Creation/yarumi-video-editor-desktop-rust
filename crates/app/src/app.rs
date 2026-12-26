@@ -20,6 +20,7 @@ mod color;
 mod drag;
 mod effects;
 mod export;
+mod formula;
 mod graph;
 mod keymap;
 mod layout;
@@ -192,6 +193,8 @@ pub struct App {
     transcribing: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, i32)>,
     /// Parameter shown in the Inspector's keyframe graph.
     graph: Option<yarumi_timeline::Prop>,
+    /// Parameter whose formula is shown, with a text that could not be applied and its clip.
+    formula: Option<(yarumi_timeline::Prop, Option<(ClipId, String)>)>,
     /// Pen tool: the key pressed on (clip, property, sequence frame), moved or removed on release.
     pen_grab: Option<(ClipId, Prop, i64)>,
     /// Curve editor drag in progress: the live points of the edited curve and the grabbed index.
@@ -416,6 +419,7 @@ impl App {
             mask_drag: None,
             transcribing: None,
             graph: None,
+            formula: None,
             pen_grab: None,
             curve_drag: None,
             shown_workspace: -1,
@@ -2363,6 +2367,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     params::wire(ui, app);
     quality::wire(ui, app);
     graph::wire(ui, app);
+    formula::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));

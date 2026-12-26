@@ -12,6 +12,9 @@
 - Node graphs for compositions: every layer is a node, joined by merge and matte nodes in a node editor with zoom,
   automatic layout and a view of any node's picture. Null objects pass their transform and effects on to whatever
   is connected to them. Preview and export draw the graph with the same code as layers.
+- Formulas for clip parameters (the "=" beside each one): wiggle, swing, loops, springs, bounces, smoothing, and
+  references to other parameters and layers, with a reference and ready-made formulas in the VFX Studio. They cannot
+  reach files, programs or the network.
 - Nested sequences and track mattes are drawn on the GPU, about 7 to 8 times faster than before at 1080p.
 - Projects are saved in format 3. Earlier projects open as before; earlier versions of Yarumi cannot open new ones.
 - Yarumi's own code is now under the MIT licence. The packages as a whole are under GPL-3.0 because of FFmpeg.

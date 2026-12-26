@@ -196,6 +196,12 @@ pub enum EditCommand {
         frame: i64,
         interp: Interp,
     },
+    /// Gives a parameter a formula, or removes it (see `crate::expr`).
+    SetExpr {
+        clip: ClipId,
+        prop: Prop,
+        expr: Option<String>,
+    },
     /// Moves a keyframe from sequence frame `from` to `to` (clamped to the clip).
     MoveKey {
         clip: ClipId,
@@ -321,6 +327,8 @@ impl EditCommand {
             AddLayers { .. } => "Add Layer",
             SetComposition { .. } => "Composition Settings",
             SetGraph { .. } => "Node Graph",
+            SetExpr { expr: None, .. } => "Remove Formula",
+            SetExpr { .. } => "Formula",
             SetParent { .. } => "Parent Layer",
             SetMatte { matte: None, .. } => "Remove Matte",
             SetMatte { .. } => "Track Matte",
@@ -480,6 +488,19 @@ impl EditCommand {
                     Some(_) => return Err(EditError::NoOp),
                     None => return Err(EditError::Invalid("this sequence is not a composition".into())),
                 }
+            }
+            SetExpr { clip, prop, expr } => {
+                if let Some(text) = expr {
+                    crate::expr::check(text).map_err(EditError::Invalid)?;
+                    if *prop == Prop::Ramp {
+                        return Err(EditError::Invalid("a speed ramp cannot have a formula".into()));
+                    }
+                }
+                let p = clip_mut(seq, *clip)?.params.get_mut(*prop);
+                if p.expr == *expr {
+                    return Err(EditError::NoOp);
+                }
+                p.expr = expr.clone();
             }
             SetGraph { graph } => {
                 if seq.comp.is_none() {

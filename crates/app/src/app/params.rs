@@ -225,6 +225,7 @@ impl App {
                     step,
                     decimals,
                     animated: c.params.get(p).animated(),
+                    formula: c.params.get(p).expr.is_some(),
                     has_key: keys.contains(&f),
                     has_prev: keys.iter().any(|k| *k < f),
                     has_next: keys.iter().any(|k| *k > f),
@@ -282,9 +283,10 @@ impl App {
             _ => g.set_rows(ModelRc::from(Rc::new(VecModel::from(rows)))),
         }
         self.refresh_graph(ui);
+        self.refresh_formula(ui);
     }
 
-    fn row(&self, i: i32) -> Option<(ClipId, Prop)> {
+    pub(super) fn row(&self, i: i32) -> Option<(ClipId, Prop)> {
         self.param_rows().get(usize::try_from(i).ok()?).copied()
     }
 

@@ -70,6 +70,9 @@ pub struct Param {
     pub value: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<Key>,
+    /// Formula applied to that value (see `crate::expr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expr: Option<String>,
 }
 
 impl Param {
@@ -77,16 +80,17 @@ impl Param {
         Self {
             value,
             keys: Vec::new(),
+            expr: None,
         }
     }
 
-    /// Not keyframed (the constant itself is kept elsewhere, as for mask parameters).
+    /// Neither keyframed nor computed (the constant itself is kept elsewhere, as for mask parameters).
     pub fn is_still(&self) -> bool {
-        self.keys.is_empty()
+        self.keys.is_empty() && self.expr.is_none()
     }
 
     fn is_zero(&self) -> bool {
-        self.keys.is_empty() && self.value == 0.0
+        self.is_still() && self.value == 0.0
     }
 
     /// The speed ramp at its default: no keys and 100 %.
@@ -98,7 +102,7 @@ impl Param {
         !self.keys.is_empty()
     }
 
-    /// Value at source frame `f`.
+    /// Value at source frame `f`, without the formula.
     pub fn at(&self, f: i64) -> f64 {
         let k = &self.keys;
         let Some(first) = k.first() else { return self.value };

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { TextButton, PanelHeader, Panel, Chip } from "widgets.slint";
+import { TextButton, PanelHeader, Panel, Chip, Field } from "widgets.slint";
 import { ParamsPanel } from "params.slint";
 
 // Motion Graphics workspace (title styling); driven from Rust (crates/app/src/app/motion.rs).
@@ -35,51 +35,6 @@ export global MotionUi {
     in property <bool> can-animate;
     in property <[string]> presets;
     callback apply-preset(int);
-}
-
-// Single-line field that shows `value` and reports the typed text on Enter.
-export component Field inherits Rectangle {
-    in property <string> value;
-    in property <string> label;
-    callback accepted(string);
-    callback done;
-    height: 24px;
-    border-radius: 2px;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.accent : Theme.border;
-    background: Theme.panel-alt;
-    clip: true;
-    Text {
-        x: 5px;
-        width: parent.width - 10px;
-        visible: !input.has-focus;
-        text: root.value;
-        color: Theme.text;
-        font-size: Theme.fs;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    input := TextInput {
-        x: 5px;
-        width: parent.width - 10px;
-        height: parent.height;
-        color: self.has-focus ? Theme.text : transparent;
-        font-size: Theme.fs;
-        vertical-alignment: center;
-        single-line: true;
-        accessible-label: root.label;
-        changed has-focus => {
-            if self.has-focus {
-                self.text = root.value;
-                self.select-all();
-            }
-        }
-        accepted => { root.accepted(self.text); root.done(); }
-        key-pressed(e) => {
-            if e.text == Key.Escape { root.done(); return accept; }
-            reject
-        }
-    }
 }
 
 component Heading inherits Text {

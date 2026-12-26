@@ -187,3 +187,48 @@ export component Chip inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
     fs := KeyActivation { activated => { root.clicked(); } }
 }
+
+// Single-line field that shows `value` and reports the typed text on Enter.
+export component Field inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    callback accepted(string);
+    callback done;
+    height: 24px;
+    border-radius: 2px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    background: Theme.panel-alt;
+    clip: true;
+    Text {
+        x: 5px;
+        width: parent.width - 10px;
+        visible: !input.has-focus;
+        text: root.value;
+        color: Theme.text;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    input := TextInput {
+        x: 5px;
+        width: parent.width - 10px;
+        height: parent.height;
+        color: self.has-focus ? Theme.text : transparent;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+        single-line: true;
+        accessible-label: root.label;
+        changed has-focus => {
+            if self.has-focus {
+                self.text = root.value;
+                self.select-all();
+            }
+        }
+        accepted => { root.accepted(self.text); root.done(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.done(); return accept; }
+            reject
+        }
+    }
+}

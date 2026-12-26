@@ -332,6 +332,7 @@ mod tests {
         let mut p = Param {
             value: 0.0,
             keys: Vec::new(),
+            expr: None,
         };
         for (f, v) in [(10, 0.0), (20, 50.0), (30, 100.0)] {
             p.keys.push(Key {

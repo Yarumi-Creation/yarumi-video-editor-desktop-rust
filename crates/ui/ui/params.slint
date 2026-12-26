@@ -1,5 +1,5 @@
 import { Theme, Hint } from "theme.slint";
-import { Chip, TextButton } from "widgets.slint";
+import { Chip, TextButton, Field } from "widgets.slint";
 
 export struct ParamRow {
     label: string,
@@ -15,6 +15,8 @@ export struct ParamRow {
     has-next: bool,
     // False for plain values (no stopwatch or keyframe buttons).
     keyable: bool,
+    // Computed by a formula from the value shown.
+    formula: bool,
 }
 
 // A key on the keyframe graph: position as fractions of the graph (y 0 at the top), and the easing
@@ -80,6 +82,17 @@ export global ParamsUi {
     callback graph-ease(int);
     // Moves the playhead to this fraction of the graph.
     callback graph-scrub(float);
+    // Formula of one row (-1 = closed), what it gives at the playhead or what is wrong with it.
+    in property <int> formula-row: -1;
+    in property <string> formula-title;
+    in property <string> formula-text;
+    in property <string> formula-result;
+    in property <bool> formula-ok;
+    in property <[string]> formula-presets;
+    in property <[string]> formula-help;
+    callback show-formula(int);
+    callback set-formula(string);
+    callback formula-preset(int);
 }
 
 component GraphHandle inherits Rectangle {
@@ -235,6 +248,39 @@ export component KeyGraph inherits VerticalLayout {
     }
 }
 
+export component FormulaBox inherits VerticalLayout {
+    // With the reference, for the VFX Studio's wide panel.
+    in property <bool> large;
+    callback done;
+    spacing: 4px;
+    padding-top: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: ParamsUi.formula-title; color: Theme.text-dim; font-size: Theme.fs-small; }
+        Text { text: ParamsUi.formula-result; color: ParamsUi.formula-ok ? Theme.accent : Theme.danger; font-size: Theme.fs-small; horizontal-stretch: 1; wrap: word-wrap; }
+    }
+    Field { value: ParamsUi.formula-text; label: "Formula"; accepted(t) => { ParamsUi.set-formula(t); } done => { root.done(); } }
+    if root.large: HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Text { text: "Start from"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+        for p[i] in ParamsUi.formula-presets: Chip { height: 20px; text: p; clicked => { ParamsUi.formula-preset(i); root.done(); } }
+    }
+    if root.large: Flickable {
+        vertical-stretch: 1;
+        interactive: false;
+        content-width: self.width;
+        content-height: help.preferred-height;
+        help := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            spacing: 2px;
+            for h in ParamsUi.formula-help: Text { text: h; color: Theme.text-dim; font-size: Theme.fs-small; wrap: word-wrap; }
+        }
+    }
+    if !root.large: Text { text: "Press Enter to apply; empty removes it. VFX Studio > Formula lists what it can use."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+}
+
 component KeyButton inherits Rectangle {
     in property <string> glyph;
     in property <bool> on;
@@ -380,6 +426,14 @@ component ParamLine inherits HorizontalLayout {
         tip: "Go to next keyframe";
         clicked => { ParamsUi.goto-key(root.index, true); root.done(); }
     }
+    KeyButton {
+        y: 2px;
+        visible: root.param.keyable;
+        glyph: "=";
+        on: root.param.formula;
+        tip: root.param.formula ? "This parameter has a formula; click to show it" : "Compute this parameter with a formula";
+        clicked => { ParamsUi.show-formula(root.index); root.done(); }
+    }
 }
 
 export component ParamsPanel inherits VerticalLayout {
@@ -441,6 +495,7 @@ export component ParamsPanel inherits VerticalLayout {
         }
     }
     for r[i] in ParamsUi.rows: ParamLine { param: r; index: i; in-range: ParamsUi.in-range; done => { root.done(); } }
+    if ParamsUi.formula-row >= 0: FormulaBox { done => { root.done(); } }
     if ParamsUi.graph-row >= 0: KeyGraph {}
     if ParamsUi.rows.length > 0 && !ParamsUi.in-range: Text {
         text: "Move the playhead over the clip to add keyframes.";
