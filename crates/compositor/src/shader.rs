@@ -18,6 +18,21 @@ const MAX_WORK: usize = 2_000_000;
 /// Bytes of variables a pixel may use.
 const MAX_MEMORY: u32 = 16 * 1024;
 
+/// Version of what Yarumi offers plugins (docs/PLUGIN_DEVELOPMENT.md). It goes up when plugins could need something
+/// older versions do not have; what version 1 promises stays.
+pub const PLUGIN_VERSION: u32 = 1;
+
+/// Refuses a plugin written for a newer Yarumi.
+pub fn check_version(version: u32) -> Result<(), String> {
+    match version {
+        1..=PLUGIN_VERSION => Ok(()),
+        0 => Err("plugin versions start at 1".into()),
+        v => Err(format!(
+            "it is written for plugin version {v}; this Yarumi knows up to {PLUGIN_VERSION}"
+        )),
+    }
+}
+
 /// A shader effect of one layer at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShaderPass {
@@ -53,6 +68,11 @@ pub fn parse(id: &str, code: &str) -> Result<(PluginEffect, String), String> {
         match tag {
             "@name" => name = rest.into(),
             "@about" => about = rest.into(),
+            "@version" => rest
+                .parse()
+                .map_err(|_| format!("\"{rest}\" is not a version"))
+                .and_then(check_version)
+                .map_err(|e| format!("line {}: {e}", i + 1))?,
             "@param" | "@whole" => {
                 let p = param(rest, tag == "@whole").map_err(|e| format!("line {}: {e}", i + 1))?;
                 if params.iter().any(|q| q.id == p.id) {
@@ -271,12 +291,18 @@ mod tests {
 
     #[test]
     fn reads_the_header_and_explains_mistakes_by_line() {
-        let code = format!("// @name Gain\n// @about Brighter\n// @param gain 0 4 1.5 How much\n{PLAIN}");
+        let code =
+            format!("// @name Gain\n// @version 1\n// @about Brighter\n// @param gain 0 4 1.5 How much\n{PLAIN}");
         let (e, about) = parse("gain", &code).unwrap();
         assert_eq!((e.name.as_str(), about.as_str()), ("Gain", "Brighter"));
         assert_eq!((e.params[0].label.as_str(), e.params[0].value), ("How much", 1.5));
         for (code, why) in [
             (PLAIN.to_string(), "@name"),
+            (
+                format!("// @name x\n// @version 2\n{PLAIN}"),
+                "line 2: it is written for",
+            ),
+            (format!("// @name x\n// @version 0\n{PLAIN}"), "start at 1"),
             (
                 format!("// @name x\n// @param gain 0 1 2\n{PLAIN}"),
                 "line 2: gain needs",
@@ -291,6 +317,14 @@ mod tests {
             let e = parse("x", &code).unwrap_err();
             assert!(e.contains(why), "{e} should mention {why}");
         }
+    }
+
+    #[test]
+    fn the_guides_example_works() {
+        let guide = include_str!("../../../docs/PLUGIN_DEVELOPMENT.md").replace("\r\n", "\n");
+        let (_, code) = guide.split_once("```wgsl\n").unwrap();
+        let (e, _) = parse("tint", code.split("```").next().unwrap()).unwrap();
+        assert_eq!((e.name.as_str(), e.params.len()), ("Tint", 2));
     }
 
     #[test]

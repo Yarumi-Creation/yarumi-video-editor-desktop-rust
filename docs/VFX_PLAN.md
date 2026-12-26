@@ -1,7 +1,7 @@
 # VFX Studio plan
 
 The full requirement is in [VFX_STUDIO_SPEC.md](VFX_STUDIO_SPEC.md). This page says what exists, how it is built
-and what comes next. Nothing listed under "Next" exists yet.
+and what does not: see [Not built](#not-built).
 
 ## Design
 
@@ -27,7 +27,6 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Without a usable GPU, a matte or nested composition takes over 0.1 s per 1920×1080 frame, so playback drops
   frames or lowers its quality. Filter plugins on a nested composition also run on the CPU.
 - A nested composition must have the frame rate of the sequence it is placed in.
-- Export draws over black; there is no output with transparency.
 - Parenting a layer that already has position, scale or rotation keyframes keeps their values, so it may jump. The
   status bar says so.
 - The layer timeline always shows the whole composition; it has no zoom.
@@ -39,7 +38,8 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Node graph: each layer is a node drawing over its input, so an adjustment layer is an effect node, and a null
   applies its transform and effects to what it is given. Merge nodes blend two branches, matte nodes cut one out by
   another. Only nodes the output uses are evaluated.
-- Limits: a node used twice is drawn twice (graphs that would exceed 512 node visits are refused); a new layer has
+- Limits: a node used twice is planned twice, and without a GPU also drawn twice (graphs that would exceed 512 node
+  visits are refused); a new layer has
   to be connected by hand; no node groups, comments, copy and paste, multi-selection, search or thumbnails yet.
 
 ## Phase 3: procedural animation and graphics — done
@@ -142,7 +142,7 @@ and what comes next. Nothing listed under "Next" exists yet.
   layer is used as it looks halfway through its length. Lights do not reach them, and as a whole they are in front of or
   behind another 3D layer, not around it.
 
-## Phase 7: plugins, interchange, optimization — in progress
+## Phase 7: plugins, interchange, optimization — done, with limits
 
 - Transparent export (`export/src/alpha.rs`, `Compositor::render_clear`): the frame is drawn on a transparent canvas and
   written as straight colour. For lossy codecs, pixels nobody sees take the mean colour of their block, so edges do not
@@ -154,16 +154,39 @@ and what comes next. Nothing listed under "Next" exists yet.
   (`media/src/numbered.rs`).
 - A frame's finished layer pictures are kept until it is done, so a node used 8 times costs 16 ms instead of 120. A mixed
   composition takes 29 ms at 1080p ([BENCHMARKS.md](BENCHMARKS.md)).
+- Motion data (`compositor/src/motion.rs`): "Export timeline…" also writes a CSV table with the place of every moving layer,
+  camera and tracked point in each frame, parents and formulas included, and every other animated number.
+- Plugins say which version of the interface they are written for; [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md) describes
+  both kinds.
 - Timeline export names what is lost (`left_out` in `project/src/interchange.rs`).
 - One test goes the whole way: track, follow, effect, nodes, nest, save, open, export
   (`a_composition_goes_from_tracking_to_the_exported_video`).
 
-## Next
+## Not built
 
-| Phase | Content |
-|---|---|
-| 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
-| 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked and combined masks *(done)*, better keying *(partly)*, roto masks |
-| 5 | 3D layers, cameras, lights, particles *(done)* |
-| 6 | Rigging *(done)*, puppet pins *(done)*, time effects *(done)*, audio-driven parameters *(done)*, Manim as layers *(done)* |
-| 7 | Plugin nodes, interchange, optimization, documentation |
+What the specification asks for and Yarumi does not have. The limits above say more about the parts that exist.
+
+- **Compositions:** colour space, pixel aspect ratio and quality of their own; another frame rate than the sequence.
+- **Layers:** 3D models, layer groups, searching properties; blend modes beyond Normal, Multiply, Screen and Add.
+- **Nodes:** groups, comments, copy and paste, multi-selection, search, thumbnails, templates; channel, colour-space, depth
+  and normal nodes.
+- **Animation:** velocity graph, motion paths in the viewer, reversing keyframes, turning in 3D by quaternions.
+- **Formulas:** autocompletion and automation with Python.
+- **Rigging:** more than two bones, ties for layers in space.
+- **Tracking:** solving the camera in 3D, object recognition, steadying perspective, limits for steadying.
+- **Masks:** open Bézier masks, feather that varies along the edge, choosing a subject by AI.
+- **Keying:** difference key, light wrap, matching colours, working in linear light, views of single channels.
+- **3D:** depth of field, shadows, materials, image-based light, extruded shapes, glTF and OBJ, layers cutting through each
+  other.
+- **Particles:** collisions, lasting trails, 3D shapes.
+- **Shapes and text:** repeaters, path trimming and offsets, merging, animated strokes, morphing, text along a path,
+  counters without Manim.
+- **Characters:** bones that bend a mesh, lip synchronization.
+- **Time:** keyframes for the numbers of time effects, denoise that follows motion.
+- **Effects:** lens flare, heat distortion, liquify, mesh warp, datamosh, pixel sorting, blur and compositing by depth.
+- **Shaders:** a second picture, the mouse, use as transitions or generators; keyframes for effect parameters.
+- **Sound:** waveform graphics, tempo.
+- **Speed:** frames kept on disk or drawn ahead, tiles, a limit for graphics memory, a restart after the graphics driver
+  fails.
+- **Export:** OpenEXR and more than 8 bits per channel from the compositor, 3D scenes and vector paths.
+- **Plugins:** see the limits in [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md).

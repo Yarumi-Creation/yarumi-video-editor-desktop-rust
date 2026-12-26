@@ -135,13 +135,14 @@ impl Camera {
 
     pub fn of(project: &Project, seq: &Sequence, frame: i64) -> Self {
         let clip = showing(project, seq, frame, |s| *s == AssetSource::Camera {}).next();
-        let value = |p: Prop, default| clip.map_or(default, |c| seq.param(c, p, frame));
-        let pose = clip.map_or(Pose::HERE, |c| unscaled(&seq.pose(c, frame)));
-        let angle = value(Prop::ViewAngle, PLAIN_ANGLE);
+        clip.map_or_else(|| Self::plain(seq), |c| Self::of_clip(seq, c, frame))
+    }
+
+    pub(crate) fn of_clip(seq: &Sequence, c: &Clip, frame: i64) -> Self {
         Self::new(
-            pose,
-            angle,
-            value(Prop::Distance, 100.0) / 100.0,
+            unscaled(&seq.pose(c, frame)),
+            seq.param(c, Prop::ViewAngle, frame),
+            seq.param(c, Prop::Distance, frame) / 100.0,
             (seq.width, seq.height),
         )
     }

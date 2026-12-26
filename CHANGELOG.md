@@ -58,6 +58,8 @@
   shows one shot or the other.
 - Numbered pictures (`shot_0001.exr`, …) import as one video: "Image sequence…" in the Media workspace. OpenEXR, DPX and
   TGA pictures can be chosen too.
+- Motion data as a table: "Export timeline…" writes the movement of layers, cameras and tracked points as CSV.
+- Plugins may name the plugin version they need, and the guide for writing them now covers shader effects.
 - Pictures used by several nodes or clips of a frame are drawn once with a GPU.
 - Fixed: after choosing an export preset, the file dialog still suggested .mp4.
 - Fixed: exported videos were one frame shorter than the timeline to players and editors, as the last frame had no

@@ -951,13 +951,20 @@ impl App {
     }
 
     fn export_timeline(&mut self, path: PathBuf) {
-        let edl = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("edl"));
-        let text = if edl {
-            yarumi_project::write_edl(&self.project, self.seq())
+        let is = |ext| path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+        let (edl, csv) = (is("edl"), is("csv"));
+        let text = if csv {
+            yarumi_compositor::motion_table(&self.project, self.seq()).ok_or("nothing in the sequence moves")
+        } else if edl {
+            Ok(yarumi_project::write_edl(&self.project, self.seq()))
         } else {
-            yarumi_project::write_otio(&self.project, self.seq())
+            Ok(yarumi_project::write_otio(&self.project, self.seq()))
         };
-        let (msg, error) = match std::fs::write(&path, text) {
+        let written = text
+            .map_err(str::to_string)
+            .and_then(|t| std::fs::write(&path, t).map_err(|e| e.to_string()));
+        let (msg, error) = match written {
+            Ok(()) if csv => (format!("Wrote the motion data to {}", path.display()), false),
             Ok(()) => {
                 let lost = yarumi_project::left_out(&self.project, self.seq(), edl);
                 let mut msg = format!("Wrote the timeline to {}", path.display());
@@ -1169,6 +1176,7 @@ pub(super) fn wire(ui: &MainWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) 
         let Some(mut path) = rfd::FileDialog::new()
             .add_filter("OpenTimelineIO", &["otio"])
             .add_filter("CMX 3600 EDL", &["edl"])
+            .add_filter("Motion data: layers, cameras, tracks (CSV)", &["csv"])
             .set_file_name(format!("{name}.otio"))
             .save_file()
         else {
