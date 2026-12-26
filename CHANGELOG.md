@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Yarumi's own code is now under the MIT licence. The packages as a whole are under GPL-3.0 because of FFmpeg.
+
 ## 0.3.0 — 2026-12-24
 
 - Update notice on the Home page: Yarumi asks GitHub for the latest version at most once a day. Settings turns it off.

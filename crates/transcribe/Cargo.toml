@@ -4,6 +4,7 @@ description = "Local speech-to-text with whisper.cpp (no network)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [features]
 # whisper.cpp is compiled from source (needs CMake and a C++ compiler; bindgen needs libclang).

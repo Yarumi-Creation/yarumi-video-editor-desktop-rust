@@ -3,8 +3,8 @@ name: Package
 # Builds every package and checks each one installs and starts (`yarumi --version`):
 #   Windows: setup.exe and portable .zip (with yarumi-install.exe, the terminal installer)
 #   Linux:   portable .tar.gz (with bin/yarumi-install), AppImage, .deb, .rpm, Arch .pkg.tar.zst, Flatpak
-# A v* tag also makes a DRAFT release with all of them plus SHA256SUMS. Licences for redistribution are
-# not settled yet (THIRD_PARTY_NOTICES.md), so nothing is published until someone reviews the draft.
+# A v* tag also makes a DRAFT release with all of them plus SHA256SUMS; a person reviews and
+# publishes it.
 
 on:
   workflow_dispatch:

@@ -10,8 +10,8 @@ Name:           yarumi
 Version:        @VERSION@
 Release:        1
 Summary:        Native non-linear video editor
-# Yarumi's own licence is not chosen yet; the bundled FFmpeg is GPL (see THIRD_PARTY_NOTICES.md).
-License:        NOASSERTION
+# Yarumi's code is MIT; the bundled FFmpeg and Slint are GPL (see THIRD_PARTY_NOTICES.md).
+License:        MIT AND GPL-3.0-only
 URL:            https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust
 ExclusiveArch:  x86_64
 # Loaded at run time, so rpm does not see them.

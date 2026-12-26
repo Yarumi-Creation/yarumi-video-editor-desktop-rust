@@ -12,7 +12,6 @@
 # (xcrun notarytool) is left to you because it needs your Apple account.
 #
 # Not verified on macOS by the author of this script; run it there and check the `--version` step passes.
-# Not a release: the licences for distribution are not settled (THIRD_PARTY_NOTICES.md).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -82,10 +81,10 @@ cat > "$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-cp "$root"/{README.md,CHANGELOG.md,THIRD_PARTY_NOTICES.md} "$app/Contents/Resources/"
+cp "$root"/{LICENSE,README.md,CHANGELOG.md,THIRD_PARTY_NOTICES.md} "$app/Contents/Resources/"
 cat > "$app/Contents/Resources/BUILD-NOTE.txt" <<EOF
 Yarumi $version - test build, NOT a release.
-Licences for redistribution are not settled; see THIRD_PARTY_NOTICES.md.
+Licences: Yarumi's code is MIT; this package as a whole is GPL-3.0 because of FFmpeg. See THIRD_PARTY_NOTICES.md.
 Manim Studio needs Python with Manim (pick the interpreter in Manim Studio, or let it set up its own).
 EOF
 
@@ -112,4 +111,4 @@ fi
 
 (cd "$root/dist" && ditto -c -k --keepParent Yarumi.app "yarumi-$version-macos-$(uname -m).zip")
 echo "Wrote $app and dist/yarumi-$version-macos-$(uname -m).zip"
-echo "Test build only: licences for redistribution are not settled (THIRD_PARTY_NOTICES.md)." >&2
+echo "Test build only: nobody has used it by hand on macOS." >&2

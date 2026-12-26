@@ -64,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 
 With the environment above set, this builds in release mode and writes `dist\yarumi-<version>-windows-x64\`
 (and a `.zip` of it; `-NoZip` skips that). The folder holds `yarumi.exe`, the FFmpeg DLLs from
-`%FFMPEG_DIR%\bin`, FFmpeg's licence, README, CHANGELOG and THIRD_PARTY_NOTICES. Before writing the zip,
+`%FFMPEG_DIR%\bin`, FFmpeg's licence, LICENSE, README, CHANGELOG and THIRD_PARTY_NOTICES. Before writing the zip,
 the script runs `yarumi.exe --version` with a PATH that has no FFmpeg on it, so a build that only works
 because of your own PATH fails there.
 
@@ -109,8 +109,7 @@ You can also set `YARUMI_SIGN_CERT_THUMBPRINT` and `YARUMI_SIGN_TIMESTAMP_URL`. 
 signature stops validating when the certificate expires. Without a certificate the build is unsigned and
 the script says so. The FFmpeg DLLs are not re-signed.
 
-This is not a release. The licences for redistribution are not settled (see THIRD_PARTY_NOTICES.md), so
-do not publish the output. There is no MSI. Signing has not been exercised: this project has no
+There is no MSI. Signing has not been exercised: this project has no
 code-signing certificate.
 
 ## Linux packages
@@ -153,7 +152,7 @@ every package and checks that each one installs and that the installed `yarumi -
   Arch container, and the Flatpak bundle built with flatpak-builder and run with `flatpak run`.
 
 A tag then makes a **draft** release with every file, `SHA256SUMS` and the notes in
-`docs/releases/<tag>.md`. Publishing is left to a person because the licences are not settled.
+`docs/releases/<tag>.md`. A person publishes it.
 
 ## macOS test build
 

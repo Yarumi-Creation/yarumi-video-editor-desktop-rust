@@ -1,10 +1,14 @@
 # Third-party notices
 
+Yarumi's own code is under the MIT licence (see LICENSE). The packages contain a GPL build of FFmpeg, so a package as a
+whole is under GPL-3.0, and Slint is used under its GPL-3.0 option: its royalty-free licence cannot be combined with
+GPL code. This is a summary, not legal advice.
+
 Direct dependencies (see Cargo.lock for the full tree; run `cargo tree` for details):
 
 | Crate | License |
 |---|---|
-| slint, slint-build | GPLv3 / Slint Royalty-free Desktop / commercial — a license must be chosen for distribution |
+| slint, slint-build | GPL-3.0-only (one of the three licences Slint offers) |
 | wgpu, pollster | MIT OR Apache-2.0 |
 | serde, serde_json, thiserror, anyhow, uuid, tracing, tracing-subscriber, directories | MIT OR Apache-2.0 |
 | rfd | MIT |
@@ -22,8 +26,8 @@ files are bundled.
 
 FFmpeg is LGPL-2.1+ or GPL depending on build configuration. The development build links the FFmpeg
 shared libraries found on the machine (the Gyan "full" build used during development is GPL because it
-includes x264/x265). No FFmpeg binaries are bundled with this repository; redistribution rights will be
-verified before any are.
+includes x264/x265). This repository holds no FFmpeg binaries. The packages contain unmodified third-party GPL builds
+with their licence text; the release notes link to the builds and their source.
 
 The Linux packages also contain libxkbcommon, libxkbcommon-x11 and libxcb-xkb from Ubuntu, unmodified except for
 their library search path (MIT-style licences; https://xkbcommon.org, https://xcb.freedesktop.org).

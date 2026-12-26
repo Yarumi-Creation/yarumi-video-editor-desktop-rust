@@ -7,6 +7,7 @@ version = "0.3.0"
 edition = "2024"
 repository = "https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust"
 rust-version = "1.89"
+license = "MIT"
 
 [workspace.dependencies]
 yarumi-core = { path = "crates/core" }

@@ -11,9 +11,6 @@
 # (-TimestampUrl or YARUMI_SIGN_TIMESTAMP_URL). Yarumi's own files are signed (yarumi.exe and the
 # scripts); the FFmpeg DLLs are left as their builders shipped them. Without a certificate the build is
 # unsigned and Windows SmartScreen will warn about it.
-#
-# Not a release: the licences for distribution are not settled (see THIRD_PARTY_NOTICES.md: Slint needs
-# a licence choice, and a GPL FFmpeg build makes the bundle GPL). Do not publish the output until they are.
 param(
     [string]$FfmpegDir = $env:FFMPEG_DIR,
     [switch]$NoZip,
@@ -44,7 +41,7 @@ $dlls = Get-ChildItem (Join-Path $FfmpegDir 'bin') -Filter '*.dll'
 if (-not $dlls) { throw "No DLLs in $FfmpegDir\bin" }
 $dlls | Copy-Item -Destination $out
 Copy-Item (Join-Path $FfmpegDir 'LICENSE') (Join-Path $out 'licenses\FFmpeg-LICENSE.txt')
-foreach ($f in 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md') { Copy-Item (Join-Path $root $f) $out }
+foreach ($f in 'LICENSE', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md') { Copy-Item (Join-Path $root $f) $out }
 $version | Set-Content -Encoding ascii (Join-Path $out 'version.txt')
 
 if ($SignCert) {
@@ -72,9 +69,9 @@ if ($SignCert) {
     Write-Warning 'Unsigned build: no code-signing certificate given (-SignCert / YARUMI_SIGN_CERT_THUMBPRINT).'
 }
 @"
-Yarumi $version - portable test build, NOT a release.
+Yarumi $version
 Run it from here, or install it for your user from a terminal: .\yarumi-install.exe  (--help for options)
-Licences for redistribution are not settled; see THIRD_PARTY_NOTICES.md.
+Licences: Yarumi's code is MIT; this package as a whole is GPL-3.0 because of FFmpeg. See THIRD_PARTY_NOTICES.md.
 FFmpeg DLLs come from: $(Split-Path $FfmpegDir -Leaf)
 Manim Studio needs Python with Manim installed separately (YARUMI_PYTHON or python on PATH).
 "@ | Set-Content -Encoding utf8 (Join-Path $out 'BUILD-NOTE.txt')
@@ -116,4 +113,3 @@ if (-not $NoSetup) {
     if ($SignCert) { Sign-Exe $setup }
     Write-Host "Wrote $setup"
 }
-Write-Warning 'Portable test build only: licences for redistribution are not settled (THIRD_PARTY_NOTICES.md).'

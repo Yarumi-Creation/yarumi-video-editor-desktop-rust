@@ -47,7 +47,7 @@ done
 for f in LICENSE LICENSE.txt COPYING.GPLv3; do
     [ -f "$FFMPEG_DIR/$f" ] && cp "$FFMPEG_DIR/$f" "$out/share/doc/yarumi/licenses/FFmpeg-$f"
 done
-cp "$root"/{README.md,CHANGELOG.md,THIRD_PARTY_NOTICES.md} "$out/share/doc/yarumi/"
+cp "$root"/{LICENSE,README.md,CHANGELOG.md,THIRD_PARTY_NOTICES.md} "$out/share/doc/yarumi/"
 cp "$root/packaging/linux/$id.desktop" "$out/share/applications/"
 cp "$root/packaging/linux/$id.metainfo.xml" "$out/share/metainfo/"
 install -Dm644 "$root/assets/icons/yarumi.png" "$out/share/icons/hicolor/256x256/apps/$id.png"
@@ -61,7 +61,8 @@ Remove that install:         yarumi-install --uninstall   (or ~/.local/opt/yarum
 
 Needs a Vulkan driver (Mesa or your GPU vendor's) for the GPU compositor.
 Manim Studio needs Python; Yarumi can set up its own Manim environment.
-Licences: see share/doc/yarumi/THIRD_PARTY_NOTICES.md. The bundled FFmpeg is a GPL build.
+Licences: Yarumi's code is MIT; this package as a whole is GPL-3.0 because of FFmpeg.
+See share/doc/yarumi/THIRD_PARTY_NOTICES.md.
 EOF
 
 # The bundle must start with its own libraries.

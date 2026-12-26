@@ -6,8 +6,8 @@ pkgrel=1
 pkgdesc="Native non-linear video editor"
 arch=('x86_64')
 url="https://github.com/Yarumi-Creation/yarumi-video-editor-desktop-rust"
-# Yarumi's own licence is not chosen yet; the bundled FFmpeg is GPL (see THIRD_PARTY_NOTICES.md).
-license=('unknown')
+# Yarumi's code is MIT; the bundled FFmpeg and Slint are GPL (see THIRD_PARTY_NOTICES.md).
+license=('MIT' 'GPL-3.0-only')
 depends=('glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'libxkbcommon' 'alsa-lib' 'wayland' 'libx11' 'libxcursor' 'libxi' 'hicolor-icon-theme')
 optdepends=('vulkan-icd-loader: GPU compositor through Vulkan'
             'vulkan-driver: GPU compositor through Vulkan'

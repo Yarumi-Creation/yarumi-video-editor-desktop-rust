@@ -6,8 +6,8 @@ A native, cross-platform non-linear video editor written in Rust with a Slint in
 > for Windows and Linux. Editing, effects, colour, audio, titles, Manim Studio, subtitles with local
 > transcription, multicam, interchange and export all work on Windows, where it is developed and tested. The
 > Linux packages are built, installed and started by CI, but have not been used for editing on a real desktop.
-> The code builds and passes its tests on macOS; there is no macOS download. Yarumi's own licence is not chosen
-> yet. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for exactly what works and how it was
+> The code builds and passes its tests on macOS; there is no macOS download.
+> See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for exactly what works and how it was
 > checked.
 
 ## Install from a terminal
@@ -115,5 +115,6 @@ Mouse: wheel scrolls horizontally, Shift+wheel vertically, Ctrl+wheel zooms at t
 
 ## License
 
-Not chosen yet. The packages bundle an FFmpeg build with GPL components (x264, x265), which calls for a
-GPL-compatible licence; see THIRD_PARTY_NOTICES.md.
+Yarumi's own code is under the [MIT licence](LICENSE). The packages also contain a GPL build of FFmpeg (with x264 and
+x265) and Slint under GPL-3.0, so a package as a whole is under GPL-3.0; see
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).

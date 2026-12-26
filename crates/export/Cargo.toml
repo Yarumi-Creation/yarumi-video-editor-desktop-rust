@@ -3,6 +3,7 @@ name = "yarumi-export"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 yarumi-core.workspace = true
