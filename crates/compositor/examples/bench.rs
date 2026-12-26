@@ -167,6 +167,59 @@ fn main() {
         ));
     }
 
+    // Shader effects, which need a GPU, and a composition that uses a bit of everything.
+    let shader = |id: &str, on: &Layer| {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../assets/shaders/{id}.wgsl"));
+        let code = std::fs::read_to_string(file).expect("a shipped shader");
+        let (e, _) = yarumi_compositor::shader::parse(id, &code).expect("it is valid");
+        Layer {
+            shaders: vec![yarumi_compositor::shader::ShaderPass {
+                name: e.name.clone(),
+                code,
+                params: e.values(),
+                time: 1.0,
+            }],
+            ..on.clone()
+        }
+    };
+    let adjust = Layer {
+        source: Source::Adjustment,
+        ..Layer::matte([0; 4])
+    };
+    let nest = |layers: Vec<Layer>| Layer {
+        source: Source::Nested {
+            layers,
+            width: W,
+            height: H,
+        },
+        ..Layer::matte([0; 4])
+    };
+    let small = |x: f32, c: [u8; 4]| Layer {
+        xform: Xform {
+            x,
+            scale: 0.2,
+            ..Xform::IDENTITY
+        },
+        ..Layer::matte(c)
+    };
+    let mut heavy = vec![shader("turbulent-displace", &plain)];
+    heavy.extend((0..8).map(|i| small(i as f32 / 10.0 - 0.4, [200, 90, i * 30, 200])));
+    heavy.push(nest(vec![small(0.0, [255; 4]), shader("glow", &adjust)]));
+    heavy.extend(cases[8].1.clone());
+    heavy.push(shader("lens-blur", &adjust));
+    heavy.push(Layer {
+        blur: 0.01,
+        ..adjust.clone()
+    });
+    let branch = nest(vec![plain.clone(), shader("glow", &adjust)]);
+    cases.push(("glow", vec![shader("glow", &plain)]));
+    cases.push(("lens blur", vec![shader("lens-blur", &plain)]));
+    cases.push((
+        "composition: footage, 9 shapes, 2,000 particles, 4 shader effects, blur",
+        heavy,
+    ));
+    cases.push(("one node used 8 times", vec![branch; 8]));
+
     let mut gpu = GpuCompositor::new().map_err(|e| eprintln!("GPU unavailable: {e}")).ok();
     println!("| 1080p frame | CPU ms | GPU ms |");
     println!("|---|---:|---:|");

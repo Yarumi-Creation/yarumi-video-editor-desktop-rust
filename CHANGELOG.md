@@ -58,6 +58,10 @@
   shows one shot or the other.
 - Numbered pictures (`shot_0001.exr`, …) import as one video: "Image sequence…" in the Media workspace. OpenEXR, DPX and
   TGA pictures can be chosen too.
+- Pictures used by several nodes or clips of a frame are drawn once with a GPU.
+- Fixed: after choosing an export preset, the file dialog still suggested .mp4.
+- Fixed: exported videos were one frame shorter than the timeline to players and editors, as the last frame had no
+  length.
 - Fixed: 23.976 and 29.97 fps files could lose their last frame on the timeline.
 - "+ Effect" in the node editor adds an effect node after the selected one.
 - Transparent export: ProRes 4444, FFV1, VP9 (WebM) and PNG, TIFF or WebP pictures keep the places no clip covers

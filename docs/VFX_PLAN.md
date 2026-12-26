@@ -152,6 +152,8 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Eighteen shader effects ship; new ones are directional, zoom/spin and lens blur, wave, VHS tape and old film.
 - Numbered pictures as clips, OpenEXR included, through import, relinking, collecting, proxies and OpenTimelineIO
   (`media/src/numbered.rs`).
+- A frame's finished layer pictures are kept until it is done, so a node used 8 times costs 16 ms instead of 120. A mixed
+  composition takes 29 ms at 1080p ([BENCHMARKS.md](BENCHMARKS.md)).
 - Timeline export names what is lost (`left_out` in `project/src/interchange.rs`).
 - One test goes the whole way: track, follow, effect, nodes, nest, save, open, export
   (`a_composition_goes_from_tracking_to_the_exported_video`).

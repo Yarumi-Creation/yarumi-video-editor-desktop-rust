@@ -80,10 +80,10 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         let frame_rate = rational(s.avg_frame_rate())
             .or_else(|| rational(s.rate()))
             .and_then(|r| FrameRate::new(r.num(), r.den()).ok());
-        // Durations come cut to whole microseconds, which would cost 23.976 fps media its last frame.
+        // Durations are cut to microseconds, in Matroska to milliseconds, which could cost the last frame.
         if let (Some(d), Some(r), false) = (duration, frame_rate, still) {
             let whole = r.frame_to_seconds((d * r.0).round());
-            if (whole.to_f64() - d.to_f64()).abs() < 2e-6 {
+            if (whole.to_f64() - d.to_f64()).abs() < 1.1e-3 {
                 duration = Some(whole);
             }
         }

@@ -35,6 +35,8 @@ pub(super) struct ExportState {
     video: Vec<EncoderInfo>,
     audio: Vec<EncoderInfo>,
     path: Option<PathBuf>,
+    /// File extension of the preset chosen last, for a file not named yet.
+    ext: Option<&'static str>,
     cancel: Option<Arc<AtomicBool>>,
     /// The File Converter workspace is showing (otherwise Export).
     converter: bool,
@@ -412,7 +414,7 @@ impl App {
         g.set_hdr_ok(video.is_some_and(|v| yarumi_export::supports_hdr(v.name)));
         g.set_alpha_ok(
             video
-                .zip(path)
+                .zip(path.or(self.export.ext.map(|e| format!("a.{e}").into())))
                 .is_some_and(|(v, p)| yarumi_export::supports_alpha(v.name, &p)),
         );
         match self.export_settings(&g) {
@@ -527,6 +529,7 @@ impl App {
         g.set_size_index(0);
         g.set_bitrate_index(0);
         g.set_alpha(label == TRANSPARENT);
+        self.export.ext = Some(ext);
         if let Some(p) = self.export.path.as_mut() {
             p.set_extension(ext);
         }
@@ -1098,36 +1101,46 @@ pub(super) fn wire(ui: &MainWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) 
     });
     let a = app.clone();
     g.on_choose_path(move || {
-        let name = {
+        let (name, ext) = {
             let a = a.borrow();
-            match (&a.export.convert_path, a.export.converter) {
+            let name = match (&a.export.convert_path, a.export.converter) {
                 (Some(p), true) => p
                     .file_name()
                     .map_or("output.mp4".into(), |n| n.to_string_lossy().into_owned()),
-                _ => format!("{}.mp4", a.project.name),
-            }
+                _ => {
+                    let chosen = a.export.path.as_ref().and_then(|p| p.extension()?.to_str());
+                    let ext = chosen.or(a.export.ext).unwrap_or("mp4");
+                    format!("{}.{ext}", a.project.name)
+                }
+            };
+            let ext = name.rsplit_once('.').map_or("mp4", |(_, e)| e).to_string();
+            (name, ext)
         };
-        let Some(mut path) = rfd::FileDialog::new()
-            .add_filter("MP4", &["mp4"])
-            .add_filter("QuickTime", &["mov"])
-            .add_filter("Matroska", &["mkv"])
-            .add_filter("WebM", &["webm"])
-            .add_filter(
+        let mut kinds: [(&str, &[&str]); 7] = [
+            ("MP4", &["mp4"]),
+            ("QuickTime", &["mov"]),
+            ("Matroska", &["mkv"]),
+            ("WebM", &["webm"]),
+            (
                 "Audio only (MP3, AAC, FLAC, WAV, Opus)",
                 &["mp3", "m4a", "flac", "wav", "opus"],
-            )
-            .add_filter(
+            ),
+            (
                 "Still image, first frame (PNG, JPEG, WebP, BMP, TIFF; name_%04d.png for every frame)",
                 &["png", "jpg", "webp", "bmp", "tif"],
-            )
-            .add_filter("Animated GIF", &["gif"])
-            .set_file_name(name)
-            .save_file()
-        else {
+            ),
+            ("Animated GIF", &["gif"]),
+        ];
+        // The dialog starts with the first one and shows only such files.
+        kinds.sort_by_key(|(_, k)| !k.contains(&ext.as_str()));
+        let dialog = kinds
+            .iter()
+            .fold(rfd::FileDialog::new(), |d, (label, k)| d.add_filter(*label, k));
+        let Some(mut path) = dialog.set_file_name(name).save_file() else {
             return;
         };
         if path.extension().is_none() {
-            path.set_extension("mp4");
+            path.set_extension(ext);
         }
         let mut a = a.borrow_mut();
         *a.out_path() = Some(path);

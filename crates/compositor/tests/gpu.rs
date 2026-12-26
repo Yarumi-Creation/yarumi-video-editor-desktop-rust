@@ -639,6 +639,39 @@ fn gpu_runs_custom_shaders() {
     assert!(errors[0].contains("need a GPU"));
 }
 
+/// A picture used again is made once, also where it is placed elsewhere, and is made anew for the next frame.
+#[test]
+fn gpu_makes_a_picture_once_a_frame() {
+    struct Counted(usize, Gradient);
+    impl FrameSource for Counted {
+        fn frame(&mut self, p: &std::path::Path, t: Rational, w: u32, h: u32) -> Result<VideoFrame, String> {
+            self.0 += 1;
+            self.1.frame(p, t, w, h)
+        }
+    }
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let one = Layer::media("g", Rational::ZERO);
+    let mut moved = one.clone();
+    moved.xform.x = 0.25;
+    moved.blend = yarumi_timeline::BlendMode::Add;
+    let blurred = Layer {
+        blur: 0.05,
+        ..moved.clone()
+    };
+    let layers = [one, moved, blurred];
+    let mut source = Counted(0, Gradient);
+    let (first, _) = gpu.render(&layers, &mut source, 64, 36, false).unwrap();
+    // The blurred one is another picture.
+    assert_eq!(source.0, 2);
+    let (again, _) = gpu.render(&layers, &mut source, 64, 36, false).unwrap();
+    assert_eq!((source.0, first == again), (4, true));
+    let (cpu, _) = render(&layers, &mut Gradient, 64, 36);
+    assert!(first.iter().zip(&cpu).all(|(a, b)| a.abs_diff(*b) <= 3));
+}
+
 /// Every shader that ships compiles on this GPU and changes the picture.
 #[test]
 fn shipped_shaders_work() {

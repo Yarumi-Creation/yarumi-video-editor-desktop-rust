@@ -500,8 +500,8 @@ struct At<'a> {
 }
 
 /// The picture of a node as layers over nothing. Only what the node uses is visited.
-// shortcut: a node used twice is drawn twice (`NodeGraph::check` limits how often); draw shared nodes once
-// and keep their texture if such graphs get slow.
+// shortcut: a node used twice is planned twice (`NodeGraph::check` limits how often), and drawn twice without a GPU;
+// plan shared nodes once if such graphs get slow.
 fn node_layers(
     at: &At,
     graph: &NodeGraph,

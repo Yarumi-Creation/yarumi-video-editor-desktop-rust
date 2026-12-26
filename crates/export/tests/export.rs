@@ -871,3 +871,39 @@ fn a_composition_goes_from_tracking_to_the_exported_video() {
         );
     }
 }
+
+/// The last frame lasts as long as the others with every encoder, so a file is as long as the timeline.
+#[test]
+fn files_are_as_long_as_the_timeline() {
+    let asset = Asset {
+        id: AssetId::new(),
+        name: "m".into(),
+        source: AssetSource::ColorMatte {
+            rgba: [90, 20, 200, 255],
+        },
+    };
+    let mut seq = Sequence::new("s", FrameRate::ntsc(30), 320, 240);
+    seq.tracks[0].clips.push(Clip::new(asset.id, "m", 0, 7, None));
+    let mut p = Project::new("t");
+    p.assets.push(asset);
+    let mut checked = 0;
+    for e in encoders().iter().filter(|e| e.usable && e.kind == Kind::Video) {
+        let ext = if e.name.starts_with("libvpx") { "webm" } else { "mkv" };
+        for ext in [ext, "mov"] {
+            let out = dir().join(format!("long-{}.{ext}", e.name));
+            let s = Settings {
+                video_encoder: e.name.into(),
+                audio_encoder: None,
+                ..Settings::for_sequence(&seq, out.clone())
+            };
+            if let Err(why) = export(&p, &seq, &s, |_| true) {
+                eprintln!("{} in .{ext} left out: {why}", e.name);
+                continue;
+            }
+            let d = yarumi_media::probe(&out).unwrap().duration;
+            assert_eq!(d, Some(seq.rate.frame_to_seconds(7)), "{} in .{ext}", e.name);
+            checked += 1;
+        }
+    }
+    assert!(checked >= 2);
+}

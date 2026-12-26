@@ -443,6 +443,8 @@ fn run(
             let mut st = octx.add_stream(vcodec).map_err(ff("add video stream"))?;
             st.set_parameters(&venc);
             st.set_time_base(vtb);
+            // Matroska's whole milliseconds are too coarse to work the rate out from.
+            st.set_avg_frame_rate((vtb.1, vtb.0));
             if clear.is_some() {
                 // WebM players look for this.
                 let mut tags = ffmpeg_next::Dictionary::new();
@@ -712,6 +714,10 @@ where
     let mut packet = Packet::empty();
     while stream.enc.receive_packet(&mut packet).is_ok() {
         packet.set_stream(stream.index);
+        // Some encoders leave it out; then the last frame would not count. Video is counted in frames.
+        if packet.duration() == 0 && stream.enc.medium() == ffmpeg_next::media::Type::Video {
+            packet.set_duration(1);
+        }
         let dst = octx.stream(stream.index).expect("stream exists").time_base();
         packet.rescale_ts(stream.time_base, dst);
         packet.write_interleaved(octx).map_err(ff("write packet"))?;

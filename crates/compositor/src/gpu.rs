@@ -30,8 +30,8 @@ pub struct GpuCompositor {
     puppet: wgpu::RenderPipeline,
     /// Adds a layer's pictures at several moments (moments.wgsl).
     moments: wgpu::RenderPipeline,
-    /// While such pictures are drawn: how deep, and finished ones by layer, so that what only moves is made once.
-    made: std::cell::RefCell<(u32, Vec<Made>)>,
+    /// This frame's finished pictures by layer: what only moves, or is used by several nodes, is made once.
+    made: std::cell::RefCell<Vec<Made>>,
     /// Pipelines of custom shader effects, by their parameters and code.
     custom: std::cell::RefCell<std::collections::HashMap<String, Result<wgpu::ComputePipeline, String>>>,
     /// Adapter name and backend, for honest status reporting.
@@ -727,14 +727,8 @@ impl GpuCompositor {
             }
             Source::Moments { pictures, how } => {
                 let size = decode_box(&layer.xform, w, h);
-                self.made.borrow_mut().0 += 1;
-                let view = self.over_time(enc, pictures, how, source, size);
-                let mut made = self.made.borrow_mut();
-                made.0 -= 1;
-                if made.0 == 0 {
-                    made.1.clear();
-                }
-                return Ok((view?, size));
+                let view = self.over_time(enc, pictures, how, source, size)?;
+                return Ok((view, size));
             }
             Source::Puppet { flat, mesh } => {
                 let [small, large] = mesh.sizes(&layer.xform, w, h);
@@ -999,6 +993,7 @@ impl GpuCompositor {
         // One submission a frame: with nested pictures split over several, Vulkan now and then drew one blank.
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.compose(&mut enc, layers, source, canvas, &mut errors);
+        self.made.borrow_mut().clear();
         let flat = clear.then(|| self.flatten(&mut enc, canvas, None));
         enc.copy_texture_to_buffer(
             flat.as_ref().map_or(&t.texture, |f| f.texture()).as_image_copy(),
@@ -1088,15 +1083,15 @@ impl GpuCompositor {
                 | Source::Matted { .. }
                 | Source::Puppet { .. }
                 | Source::Moments { .. } => {
-                    let key = (self.made.borrow().0 > 0).then(|| still(layer));
-                    let known = key.as_ref().and_then(|k| {
+                    let key = still(layer);
+                    let known = {
                         let made = self.made.borrow();
                         let same = |m: &&Made| {
                             let grown = x.scale.max(1.0) / m.scale;
-                            m.size == (w, h) && (0.9..1.1).contains(&grown) && m.layer == *k
+                            m.size == (w, h) && (0.9..1.1).contains(&grown) && m.layer == key
                         };
-                        made.1.iter().find(same).map(|m| (m.view.clone(), m.base))
-                    });
+                        made.iter().find(same).map(|m| (m.view.clone(), m.base))
+                    };
                     match known.map_or_else(
                         || {
                             let (input, size) = self.input(enc, layer, source, w, h)?;
@@ -1107,15 +1102,13 @@ impl GpuCompositor {
                         Ok,
                     ) {
                         Ok(v) => {
-                            if let Some(layer) = key {
-                                self.made.borrow_mut().1.push(Made {
-                                    layer,
-                                    scale: x.scale.max(1.0),
-                                    size: (w, h),
-                                    view: v.0.clone(),
-                                    base: v.1,
-                                });
-                            }
+                            self.made.borrow_mut().push(Made {
+                                layer: key,
+                                scale: x.scale.max(1.0),
+                                size: (w, h),
+                                view: v.0.clone(),
+                                base: v.1,
+                            });
                             v
                         }
                         Err(e) => {

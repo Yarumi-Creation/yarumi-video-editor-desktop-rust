@@ -53,6 +53,20 @@ Before they were drawn on the GPU, both took the CPU time even with a GPU presen
 
 A plain layer took 5.2 ms on the GPU in the same run, reading the picture back included.
 
+## VFX compositions: 2026-12-26, Windows 11, NVIDIA GTX 1080 Ti (Direct3D 12), release build
+
+`cargo run --release -p yarumi-compositor --example bench`, before and after a frame's finished layer pictures were kept
+until the frame is done. Without decoding. The CPU leaves shader effects out.
+
+| 1080p frame | GPU ms before | after |
+|---|---:|---:|
+| one layer, no effects | 5.0 | 5.0 |
+| 4 layers of the same picture | 12.0 | 5.3 |
+| glow | 12.7 | 13.8 |
+| lens blur | 10.5 | 11.0 |
+| footage, 9 shapes, 2,000 particles, 4 shader effects, blur | 28.7 | 29.8 |
+| one node used 8 times | 119.9 | 15.7 |
+
 ## Playback with decoding: 2026-12-23, Windows 11, NVIDIA GTX 1080 Ti (Vulkan), release build
 
 ```
