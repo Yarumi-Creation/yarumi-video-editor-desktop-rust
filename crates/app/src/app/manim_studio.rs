@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use yarumi_core::AssetId;
 use yarumi_project::ManimLink;
-use yarumi_ui::{MainWindow, ManimToken, ManimUi};
+use yarumi_ui::{CodeToken, MainWindow, ManimUi};
 
 const LOG_LINES: usize = 200;
 
@@ -92,6 +92,16 @@ fn run_steps(run: &Mutex<Run>, cwd: &Path, steps: &[(String, Vec<String>)]) -> R
     Ok(())
 }
 
+/// Padded with spaces up to its column, as the code editor needs it.
+pub(super) fn code_token(t: manim::Token) -> CodeToken {
+    CodeToken {
+        text: format!("{}{}", " ".repeat(t.col), t.text).into(),
+        line: t.line as i32,
+        col: t.col as i32,
+        kind: t.kind as i32,
+    }
+}
+
 impl App {
     fn manim_log(&mut self, line: impl Into<String>) {
         let log = &mut self.manim.log;
@@ -107,14 +117,9 @@ impl App {
 
     fn set_scenes(&self, ui: &MainWindow) {
         let g = ui.global::<ManimUi>();
-        let tokens: Vec<ManimToken> = manim::highlight(&self.manim.script)
+        let tokens: Vec<CodeToken> = manim::highlight(&self.manim.script)
             .into_iter()
-            .map(|t| ManimToken {
-                text: format!("{}{}", " ".repeat(t.col), t.text).into(),
-                line: t.line as i32,
-                col: t.col as i32,
-                kind: t.kind as i32,
-            })
+            .map(code_token)
             .collect();
         g.set_tokens(ModelRc::from(Rc::new(VecModel::from(tokens))));
         g.set_line_count(self.manim.script.matches('\n').count() as i32 + 1);

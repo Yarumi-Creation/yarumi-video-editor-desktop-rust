@@ -27,6 +27,8 @@ export struct PluginParamRow {
 
 export struct AppliedPlugin {
     name: string,
+    // Its code can be edited in the VFX Studio.
+    shader: bool,
     params: [PluginParamRow],
 }
 
@@ -58,7 +60,7 @@ export component EffectsBrowser inherits Panel {
                 padding: 8px;
                 spacing: 6px;
                 alignment: start;
-                Text { text: "PLUGINS — FFmpeg filter chains from JSON manifests, applied after decoding"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+                Text { text: "EFFECTS — shaders and FFmpeg filters; edit shader code in the VFX Studio"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
                 for p[i] in EffectsUi.plugins: HorizontalLayout {
                     spacing: 8px;
                     VerticalLayout {
@@ -79,7 +81,7 @@ export component EffectsBrowser inherits Panel {
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    TextButton { text: "Open plugins folder"; tip: "Put plugin manifests (.json) here, then Reload"; clicked => { EffectsUi.open-plugin-folder(); } }
+                    TextButton { text: "Open plugins folder"; tip: "Put .json manifests and .wgsl shaders here, then Reload"; clicked => { EffectsUi.open-plugin-folder(); } }
                     TextButton { text: "Reload"; tip: "Read the plugins folder again"; clicked => { EffectsUi.reload-plugins(); } }
                 }
                 Text { text: EffectsUi.plugin-note; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }

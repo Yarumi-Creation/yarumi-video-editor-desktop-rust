@@ -14,7 +14,9 @@ lists what was found. Nothing else is inferred from the GPU name.
 - The **GPU compositor** (`gpu.rs`, `composite.wgsl`) draws each layer with a WGSL shader: transform,
   opacity, grade (brightness, contrast, saturation), wipe transitions (edge, diagonal, iris, clock, box,
   barn door) and shape masks (rectangle, ellipse, freeform polygon). It asks wgpu for a high-performance
-  adapter and reads the result back as RGBA.
+  adapter and reads the result back as RGBA. On Windows that is Direct3D 12, with Vulkan as the fallback: with
+  several Vulkan devices at work at once, NVIDIA's driver 581.57 (GTX 1080 Ti) left about 2 % of intermediate
+  pictures empty. `WGPU_BACKEND=vulkan` still selects Vulkan. Whether Vulkan on Linux has the fault is not known.
 - The **CPU compositor** (`lib.rs`) renders the same layer plans and is the reference: an integration
   test (`tests/gpu.rs`) compares the two pixel by pixel when a GPU is present.
 - If no adapter opens, or the export setting turns it off, the CPU compositor is used and the reason is

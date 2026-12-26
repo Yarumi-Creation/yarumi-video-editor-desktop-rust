@@ -34,6 +34,7 @@ mod nodes;
 mod params;
 pub mod quality;
 mod sequences;
+mod shader;
 mod subtitles;
 mod update;
 mod vfx;
@@ -195,6 +196,7 @@ pub struct App {
     graph: Option<yarumi_timeline::Prop>,
     /// Parameter whose formula is shown, with a text that could not be applied and its clip.
     formula: Option<(yarumi_timeline::Prop, Option<(ClipId, String)>)>,
+    shader: shader::Draft,
     /// Pen tool: the key pressed on (clip, property, sequence frame), moved or removed on release.
     pen_grab: Option<(ClipId, Prop, i64)>,
     /// Curve editor drag in progress: the live points of the edited curve and the grabbed index.
@@ -420,6 +422,7 @@ impl App {
             transcribing: None,
             graph: None,
             formula: None,
+            shader: shader::Draft::default(),
             pen_grab: None,
             curve_drag: None,
             shown_workspace: -1,
@@ -473,6 +476,7 @@ impl App {
 
     fn refresh(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        self.sync_shader();
         let seq = self.editor.sequence();
         let rate = seq.rate;
 
@@ -898,6 +902,7 @@ impl App {
         self.refresh_params(ui);
         self.refresh_mixer(ui);
         self.refresh_effects(ui);
+        self.refresh_shader(ui);
         self.refresh_color(ui);
         self.refresh_media(ui);
         self.refresh_motion(ui);
@@ -2377,6 +2382,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     quality::wire(ui, app);
     graph::wire(ui, app);
     formula::wire(ui, app);
+    shader::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));

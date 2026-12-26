@@ -232,3 +232,59 @@ export component Field inherits Rectangle {
         }
     }
 }
+
+// A coloured run of code, space-padded to its column (kind: 0 keyword, 1 string, 2 comment, 3 number, 4 the name a
+// definition gives).
+export struct CodeToken { text: string, line: int, col: int, kind: int }
+
+// Multi-line code editor with colours that Rust works out from `text` on every edit.
+export component CodeEditor inherits Rectangle {
+    in-out property <string> text;
+    in property <[CodeToken]> tokens;
+    // Lines in `text` as the editor lays them out (a trailing newline starts one more).
+    in property <int> line-count: 1;
+    in property <string> label;
+    callback edited(string);
+    callback done;
+    background: #000;
+    Flickable {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        height: parent.height - 16px;
+        content-width: max(self.width, editor.preferred-width);
+        content-height: max(self.height, editor.preferred-height);
+        editor := TextInput {
+            width: max(parent.width, self.preferred-width);
+            height: max(parent.height, self.preferred-height);
+            text <=> root.text;
+            single-line: false;
+            wrap: no-wrap;
+            font-family: "Consolas";
+            font-size: 13px;
+            color: Theme.text;
+            selection-background-color: Theme.accent-dim;
+            accessible-label: root.label;
+            edited => { root.edited(self.text); }
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.done(); return accept; }
+                if e.text == Key.Tab { return accept; } // keep focus in the editor; indent with spaces
+                reject
+            }
+        }
+        // Colour drawn over the editor's own glyphs, so the caret, selection and screen-reader text
+        // stay the TextInput's (Text takes no input). Rust pads each run with spaces up to its column,
+        // so it is shaped exactly like the editor's line. A Text's line height differs from the
+        // TextInput's line spacing, hence the editor's own height per line.
+        // shortcut: assumes one cell per character (no tabs or wide glyphs); measure runs if those matter.
+        for t in root.tokens: Text {
+            x: 0;
+            y: t.line * editor.preferred-height / max(1, root.line-count);
+            text: t.text;
+            font-family: editor.font-family;
+            font-size: editor.font-size;
+            accessible-role: none;
+            color: t.kind == 0 ? Theme.accent : t.kind == 1 ? #8fd694 : t.kind == 2 ? Theme.text-faint : t.kind == 3 ? #f2b36b : #7cc7ff;
+        }
+    }
+}

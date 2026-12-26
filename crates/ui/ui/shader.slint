@@ -1,0 +1,94 @@
+import { Theme } from "theme.slint";
+import { TextButton, Chip, Field, CodeEditor, CodeToken } from "widgets.slint";
+import { EffectsUi } from "effects.slint";
+
+// Effects of the selected layer and the code of its shader effects; driven from Rust (crates/app/src/app/shader.rs).
+export global ShaderUi {
+    // The effect whose code is shown, as an index into `EffectsUi.applied`; -1 for none.
+    in property <int> index: -1;
+    in-out property <string> code;
+    in property <[CodeToken]> tokens;
+    in property <int> line-count: 1;
+    // What is wrong with the code, or that it is applied.
+    in property <string> message;
+    in property <bool> failed;
+    // The text differs from the effect on the layer.
+    in property <bool> changed;
+    callback edited(string);
+    // "new", "apply", "revert", "save"
+    callback action(string);
+    callback open(int);
+}
+
+export component ShaderEditor inherits HorizontalLayout {
+    callback done;
+    padding: 8px;
+    spacing: 8px;
+    if ShaderUi.index >= 0: VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 6px;
+        CodeEditor {
+            vertical-stretch: 1;
+            text <=> ShaderUi.code;
+            tokens: ShaderUi.tokens;
+            line-count: ShaderUi.line-count;
+            label: "Shader code";
+            edited(t) => { ShaderUi.edited(t); }
+            done => { root.done(); }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            TextButton { text: "Apply"; primary: ShaderUi.changed; enabled: ShaderUi.changed && !ShaderUi.failed; tip: "Put this code on the layer (one undo step)"; clicked => { ShaderUi.action("apply"); root.done(); } }
+            TextButton { text: "Revert"; enabled: ShaderUi.changed; tip: "Back to the code on the layer"; clicked => { ShaderUi.action("revert"); root.done(); } }
+            TextButton { text: "Save as effect"; enabled: !ShaderUi.failed; tip: "Save this code in your plugins folder under its @name, so it is in the list for every project"; clicked => { ShaderUi.action("save"); root.done(); } }
+            Text { horizontal-stretch: 1; text: ShaderUi.message; color: ShaderUi.failed ? #e5484d : Theme.text-dim; font-size: Theme.fs-small; wrap: word-wrap; vertical-alignment: center; }
+        }
+    }
+    if ShaderUi.index < 0: Text {
+        horizontal-stretch: 1;
+        text: EffectsUi.can-add-plugin ? "Add a shader effect on the right, or start a new one." : "Select one picture layer to add effects to it.";
+        color: Theme.text-dim;
+        font-size: Theme.fs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Flickable {
+        width: 340px;
+        interactive: false;
+        content-width: self.width;
+        content-height: side.preferred-height;
+        side := VerticalLayout {
+            width: parent.width;
+            spacing: 6px;
+            alignment: start;
+            if EffectsUi.applied.length > 0: Text { text: "ON THIS LAYER, in order"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+            for e[ei] in EffectsUi.applied: VerticalLayout {
+                spacing: 3px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: e.name; color: ei == ShaderUi.index ? Theme.accent : Theme.text; font-size: Theme.fs; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                    if e.shader: Chip { height: 20px; text: "Code"; on: ei == ShaderUi.index; clicked => { ShaderUi.open(ei); root.done(); } }
+                    Chip { height: 20px; text: "Remove"; clicked => { EffectsUi.remove-plugin(ei); root.done(); } }
+                }
+                for prm[pi] in e.params: HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: prm.label; color: Theme.text-dim; font-size: Theme.fs; width: 130px; vertical-alignment: center; overflow: elide; }
+                    Field { width: 80px; value: prm.value; label: prm.label + " (" + prm.range + ")"; accepted(t) => { EffectsUi.set-plugin-param(ei, pi, t); } done => { root.done(); } }
+                    Text { text: prm.range; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+                }
+            }
+            Text { text: "ADD"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+            Chip { height: 20px; text: "New shader"; clicked => { ShaderUi.action("new"); root.done(); } }
+            for line in Math.ceil(EffectsUi.plugins.length / 2): HorizontalLayout {
+                spacing: 6px;
+                for n in [line * 2, line * 2 + 1]: Chip {
+                    horizontal-stretch: 1;
+                    height: 20px;
+                    visible: n < EffectsUi.plugins.length;
+                    text: self.visible ? EffectsUi.plugins[n].name : "";
+                    clicked => { EffectsUi.add-plugin(n); root.done(); }
+                }
+            }
+        }
+    }
+}

@@ -9,6 +9,7 @@ mod key;
 mod lut;
 mod pattern;
 mod pool;
+pub mod shader;
 mod text;
 
 pub use gpu::GpuCompositor;
@@ -260,6 +261,8 @@ pub struct Layer {
     pub mask: Option<yarumi_timeline::Mask>,
     /// Filter-plugin chains run on the pixels right after decoding (media, text and nested layers).
     pub filters: Vec<String>,
+    /// Custom shader effects, run after the filters (GPU only).
+    pub shaders: Vec<shader::ShaderPass>,
     /// How the layer combines with those below (adjustment layers always replace).
     pub blend: BlendMode,
 }
@@ -279,6 +282,7 @@ impl Layer {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            shaders: Vec::new(),
             blend: BlendMode::Normal,
         }
     }
@@ -299,12 +303,14 @@ impl Layer {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            shaders: Vec::new(),
             blend: BlendMode::Normal,
         }
     }
     /// Covers the whole canvas with opaque pixels (so everything below can be skipped).
     fn is_opaque_full(&self) -> bool {
         matches!(self.source, Source::Matte(c) if c[3] == 255)
+            && self.shaders.is_empty()
             && self.xform.is_identity()
             && self.wipe.is_none()
             && self.mask.is_none()
@@ -651,10 +657,20 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
     let wheels = Some(c.wheels).filter(|w| !w.is_identity() && source.has_pixels());
     let lut = c.lut.clone().filter(|_| source.has_pixels());
     let filters = if source.has_pixels() && !adjustment {
-        c.effects.iter().map(|e| e.chain()).collect()
+        let chains = c.effects.iter().filter(|e| e.shader.is_empty());
+        chains.map(|e| e.chain()).collect()
     } else {
         Vec::new()
     };
+    let time = (frame - c.start) as f64 / seq.rate.to_f64();
+    let shaders = c.effects.iter().filter(|e| !e.shader.is_empty());
+    let shaders = shaders.map(|e| shader::ShaderPass {
+        name: e.name.clone(),
+        code: e.shader.clone(),
+        params: e.values(),
+        time: time as f32,
+    });
+    let shaders = shaders.collect();
     (xform.opacity > 0.0 && xform.scale > 0.0).then_some(Layer {
         source,
         xform,
@@ -668,6 +684,7 @@ fn dressed(seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fade: f64, sou
         wipe: None,
         mask: seq.mask_at(c, frame),
         filters,
+        shaders,
         blend: if adjustment { BlendMode::Normal } else { c.blend_mode },
     })
 }
@@ -752,6 +769,12 @@ fn render_over(
     for layer in &layers[first..] {
         let x = &layer.xform;
         let solid = |c: [u8; 4]| [c[0], c[1], c[2], (c[3] as f32 * x.opacity).round() as u8];
+        errors.extend(
+            layer
+                .shaders
+                .iter()
+                .map(|s| format!("{} is left out: shader effects need a GPU", s.name)),
+        );
         let mode = layer.blend;
         let plain = layer.wipe.is_none() && layer.mask.is_none() && mode == BlendMode::Normal;
         let wipe = layer.wipe.as_ref();
@@ -2046,6 +2069,7 @@ mod tests {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            shaders: Vec::new(),
             blend: BlendMode::Normal,
         };
         let (c, _) = render(std::slice::from_ref(&red), &mut Failing, 8, 8);
@@ -2101,6 +2125,7 @@ mod tests {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            shaders: Vec::new(),
             blend: BlendMode::Normal,
         };
         let (c, errors) = render(std::slice::from_ref(&media), &mut Solid(200), 8, 8);

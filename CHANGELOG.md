@@ -18,6 +18,12 @@
 - Pattern layers, drawn on the GPU: gradients, stripes, rings, waves, checks, grids, dots, noise, turbulence and
   cells, in two colours. Size, angle, shift and softness take keyframes and formulas; noise repeats exactly for a
   given seed. They also work as mattes.
+- Fixed: with an NVIDIA card on Windows, a nested sequence or an effect could come out black in single frames while
+  the preview and an export used the GPU at the same time. Yarumi now draws with Direct3D 12 there, not Vulkan.
+- Shader effects: glow, light rays, turbulent displacement, ripple, swirl, lens distortion, kaleidoscope, halftone,
+  posterize, CRT screen, digital glitch and plasma. They work on footage, solids and adjustment layers. The VFX Studio
+  has an editor for their code (WGSL) with colours, mistakes by line and a live picture, and saves your own effects.
+  Shader effects need a GPU; without one they are left out and reported.
 - Nested sequences and track mattes are drawn on the GPU, about 7 to 8 times faster than before at 1080p.
 - Projects are saved in format 3. Earlier projects open as before; earlier versions of Yarumi cannot open new ones.
 - Yarumi's own code is now under the MIT licence. The packages as a whole are under GPL-3.0 because of FFmpeg.

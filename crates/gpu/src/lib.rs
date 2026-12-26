@@ -18,6 +18,27 @@ pub fn instance() -> wgpu::Instance {
     wgpu::Instance::new(desc)
 }
 
+/// The adapter to draw with. On Windows Direct3D 12 comes before Vulkan: while several Vulkan devices are at work
+/// (preview and export), NVIDIA's driver 581.57 now and then loses what was drawn into a new texture, which gave
+/// black layers in about 2 % of frames; Direct3D 12 gave none. `WGPU_BACKEND` still decides when it is set.
+pub fn adapter() -> Result<wgpu::Adapter, wgpu::RequestAdapterError> {
+    let request = |instance: wgpu::Instance| {
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+    };
+    if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        desc.backends = wgpu::Backends::DX12;
+        let real = |a: &wgpu::Adapter| a.get_info().device_type != wgpu::DeviceType::Cpu;
+        if let Some(a) = request(wgpu::Instance::new(desc)).ok().filter(real) {
+            return Ok(a);
+        }
+    }
+    request(instance())
+}
+
 /// Enumerates every adapter wgpu can see across the native backends.
 pub fn adapters() -> Vec<AdapterSummary> {
     let instance = instance();
@@ -49,7 +70,8 @@ pub fn preferred(list: &[AdapterSummary]) -> Option<&AdapterSummary> {
         "Cpu" => 4,
         _ => 3,
     };
-    list.iter().min_by_key(|a| rank(a))
+    // Direct3D 12 first among equals, as in `adapter`.
+    list.iter().min_by_key(|a| (rank(a), a.backend != "Dx12"))
 }
 
 #[cfg(test)]

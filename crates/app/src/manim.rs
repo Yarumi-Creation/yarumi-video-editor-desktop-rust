@@ -83,10 +83,16 @@ const KEYWORDS: &[&str] = &[
     "not", "or", "pass", "raise", "return", "self", "try", "while", "with", "yield",
 ];
 
-/// Python tokens worth colouring; plain identifiers and punctuation are left out.
+/// Python tokens worth colouring.
+pub fn highlight(src: &str) -> Vec<Token> {
+    highlight_as(src, "#", KEYWORDS)
+}
+
+/// Tokens worth colouring in a language with these line comments and keywords; plain identifiers and
+/// punctuation are left out.
 // shortcut: no f-string interiors, string prefixes other than a lone letter, or line continuations;
 // a full tokenizer is only worth it if users report miscoloured scripts.
-pub fn highlight(src: &str) -> Vec<Token> {
+pub fn highlight_as(src: &str, comment: &str, keywords: &[&str]) -> Vec<Token> {
     let mut out = Vec::new();
     // Delimiter of a triple-quoted string still open from an earlier line.
     let mut open: Option<&str> = None;
@@ -118,7 +124,7 @@ pub fn highlight(src: &str) -> Vec<Token> {
         }
         while i < chars.len() {
             let c = chars[i];
-            if c == '#' {
+            if chars[i..].iter().take(comment.len()).copied().eq(comment.chars()) {
                 push(i, chars.len(), TokenKind::Comment);
                 break;
             }
@@ -169,8 +175,8 @@ pub fn highlight(src: &str) -> Vec<Token> {
                 if after_def {
                     push(i, e, TokenKind::Name);
                     after_def = false;
-                } else if KEYWORDS.contains(&word.as_str()) {
-                    after_def = word == "def" || word == "class";
+                } else if keywords.contains(&word.as_str()) {
+                    after_def = matches!(word.as_str(), "def" | "class" | "fn" | "struct");
                     push(i, e, TokenKind::Keyword);
                 }
                 i = e;

@@ -29,6 +29,8 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
 - Optional sequence field `buses` (omitted when empty): `[{ id, name, volume (dB), muted, comp }]`, `comp` shaped like a track's; optional audio track field `bus` (a bus `id`; omitted = master) and `send` (`{ bus, level }`, level in dB; omitted = no aux send).
 - Optional parameter field `expr`: a formula (at most 1000 characters; see `crates/timeline/src/expr.rs`), not for
   the speed ramp.
+- An entry of `effects` may have `shader` (WGSL code, at most 20,000 characters) instead of `filter`; its parameters
+  are read as `p.<id>`. The code is checked again before it runs (`crates/compositor/src/shader.rs`).
 - Optional clip field `pattern` (pattern clips; omitted when default): `{ kind, from: [r, g, b, a], to, detail, seed }`.
   `kind` is `"Linear"`, `"Radial"`, `"Conical"`, `"Stripes"`, `"Rings"`, `"Waves"`, `"Checker"`, `"Grid"`, `"Dots"`,
   `"Noise"`, `"Turbulence"` or `"Cells"`. `params.pattern_size` (% of the frame height, default 25), `pattern_angle`

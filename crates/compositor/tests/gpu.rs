@@ -93,6 +93,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            shaders: Vec::new(),
             blend: Default::default(),
         },
         Layer {
@@ -114,6 +115,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            shaders: Vec::new(),
             blend: Default::default(),
         },
         Layer::media("g", Rational::ZERO), // identity media: CPU fast path vs GPU general path
@@ -207,6 +209,7 @@ fn gpu_matches_cpu_reference() {
             wipe: None,
             mask: None,
             filters: Vec::new(),
+            shaders: Vec::new(),
             blend: Default::default(),
         },
     ];
@@ -470,5 +473,130 @@ fn gpu_patterns_match_cpu() {
                 cpu.len()
             );
         }
+    }
+}
+
+fn with_shader(code: &str) -> Layer {
+    let (e, _) = yarumi_compositor::shader::parse("test", code).unwrap();
+    Layer {
+        shaders: vec![yarumi_compositor::shader::ShaderPass {
+            name: e.name.clone(),
+            code: e.shader.clone(),
+            params: e.values(),
+            time: 0.4,
+        }],
+        ..Layer::media("g", Rational::ZERO)
+    }
+}
+
+/// Custom shaders get the picture, their parameters, the size and the time; endless loops end; and code that
+/// does not compile leaves the picture as it was.
+#[test]
+fn gpu_runs_custom_shaders() {
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let mut draw = |layers: &[Layer]| gpu.render(layers, &mut Gradient, 64, 36).unwrap();
+    let (plain, _) = draw(&[Layer::media("g", Rational::ZERO)]);
+    let head = "// @name T\n// @param a 0 1 0.25 A\n// @param b 0 1 0.5 B\n\
+                fn effect(uv: vec2f, colour: vec4f) -> vec4f {";
+    let (px, errors) = draw(&[with_shader(&format!("{head} return pick(uv); }}"))]);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(px.iter().zip(&plain).all(|(a, b)| a.abs_diff(*b) <= 1));
+    let (px, _) = draw(&[with_shader(&format!(
+        "{head} return vec4f(p.a, p.b, time, size.x / 128.0); }}"
+    ))]);
+    // Half transparent over black.
+    assert!(
+        px[0].abs_diff(32) < 2 && px[1].abs_diff(64) < 2 && px[2].abs_diff(51) < 2,
+        "{:?}",
+        &px[..4]
+    );
+    let endless = format!("{head} var x = 0.0; while true {{ x += 0.001; }} return vec4f(x, 0.0, 0.0, 1.0); }}");
+    let (px, errors) = draw(&[with_shader(&endless)]);
+    assert!(errors.is_empty() && px[0] == 255, "{errors:?} {}", px[0]);
+    let mut broken = with_shader(&format!("{head} return colour; }}"));
+    broken.shaders[0].code = "fn effect(".into();
+    let (px, errors) = draw(&[broken]);
+    assert!(errors.len() == 1 && errors[0].contains("T is left out"), "{errors:?}");
+    assert!(px.iter().zip(&plain).all(|(a, b)| a.abs_diff(*b) <= 1));
+    // On a solid it draws a picture of its own; on an adjustment layer it changes everything below.
+    let negative = with_shader(&format!(
+        "{head} return vec4f(vec3f(1.0) - colour.rgb, 1.0) * vec4f(uv.x, 1.0, 1.0, 1.0); }}"
+    ));
+    let solid = Layer {
+        source: Source::Matte([0, 0, 0, 255]),
+        ..negative.clone()
+    };
+    let (px, _) = draw(&[solid]);
+    assert!(px[0] < 5 && px[63 * 4] > 250 && px[1] == 255);
+    let over = Layer {
+        source: Source::Adjustment,
+        ..negative
+    };
+    let (px, _) = draw(&[Layer::matte([255, 255, 0, 255]), over]);
+    assert_eq!(px[..4], [0, 0, 255, 255]);
+    // Without a GPU the clip stays and the reason is reported.
+    let (_, errors) = render(
+        &[with_shader(&format!("{head} return colour; }}"))],
+        &mut Gradient,
+        64,
+        36,
+    );
+    assert!(errors[0].contains("need a GPU"));
+}
+
+/// Every shader that ships compiles on this GPU and changes the picture.
+#[test]
+fn shipped_shaders_work() {
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shaders");
+    let (plain, _) = gpu
+        .render(&[Layer::media("g", Rational::ZERO)], &mut Checker, 320, 180)
+        .unwrap();
+    let mut n = 0;
+    for f in std::fs::read_dir(dir).unwrap() {
+        let path = f.unwrap().path();
+        let layer = with_shader(&std::fs::read_to_string(&path).unwrap());
+        let (px, errors) = gpu.render(&[layer], &mut Checker, 320, 180).unwrap();
+        assert!(errors.is_empty(), "{path:?}: {errors:?}");
+        let change = px.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / px.len() as f64;
+        assert!(change > 1.0, "{path:?} changes the picture by {change}");
+        n += 1;
+    }
+    assert_eq!(n, 12);
+}
+
+/// Preview, multicam grid and export each have a GPU device of their own, and none may lose a picture.
+#[test]
+fn gpu_devices_at_work_together_lose_nothing() {
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let Ok(mut gpu) = GpuCompositor::new() else { return };
+                let inner = vec![Layer::matte([200, 90, 30, 255])];
+                let nest = Source::Nested {
+                    layers: inner,
+                    width: 160,
+                    height: 90,
+                };
+                let layers = [Layer {
+                    source: nest,
+                    ..Layer::matte([0; 4])
+                }];
+                let mut pool = yarumi_compositor::DecoderPool::new(1);
+                for frame in 0..600 {
+                    let (px, _) = gpu.render(&layers, &mut pool, 160, 90).unwrap();
+                    assert!(px[0] > 150, "frame {frame} is blank: {:?}", &px[..4]);
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
     }
 }

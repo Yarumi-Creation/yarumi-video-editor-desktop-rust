@@ -173,6 +173,7 @@ impl App {
                 .iter()
                 .map(|e| AppliedPlugin {
                     name: e.name.as_str().into(),
+                    shader: !e.shader.is_empty(),
                     params: model(
                         e.params
                             .iter()
@@ -191,7 +192,7 @@ impl App {
             p.display().to_string()
         });
         let mut note = format!(
-            "Your plugins folder: {folder}. Manifests are data only (allowed per-frame filters, no files, no code)."
+            "Your plugins folder: {folder}. It takes .json manifests (allowed FFmpeg filters only) and .wgsl shaders, which cannot reach files, programs or the network."
         );
         for e in &self.plugins.1 {
             note.push_str(&format!("\nRefused {e}"));
@@ -204,22 +205,27 @@ impl App {
         let Some(id) = self.plugin_target() else {
             return self.status("Plugins: select one video clip", true);
         };
-        let adjustment = yarumi_project::AssetSource::Adjustment {};
-        if self
-            .clip(id)
-            .and_then(|c| self.project.asset(c.asset))
-            .is_some_and(|a| a.source == adjustment)
-        {
-            return self.status(
-                "Plugins work on a clip's own picture; an adjustment layer uses the colour, blur and sharpen settings",
-                true,
-            );
-        }
         let Some(mut effects) = self.clip(id).map(|c| c.effects.clone()) else {
             return;
         };
         if let Err(e) = f(&mut effects) {
             return self.status(e, true);
+        }
+        // They run on the decoded picture, before shaders get it.
+        effects.sort_by_key(|e| !e.shader.is_empty());
+        // No filter chain runs on these; a colour matte is one flat colour.
+        let bare = self
+            .clip(id)
+            .and_then(|c| self.project.asset(c.asset))
+            .is_some_and(|a| {
+                use yarumi_project::AssetSource::{Adjustment, ColorMatte, Null};
+                matches!(a.source, Adjustment {} | Null {} | ColorMatte { .. })
+            });
+        if bare && effects.first().is_some_and(|e| e.shader.is_empty()) {
+            return self.status(
+                "This effect works on footage, text, patterns and nested sequences; here only shader effects do",
+                true,
+            );
         }
         self.exec(EditCommand::SetEffects { clip: id, effects });
         self.refresh();
@@ -233,8 +239,20 @@ impl App {
         else {
             return;
         };
+        self.add_effect(p);
+    }
+
+    pub(super) fn add_effect(&mut self, effect: yarumi_timeline::PluginEffect) {
+        if !effect.shader.is_empty() {
+            // Shaders come last, so the new one's code is what the editor shows next.
+            self.pick_shader(
+                self.plugin_target()
+                    .and_then(|id| self.clip(id))
+                    .map_or(0, |c| c.effects.len()),
+            );
+        }
         self.edit_effects(|list| {
-            list.push(p);
+            list.push(effect);
             Ok(())
         });
     }

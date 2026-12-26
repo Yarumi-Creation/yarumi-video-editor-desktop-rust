@@ -3,6 +3,7 @@ import { Icons } from "icons.slint";
 import { TextButton, Toggle, PanelHeader, Panel, Chip, Field } from "widgets.slint";
 import { KeyGraph, FormulaBox, ParamsUi } from "params.slint";
 import { NodeEditor, NodesUi } from "nodes.slint";
+import { ShaderEditor } from "shader.slint";
 
 // VFX Studio workspace (compositions and their layers); driven from Rust (crates/app/src/app/vfx.rs).
 export struct SequenceRow {
@@ -299,20 +300,22 @@ export component LayersPanel inherits Panel {
     property <bool> graph;
     property <bool> nodes;
     property <bool> formula;
+    property <bool> shader;
     // Counts requests to show the whole graph.
     property <int> fits;
     VerticalLayout {
         PanelHeader {
-            title: root.nodes ? "NODES" : (root.formula ? "FORMULA" : (root.graph ? "GRAPH" : "LAYERS — top layer first"));
+            title: root.nodes ? "NODES" : (root.formula ? "FORMULA" : root.shader ? "EFFECTS" : (root.graph ? "GRAPH" : "LAYERS — top layer first"));
             HorizontalLayout {
                 x: 200px;
                 height: parent.height;
                 padding: 2px;
                 alignment: start;
                 spacing: 4px;
-                Chip { height: 20px; text: "Graph"; on: root.graph; clicked => { root.graph = !root.graph; root.nodes = false; root.formula = false; root.done(); } }
-                Chip { height: 20px; text: "Nodes"; on: root.nodes; clicked => { root.nodes = !root.nodes; root.graph = false; root.formula = false; root.done(); } }
-                Chip { height: 20px; text: "Formula"; on: root.formula; clicked => { root.formula = !root.formula; root.graph = false; root.nodes = false; root.done(); } }
+                Chip { height: 20px; text: "Graph"; on: root.graph; clicked => { root.graph = !root.graph; root.nodes = false; root.formula = false; root.shader = false; root.done(); } }
+                Chip { height: 20px; text: "Nodes"; on: root.nodes; clicked => { root.nodes = !root.nodes; root.graph = false; root.formula = false; root.shader = false; root.done(); } }
+                Chip { height: 20px; text: "Formula"; on: root.formula; clicked => { root.formula = !root.formula; root.graph = false; root.nodes = false; root.shader = false; root.done(); } }
+                Chip { height: 20px; text: "Effects"; on: root.shader; clicked => { root.shader = !root.shader; root.graph = false; root.nodes = false; root.formula = false; root.done(); } }
                 if root.nodes: Chip { height: 20px; text: "Use nodes"; on: NodesUi.on; clicked => { NodesUi.action("on"); root.fits += 1; root.done(); } }
                 if root.nodes: Chip { height: 20px; text: "+ Merge"; clicked => { NodesUi.action("merge"); root.done(); } }
                 if root.nodes: Chip { height: 20px; text: "+ Matte"; clicked => { NodesUi.action("matte"); root.done(); } }
@@ -320,10 +323,10 @@ export component LayersPanel inherits Panel {
                 if root.nodes: Chip { height: 20px; text: "Remove node"; clicked => { NodesUi.action("delete"); root.done(); } }
                 if root.nodes: Chip { height: 20px; text: "Arrange"; clicked => { NodesUi.action("arrange"); root.fits += 1; root.done(); } }
                 if root.nodes: Chip { height: 20px; text: "Fit"; clicked => { root.fits += 1; root.done(); } }
-                if !root.nodes && !root.formula: Chip { height: 20px; text: "Up"; clicked => { VfxUi.action("up"); root.done(); } }
-                if !root.nodes && !root.formula: Chip { height: 20px; text: "Down"; clicked => { VfxUi.action("down"); root.done(); } }
-                if !root.nodes && !root.formula: Chip { height: 20px; text: "Duplicate"; clicked => { VfxUi.action("duplicate"); root.done(); } }
-                if !root.nodes && !root.formula: Chip { height: 20px; text: "Delete"; clicked => { VfxUi.action("delete"); root.done(); } }
+                if !root.nodes && !root.formula && !root.shader: Chip { height: 20px; text: "Up"; clicked => { VfxUi.action("up"); root.done(); } }
+                if !root.nodes && !root.formula && !root.shader: Chip { height: 20px; text: "Down"; clicked => { VfxUi.action("down"); root.done(); } }
+                if !root.nodes && !root.formula && !root.shader: Chip { height: 20px; text: "Duplicate"; clicked => { VfxUi.action("duplicate"); root.done(); } }
+                if !root.nodes && !root.formula && !root.shader: Chip { height: 20px; text: "Delete"; clicked => { VfxUi.action("delete"); root.done(); } }
             }
         }
         if !VfxUi.is-comp: Text {
@@ -375,7 +378,11 @@ export component LayersPanel inherits Panel {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        if VfxUi.is-comp && !root.graph && !root.nodes && !root.formula: Rectangle {
+        if VfxUi.is-comp && root.shader: ShaderEditor {
+            vertical-stretch: 1;
+            done => { root.done(); }
+        }
+        if VfxUi.is-comp && !root.graph && !root.nodes && !root.formula && !root.shader: Rectangle {
             vertical-stretch: 1;
             clip: true;
             HorizontalLayout {

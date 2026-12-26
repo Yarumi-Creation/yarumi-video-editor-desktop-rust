@@ -1,8 +1,5 @@
 import { Theme } from "theme.slint";
-import { TextButton, PanelHeader, Panel, Chip } from "widgets.slint";
-
-// A coloured run of script text, space-padded to its column (kind: 0 keyword, 1 string, 2 comment, 3 number, 4 def/class name).
-export struct ManimToken { text: string, line: int, col: int, kind: int }
+import { TextButton, PanelHeader, Panel, Chip, CodeEditor, CodeToken } from "widgets.slint";
 
 // Manim Studio; driven from Rust (crates/app/src/app/manim_studio.rs).
 export global ManimUi {
@@ -22,7 +19,7 @@ export global ManimUi {
     in property <string> output-dir;
     callback edited(string);
     // Syntax colouring of `script`, recomputed by Rust on every edit.
-    in property <[ManimToken]> tokens;
+    in property <[CodeToken]> tokens;
     // Lines in `script` as the editor lays them out (a trailing newline starts one more).
     in property <int> line-count: 1;
     // Starter scripts by name; using one replaces the script (the previous one can be restored once).
@@ -49,48 +46,14 @@ export component ManimWorkspace inherits HorizontalLayout {
         horizontal-stretch: 3;
         VerticalLayout {
             PanelHeader { title: "SCENE SCRIPT — Python, Manim Community (indent with spaces)"; }
-            Rectangle {
-                background: #000;
-                Flickable {
-                    x: 8px;
-                    y: 8px;
-                    width: parent.width - 16px;
-                    height: parent.height - 16px;
-                    content-width: max(self.width, editor.preferred-width);
-                    content-height: max(self.height, editor.preferred-height);
-                    editor := TextInput {
-                        width: max(parent.width, self.preferred-width);
-                        height: max(parent.height, self.preferred-height);
-                        text <=> ManimUi.script;
-                        single-line: false;
-                        wrap: no-wrap;
-                        font-family: "Consolas";
-                        font-size: 13px;
-                        color: Theme.text;
-                        selection-background-color: Theme.accent-dim;
-                        accessible-label: "Manim scene script";
-                        edited => { ManimUi.edited(self.text); }
-                        key-pressed(e) => {
-                            if e.text == Key.Escape { root.done(); return accept; }
-                            if e.text == Key.Tab { return accept; } // keep focus in the editor; indent with spaces
-                            reject
-                        }
-                    }
-                    // Colour drawn over the editor's own glyphs, so the caret, selection and screen-reader text
-                    // stay the TextInput's (Text takes no input). Rust pads each run with spaces up to its column,
-                    // so it is shaped exactly like the editor's line. A Text's line height differs from the
-                    // TextInput's line spacing, hence the editor's own height per line.
-                    // shortcut: assumes one cell per character (no tabs or wide glyphs); measure runs if those matter.
-                    for t in ManimUi.tokens: Text {
-                        x: 0;
-                        y: t.line * editor.preferred-height / max(1, ManimUi.line-count);
-                        text: t.text;
-                        font-family: editor.font-family;
-                        font-size: editor.font-size;
-                        accessible-role: none;
-                        color: t.kind == 0 ? Theme.accent : t.kind == 1 ? #8fd694 : t.kind == 2 ? Theme.text-faint : t.kind == 3 ? #f2b36b : #7cc7ff;
-                    }
-                }
+            CodeEditor {
+                vertical-stretch: 1;
+                text <=> ManimUi.script;
+                tokens: ManimUi.tokens;
+                line-count: ManimUi.line-count;
+                label: "Manim scene script";
+                edited(t) => { ManimUi.edited(t); }
+                done => { root.done(); }
             }
         }
     }

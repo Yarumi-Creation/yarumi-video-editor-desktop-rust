@@ -48,12 +48,15 @@ and what comes next. Nothing listed under "Next" exists yet.
   preview, export and the mixer agree; `Clip::param` is the plain value that the Inspector edits.
 - Pattern layers (`compositor/src/pattern.wgsl` and its CPU reference `pattern.rs`): 12 kinds of gradients, shapes and
   noise. Their numbers are ordinary clip parameters.
+- Shader effects (`compositor/src/shader.rs`, `assets/shaders`): a WGSL function `effect(uv, colour)`; name and parameters
+  come from comments. An effect on a clip carries its code, so projects do not depend on the plugins folder. FFmpeg
+  filter effects always run before shaders, because they need the decoded picture on the CPU.
 
 ## Next
 
 | Phase | Content |
 |---|---|
-| 3 | Expressions *(done)*, patterns *(done)*, templates, custom WGSL effects |
+| 3 | Expressions *(done)*, patterns *(done)*, templates, custom WGSL effects *(done)* |
 | 4 | Point tracking, stabilization, animated roto masks, better keying |
 | 5 | 3D layers, cameras, lights, particles |
 | 6 | Rigging, deformation, time effects, audio-driven parameters, Manim as layers |

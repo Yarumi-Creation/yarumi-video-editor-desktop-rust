@@ -1,5 +1,6 @@
 //! Filter plugins: JSON manifests that wrap an FFmpeg filter chain as a clip effect with numeric
-//! parameters. A few ship built in; more are read from the `plugins` folder in the user config folder.
+//! parameters, and shader effects: WGSL files checked by `yarumi_compositor::shader`. A few of each ship built
+//! in; more are read from the `plugins` folder in the user config folder.
 //! Manifests are data only: the chain is checked against the filter allowlist in `yarumi_media`.
 
 use serde::Deserialize;
@@ -53,6 +54,27 @@ const BUILT_IN: [(&str, &str); 4] = [
     ),
 ];
 
+const SHADERS: [(&str, &str); 12] = [
+    ("glow", include_str!("../../../assets/shaders/glow.wgsl")),
+    ("light-rays", include_str!("../../../assets/shaders/light-rays.wgsl")),
+    (
+        "turbulent-displace",
+        include_str!("../../../assets/shaders/turbulent-displace.wgsl"),
+    ),
+    ("ripple", include_str!("../../../assets/shaders/ripple.wgsl")),
+    ("swirl", include_str!("../../../assets/shaders/swirl.wgsl")),
+    ("lens", include_str!("../../../assets/shaders/lens.wgsl")),
+    (
+        "kaleidoscope",
+        include_str!("../../../assets/shaders/kaleidoscope.wgsl"),
+    ),
+    ("halftone", include_str!("../../../assets/shaders/halftone.wgsl")),
+    ("posterize", include_str!("../../../assets/shaders/posterize.wgsl")),
+    ("crt", include_str!("../../../assets/shaders/crt.wgsl")),
+    ("glitch", include_str!("../../../assets/shaders/glitch.wgsl")),
+    ("plasma", include_str!("../../../assets/shaders/plasma.wgsl")),
+];
+
 /// The user's plugin folder (may not exist yet).
 pub fn folder() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "Yarumi", "Yarumi").map(|d| d.config_dir().join("plugins"))
@@ -91,6 +113,7 @@ fn parse(id: &str, text: &str, builtin: bool) -> Result<Plugin, String> {
             id: id.into(),
             name: m.name,
             filter: m.filter,
+            shader: String::new(),
             params: m
                 .params
                 .into_iter()
@@ -107,13 +130,27 @@ fn parse(id: &str, text: &str, builtin: bool) -> Result<Plugin, String> {
     })
 }
 
-/// Built-in plugins, then the user folder's `*.json` (a user plugin replaces a built-in of the same
+fn parse_shader(id: &str, code: &str, builtin: bool) -> Result<Plugin, String> {
+    let (effect, description) = yarumi_compositor::shader::parse(id, code)?;
+    Ok(Plugin {
+        id: id.into(),
+        name: effect.name.clone(),
+        description,
+        builtin,
+        effect,
+    })
+}
+
+/// Built-in plugins, then the user folder's `*.json` and `*.wgsl` (a user plugin replaces a built-in of the same
 /// id). Returns the plugins and one message per manifest that was refused.
 pub fn load() -> (Vec<Plugin>, Vec<String>) {
     let mut plugins: Vec<Plugin> = BUILT_IN
         .iter()
-        .map(|(id, text)| parse(id, text, true).expect("built-in plugins are valid"))
+        .map(|(id, text)| parse(id, text, true))
+        .chain(SHADERS.iter().map(|(id, code)| parse_shader(id, code, true)))
+        .map(|p| p.expect("built-in plugins are valid"))
         .collect();
+    let is = |p: &std::path::Path, kind| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(kind));
     let mut errors = Vec::new();
     let mut files: Vec<PathBuf> = folder()
         .and_then(|d| std::fs::read_dir(d).ok())
@@ -121,7 +158,7 @@ pub fn load() -> (Vec<Plugin>, Vec<String>) {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")))
+        .filter(|p| is(p, "json") || is(p, "wgsl"))
         .collect();
     files.sort();
     for path in files {
@@ -133,10 +170,13 @@ pub fn load() -> (Vec<Plugin>, Vec<String>) {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        match std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|t| parse(&id, &t, false))
-        {
+        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| {
+            if is(&path, "wgsl") {
+                parse_shader(&id, &t, false)
+            } else {
+                parse(&id, &t, false)
+            }
+        }) {
             Ok(p) => {
                 plugins.retain(|q| q.id != p.id);
                 plugins.push(p);

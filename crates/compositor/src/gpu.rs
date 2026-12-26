@@ -18,6 +18,8 @@ pub struct GpuCompositor {
     sampler: wgpu::Sampler,
     target: Option<Target>,
     fx: Fx,
+    /// Pipelines of custom shader effects, by their parameters and code.
+    custom: std::cell::RefCell<std::collections::HashMap<String, Result<wgpu::ComputePipeline, String>>>,
     /// Adapter name and backend, for honest status reporting.
     pub adapter: String,
 }
@@ -58,6 +60,7 @@ struct Canvas<'a> {
 /// Compute pipelines for per-layer effects (effects.wgsl) and stand-ins for unused bindings.
 struct Fx {
     layout: wgpu::BindGroupLayout,
+    pipeline_layout: wgpu::PipelineLayout,
     colour: wgpu::ComputePipeline,
     blur: wgpu::ComputePipeline,
     sharpen: wgpu::ComputePipeline,
@@ -83,14 +86,7 @@ const CLEAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 impl GpuCompositor {
     pub fn new() -> Result<Self, String> {
-        let instance = yarumi_gpu::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            compatible_surface: None,
-            ..Default::default()
-        }))
-        .map_err(|e| format!("no GPU adapter: {e}"))?;
+        let adapter = yarumi_gpu::adapter().map_err(|e| format!("no GPU adapter: {e}"))?;
         let info = adapter.get_info();
         if info.device_type == wgpu::DeviceType::Cpu {
             return Err(format!("only a software adapter is available ({})", info.name));
@@ -235,6 +231,7 @@ impl GpuCompositor {
             sampler,
             target: None,
             fx,
+            custom: Default::default(),
             adapter: format!("{} ({:?})", info.name, info.backend),
         })
     }
@@ -472,6 +469,8 @@ impl GpuCompositor {
         match &layer.source {
             // Filter plugins need the pixels on the CPU.
             _ if !layer.filters.is_empty() => {}
+            // A shader effect covers the whole layer; the colour is the same everywhere.
+            Source::Matte(c) => return Ok((self.upload(1, 1, c), decode_box(&layer.xform, w, h))),
             Source::Pattern(look) => {
                 let (w, h) = decode_box(&layer.xform, w, h);
                 let (none3, none2) = (&self.fx.no_lut, &self.fx.no_image);
@@ -556,6 +555,60 @@ impl GpuCompositor {
         cp.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         drop(cp);
         out
+    }
+
+    /// The picture after the layer's shader effects; one that cannot run is left out and reported.
+    fn shaders(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        input: wgpu::TextureView,
+        (w, h): (u32, u32),
+        layer: &Layer,
+        errors: &mut Vec<String>,
+    ) -> wgpu::TextureView {
+        let (none3, none2) = (&self.fx.no_lut, &self.fx.no_image);
+        layer
+            .shaders
+            .iter()
+            .fold(input, |view, s| match self.shader_pipeline(s) {
+                Ok(p) => self.compute(enc, &p, s.uniforms(w, h), (w, h), [&view, none3, none2, none2]),
+                Err(e) => {
+                    errors.push(format!("{} is left out: {e}", s.name));
+                    view
+                }
+            })
+    }
+
+    /// The compiled pipeline of a shader effect, kept for the next frames.
+    fn shader_pipeline(&self, s: &crate::shader::ShaderPass) -> Result<wgpu::ComputePipeline, String> {
+        let ids: Vec<&str> = s.params.iter().map(|p| p.0.as_str()).collect();
+        let key = format!("{}\n{}", ids.join(" "), s.code);
+        let mut made = self.custom.borrow_mut();
+        if let Some(p) = made.get(&key) {
+            return p.clone();
+        }
+        let built = crate::shader::checked(&s.code, &ids).and_then(|source| {
+            // The check above uses the same compiler, but a driver may still refuse; that must not end the program.
+            let scopes =
+                [wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::Internal].map(|f| self.device.push_error_scope(f));
+            let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("custom"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+            let pipeline = self.fx.pipeline(&self.device, &module, "yr_main");
+            let failed = scopes
+                .into_iter()
+                .rev()
+                .filter_map(|scope| pollster::block_on(scope.pop()))
+                .last();
+            failed.map_or(Ok(pipeline), |e| Err(format!("the graphics driver refused it: {e}")))
+        });
+        // Editing a shader makes many versions; the old ones are not needed.
+        if made.len() >= 64 {
+            made.clear();
+        }
+        made.insert(key, built.clone());
+        built
     }
 
     /// `input` (`fw`×`fh`) after the layer's key, LUT, colour tables, blur and sharpen, run as compute passes
@@ -720,12 +773,13 @@ impl GpuCompositor {
         for layer in &layers[first..] {
             let x = &layer.xform;
             let (view, base) = match &layer.source {
-                Source::Matte(c) => (self.upload(1, 1, c), (w as f32, h as f32)),
+                Source::Matte(c) if layer.shaders.is_empty() => (self.upload(1, 1, c), (w as f32, h as f32)),
                 Source::Missing => (self.upload(1, 1, &OFFLINE), (w as f32, h as f32)),
                 Source::Adjustment => {
                     let below = self.canvas_copy(enc, canvas, &groups, clear);
                     groups.clear();
                     clear = false;
+                    let below = self.shaders(enc, below, (w, h), layer, errors);
                     match self.effects(enc, below, (w, h), layer, w, h) {
                         Ok(view) => (view, (w as f32, h as f32)),
                         Err(e) => {
@@ -734,13 +788,15 @@ impl GpuCompositor {
                         }
                     }
                 }
-                Source::Media { .. }
+                Source::Matte(_)
+                | Source::Media { .. }
                 | Source::MediaBlend { .. }
                 | Source::Text { .. }
                 | Source::Pattern(_)
                 | Source::Nested { .. }
                 | Source::Matted { .. } => {
                     match self.input(enc, layer, source, w, h).and_then(|(input, size)| {
+                        let input = self.shaders(enc, input, size, layer, errors);
                         let view = self.effects(enc, input, size, layer, w, h)?;
                         Ok((view, fit(size.0, size.1, w, h)))
                     }) {
@@ -893,16 +949,7 @@ impl Fx {
             ..Default::default()
         });
         let patterns = device.create_shader_module(wgpu::include_wgsl!("pattern.wgsl"));
-        let pipeline = |shader: &wgpu::ShaderModule, entry: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&pipeline_layout),
-                module: shader,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
+        let pipeline = |shader, entry| compute_pipeline(device, &pipeline_layout, shader, entry);
         let blank = |dimension, format| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -930,6 +977,27 @@ impl Fx {
             no_lut: blank(wgpu::TextureDimension::D3, wgpu::TextureFormat::Rgba32Float),
             no_image: blank(wgpu::TextureDimension::D2, FORMAT),
             layout,
+            pipeline_layout,
         }
     }
+
+    fn pipeline(&self, device: &wgpu::Device, shader: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
+        compute_pipeline(device, &self.pipeline_layout, shader, entry)
+    }
+}
+
+fn compute_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    entry: &str,
+) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(entry),
+        layout: Some(layout),
+        module: shader,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
+    })
 }

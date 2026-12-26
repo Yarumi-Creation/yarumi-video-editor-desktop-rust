@@ -1360,7 +1360,11 @@ pub struct PluginEffect {
     pub id: String,
     pub name: String,
     /// FFmpeg filter chain with `{param}` placeholders.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filter: String,
+    /// WGSL code of a shader effect, which has no filter chain.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shader: String,
     pub params: Vec<PluginParam>,
 }
 
@@ -1376,20 +1380,28 @@ pub struct PluginParam {
     pub integer: bool,
 }
 
+impl PluginParam {
+    /// The value within its limits, whole when it has to be.
+    fn fitted(&self) -> f64 {
+        let v = if self.min <= self.max {
+            self.value.clamp(self.min, self.max)
+        } else {
+            self.value
+        };
+        if self.integer { v.round() } else { v }
+    }
+}
+
 impl PluginEffect {
+    /// Parameter names and values for a shader.
+    pub fn values(&self) -> Vec<(String, f32)> {
+        self.params.iter().map(|p| (p.id.clone(), p.fitted() as f32)).collect()
+    }
+
     /// The filter chain with every `{param}` replaced by its (clamped) value.
     pub fn chain(&self) -> String {
         self.params.iter().fold(self.filter.clone(), |s, p| {
-            let v = if p.min <= p.max {
-                p.value.clamp(p.min, p.max)
-            } else {
-                p.value
-            };
-            let v = if p.integer {
-                v.round()
-            } else {
-                (v * 10_000.0).round() / 10_000.0
-            };
+            let v = (p.fitted() * 10_000.0).round() / 10_000.0;
             s.replace(&format!("{{{}}}", p.id), &format!("{v}"))
         })
     }
