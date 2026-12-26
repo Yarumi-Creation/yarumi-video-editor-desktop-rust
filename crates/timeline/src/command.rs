@@ -287,6 +287,12 @@ pub enum EditCommand {
         clip: ClipId,
         style: TextStyle,
     },
+    /// Settings of a particles clip; with `params` also its numbers (a preset).
+    SetParticles {
+        clip: ClipId,
+        particles: crate::Particles,
+        params: Option<Box<crate::ParticleParams>>,
+    },
     /// Look of a pattern clip.
     SetPattern {
         clip: ClipId,
@@ -373,6 +379,7 @@ impl EditCommand {
             AddLayers { .. } => "Add Layer",
             SetComposition { .. } => "Composition Settings",
             SetGraph { .. } => "Node Graph",
+            SetParticles { .. } => "Particles",
             SetPattern { .. } => "Pattern",
             SetTrackers { .. } => "Motion Track",
             SetControls { .. } => "Template Controls",
@@ -557,6 +564,20 @@ impl EditCommand {
                     return Err(EditError::NoOp);
                 }
                 p.expr = expr.clone();
+            }
+            SetParticles {
+                clip,
+                particles,
+                params,
+            } => {
+                let c = clip_mut(seq, *clip)?;
+                let params = params.as_ref().unwrap_or(&c.params.particles);
+                if c.particles == *particles && c.params.particles == *params {
+                    return Err(EditError::NoOp);
+                }
+                c.params.particles = params.clone();
+                c.particles = *particles;
+                c.particles.burst = particles.burst.min(crate::Particles::MAX_BURST);
             }
             SetPattern { clip, pattern } => {
                 let c = clip_mut(seq, *clip)?;

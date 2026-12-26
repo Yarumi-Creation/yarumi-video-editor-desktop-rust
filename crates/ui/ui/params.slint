@@ -1,6 +1,6 @@
 import { SettingsBox } from "template.slint";
 import { Theme, Hint } from "theme.slint";
-import { Chip, TextButton, Field } from "widgets.slint";
+import { Chip, TextButton, Field, MenuItem } from "widgets.slint";
 
 export struct ParamRow {
     label: string,
@@ -48,6 +48,29 @@ export global ParamsUi {
     in property <bool> has-text;
     in property <string> text;
     callback set-text(string);
+    // The selection is a particles clip.
+    in property <bool> has-particles;
+    in property <[string]> particle-presets;
+    in property <[string]> particle-emitters;
+    in property <[string]> particle-looks;
+    in property <[string]> particle-colours;
+    // Layers they can come from or look like, and the ones chosen.
+    in property <[string]> particle-layers;
+    in property <string> particle-from;
+    in property <string> particle-sprite;
+    in property <int> particle-emitter;
+    in property <int> particle-look;
+    in property <int> particle-colour;
+    in property <string> particle-start;
+    in property <string> particle-end;
+    in property <string> particle-burst;
+    in property <string> particle-seed;
+    in property <bool> particle-add;
+    in property <bool> particle-running;
+    in property <string> particle-note;
+    // "preset", "emitter", "look", "colours", "from" or "sprite" with a number; "start", "end", "burst" or "seed" with
+    // what was typed; "add" or "running" to switch it.
+    callback set-particles(string, string);
     // The selection is a solid or a light; its colour as #RRGGBB, and which light (-1 for a solid).
     in property <bool> has-fill;
     in property <string> fill;
@@ -204,6 +227,65 @@ component Lever inherits Rectangle {
                 }
             }
             changed has-hover => { Hint.text = self.has-hover ? "Drag to shape the curve between these two keyframes" : ""; }
+        }
+    }
+}
+
+component ParticleChips inherits VerticalLayout {
+    in property <string> title;
+    in property <[string]> names;
+    in property <int> chosen;
+    callback picked(int);
+    // More than five do not fit on one line.
+    property <int> per-line: root.names.length > 5 ? 3 : root.names.length;
+    spacing: 4px;
+    for line in root.names.length > 5 ? 2 : 1: HorizontalLayout {
+        spacing: 2px;
+        Text { text: line == 0 ? root.title : ""; width: 54px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+        for n in root.per-line: Chip {
+            horizontal-stretch: 1;
+            height: 20px;
+            text: root.names[line * root.per-line + n];
+            on: root.chosen == line * root.per-line + n;
+            clicked => { root.picked(line * root.per-line + n); }
+        }
+    }
+}
+
+// A name with a list to choose another from.
+component ChoiceField inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> value;
+    in property <[string]> choices;
+    callback picked(int);
+    spacing: 4px;
+    Text { text: root.title; width: 52px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+    Rectangle {
+        horizontal-stretch: 1;
+        TextButton { width: parent.width; text: root.value; clicked => { menu.show(); } }
+        menu := PopupWindow {
+            y: parent.height;
+            width: parent.width;
+            height: min(root.choices.length, 8) * 22px + 2px;
+            Rectangle {
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.accent;
+                Flickable {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    content-width: self.width;
+                    content-height: root.choices.length * 22px;
+                    VerticalLayout {
+                        for c[k] in root.choices: MenuItem {
+                            text: c;
+                            clicked => { root.picked(k); menu.close(); }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -515,6 +597,44 @@ export component ParamsPanel inherits VerticalLayout {
         }
     }
     SettingsBox { done => { root.done(); } }
+    if ParamsUi.has-particles: VerticalLayout {
+        spacing: 4px;
+        padding-bottom: 4px;
+        function set(what: string, value: string) { ParamsUi.set-particles(what, value); root.done(); }
+        for line in 3: HorizontalLayout {
+            spacing: 4px;
+            for n in 4: Chip {
+                horizontal-stretch: 1;
+                height: 20px;
+                text: ParamsUi.particle-presets[line * 4 + n];
+                clicked => { set("preset", line * 4 + n); }
+            }
+        }
+        ParticleChips { title: "From"; names: ParamsUi.particle-emitters; chosen: ParamsUi.particle-emitter; picked(i) => { set("emitter", i); } }
+        if ParamsUi.particle-from != "": ChoiceField { title: "Layer"; value: ParamsUi.particle-from; choices: ParamsUi.particle-layers; picked(i) => { set("from", i); } }
+        ParticleChips { title: "Look"; names: ParamsUi.particle-looks; chosen: ParamsUi.particle-look; picked(i) => { set("look", i); } }
+        if ParamsUi.particle-sprite != "": ChoiceField { title: "Picture"; value: ParamsUi.particle-sprite; choices: ParamsUi.particle-layers; picked(i) => { set("sprite", i); } }
+        ParticleChips { title: "Colours"; names: ParamsUi.particle-colours; chosen: ParamsUi.particle-colour; picked(i) => { set("colours", i); } }
+        HorizontalLayout {
+            spacing: 4px;
+            Rectangle { width: 56px; }
+            Field { horizontal-stretch: 1; value: ParamsUi.particle-start; label: "First colour as #RRGGBB or #RRGGBBAA"; accepted(t) => { ParamsUi.set-particles("start", t); } done => { root.done(); } }
+            Field { horizontal-stretch: 1; value: ParamsUi.particle-end; label: "Last colour as #RRGGBB or #RRGGBBAA"; accepted(t) => { ParamsUi.set-particles("end", t); } done => { root.done(); } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Chip { horizontal-stretch: 1; height: 20px; text: "Light adds up"; on: ParamsUi.particle-add; clicked => { set("add", ""); } }
+            Chip { horizontal-stretch: 1; height: 20px; text: "Already running"; on: ParamsUi.particle-running; clicked => { set("running", ""); } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Text { text: "At once"; width: 56px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Field { horizontal-stretch: 1; value: ParamsUi.particle-burst; label: "Particles born at once at the start"; accepted(t) => { ParamsUi.set-particles("burst", t); } done => { root.done(); } }
+            Text { text: "Seed"; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+            Field { horizontal-stretch: 1; value: ParamsUi.particle-seed; label: "Seed: another number gives other particles"; accepted(t) => { ParamsUi.set-particles("seed", t); } done => { root.done(); } }
+        }
+        Text { text: ParamsUi.particle-note; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+    }
     if ParamsUi.has-fill: VerticalLayout {
         spacing: 4px;
         padding-bottom: 4px;

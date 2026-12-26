@@ -49,6 +49,8 @@ pub enum AssetSource {
     Media { path: PathBuf, info: MediaInfo },
     /// Generated text; each clip carries its own text (`Clip::text`). Unbounded length.
     Title {},
+    /// Many small pictures that are born, fly and fade; each clip carries its own settings (`Clip::particles`).
+    Particles {},
     /// Generated gradient, geometric pattern or noise; each clip carries its own look (`Clip::pattern`).
     Pattern {},
     /// Draws nothing itself: its clips' colour, blur and sharpen settings apply to the picture below them.

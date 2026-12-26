@@ -689,3 +689,77 @@ fn gpu_devices_at_work_together_lose_nothing() {
         t.join().unwrap();
     }
 }
+
+/// Particles are the same picture on both paths: every look and colouring, flat and in space, and from a layer.
+#[test]
+fn gpu_particles_match_cpu() {
+    use yarumi_core::{AssetId, FrameRate};
+    use yarumi_project::{Asset, AssetSource, Project};
+    use yarumi_timeline::{Clip, Colours, Emitter, Look, Mask, MaskShape, Particles, Prop, Sequence};
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let sources = [
+        AssetSource::Particles {},
+        AssetSource::ColorMatte {
+            rgba: [250, 180, 20, 255],
+        },
+    ];
+    let assets = sources.map(|source| Asset {
+        id: AssetId::new(),
+        name: "a".into(),
+        source,
+    });
+    let mut seq = Sequence::new("s", FrameRate::new(30, 1).unwrap(), 640, 360);
+    let mut p = Clip::new(assets[0].id, "p", 0, 90, None);
+    let mut shape = Clip::new(assets[1].id, "shape", 0, 90, None);
+    shape.mask = Some(Mask {
+        shape: MaskShape::Ellipse,
+        x: 30.0,
+        y: 50.0,
+        width: 25.0,
+        height: 40.0,
+        feather: 2.0,
+        invert: false,
+    });
+    p.params.get_mut(Prop::Gravity).value = 200.0;
+    p.params.get_mut(Prop::Turbulence).value = 60.0;
+    p.params.get_mut(Prop::Spin).value = 90.0;
+    p.params.get_mut(Prop::DotSize).value = 40.0;
+    p.params.get_mut(Prop::Turn).value = 30.0;
+    for (i, look) in Look::ALL.into_iter().enumerate() {
+        p.particles = Particles {
+            emitter: Emitter::ALL[i.min(4)],
+            from: Some(shape.id),
+            look,
+            sprite: Some(shape.id),
+            colours: Colours::ALL[i % 3],
+            start: [255, 200, 90, 255],
+            end: [90, 40, 255, 120],
+            add: i % 2 == 1,
+            ..Particles::default()
+        };
+        p.layer.space = i > 2;
+        p.params.get_mut(Prop::Streak).value = if i % 3 == 1 { 0.1 } else { 0.0 };
+        // The shape itself is hidden; the particles still find it.
+        seq.tracks[0].clips = vec![shape.clone()];
+        seq.tracks[0].hidden = true;
+        seq.tracks[1].clips = vec![p.clone()];
+        let project = Project {
+            assets: assets.to_vec(),
+            sequences: vec![seq.clone()],
+            ..Project::new("p")
+        };
+        let layers = yarumi_compositor::plan(&project, &seq, 45);
+        let (cpu, errors) = render(&layers, &mut Gradient, 320, 180);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        let lit = cpu.as_chunks::<4>().0.iter().filter(|p| p[0] > 20).count();
+        assert!(lit > 200, "{look:?} shows only {lit} pixels");
+        let off = cpu.iter().zip(&got).filter(|(a, b)| a.abs_diff(**b) > 4).count();
+        eprintln!("{look:?}: {lit} lit, {off} off");
+        assert!(off * 500 < cpu.len(), "{look:?}: {off} of {} values differ", cpu.len());
+    }
+}

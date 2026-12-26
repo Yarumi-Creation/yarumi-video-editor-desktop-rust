@@ -115,7 +115,7 @@ pub const VARIABLES: [(&str, &str); 9] = [
 ];
 
 /// Names of the parameters after `this.`, `parent.` and `layer("name").`.
-pub const PROPS: [(&str, Prop); 31] = [
+pub const PROPS: [(&str, Prop); 50] = [
     ("x", Prop::PosX),
     ("y", Prop::PosY),
     ("scale", Prop::Scale),
@@ -147,6 +147,25 @@ pub const PROPS: [(&str, Prop); 31] = [
     ("reach", Prop::Reach),
     ("cone", Prop::Cone),
     ("cone_soft", Prop::ConeSoft),
+    ("rate", Prop::Rate),
+    ("life", Prop::Life),
+    ("speed", Prop::Speed),
+    ("direction", Prop::Direction),
+    ("spread", Prop::Spread),
+    ("vary", Prop::Vary),
+    ("emit_width", Prop::EmitWidth),
+    ("emit_height", Prop::EmitHeight),
+    ("emit_depth", Prop::EmitDepth),
+    ("gravity", Prop::Gravity),
+    ("wind", Prop::Wind),
+    ("drag", Prop::Drag),
+    ("turbulence", Prop::Turbulence),
+    ("dot_size", Prop::DotSize),
+    ("end_size", Prop::EndSize),
+    ("spin", Prop::Spin),
+    ("streak", Prop::Streak),
+    ("fade_in", Prop::FadeIn),
+    ("fade_out", Prop::FadeOut),
 ];
 
 #[derive(Debug, Clone, PartialEq)]

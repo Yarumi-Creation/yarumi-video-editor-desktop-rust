@@ -22,6 +22,18 @@ pub(super) fn unit(p: Prop) -> (&'static str, f32, i32) {
         Prop::PatternSize | Prop::PatternSoft => ("%", 0.25, 1),
         Prop::PatternAngle => ("°", 0.5, 1),
         Prop::PatternShift => ("×", 0.01, 2),
+        Prop::Rate | Prop::Streak => (
+            "",
+            if p == Prop::Rate { 1.0 } else { 0.002 },
+            if p == Prop::Rate { 0 } else { 3 },
+        ),
+        Prop::Life => ("s", 0.02, 2),
+        Prop::Drag => ("", 0.01, 2),
+        Prop::Speed | Prop::Gravity | Prop::Wind | Prop::Turbulence => ("px", 2.0, 0),
+        Prop::EmitWidth | Prop::EmitHeight | Prop::EmitDepth => ("px", 2.0, 0),
+        Prop::DotSize => ("px", 0.2, 1),
+        Prop::Direction | Prop::Spread | Prop::Spin => ("°", 0.5, 0),
+        Prop::Vary | Prop::EndSize | Prop::FadeIn | Prop::FadeOut => ("%", 0.5, 0),
         Prop::PosZ | Prop::Reach => ("px", 2.0, 0),
         Prop::Tilt | Prop::Turn | Prop::ViewAngle | Prop::Cone => ("°", 0.5, 1),
         Prop::Distance | Prop::Intensity | Prop::ConeSoft => ("%", 0.5, 1),
@@ -49,6 +61,9 @@ impl App {
         if let Some(v) = of_kind(TrackKind::Video) {
             if self.pattern_clip(v).is_some() {
                 rows.extend(Prop::PATTERN.map(|p| (v, p)));
+            }
+            if self.particles_clip(v).is_some() {
+                rows.extend(Prop::PARTICLES.map(|p| (v, p)));
             }
             use yarumi_project::AssetSource::{Camera, Light};
             let (camera, light) = (self.is_source(v, &Camera {}), self.is_source(v, &Light {}));
@@ -350,6 +365,7 @@ impl App {
             g.set_pattern_seed(p.seed.to_string().into());
         }
         self.refresh_fill(&g);
+        self.refresh_particles(&g);
         let modes: Vec<_> = self
             .blendable()
             .iter()

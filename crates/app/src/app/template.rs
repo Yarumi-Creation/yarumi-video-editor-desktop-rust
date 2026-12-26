@@ -297,6 +297,8 @@ fn fields(c: &Clip, source: &AssetSource) -> Vec<Field> {
     out.push(Field::Shown);
     let pattern = matches!(source, AssetSource::Pattern {});
     let props = pattern.then_some(Prop::PATTERN).into_iter().flatten();
+    let particles = matches!(source, AssetSource::Particles {}).then_some(Prop::PARTICLES);
+    let props = props.chain(particles.into_iter().flatten());
     let props = props.chain(Prop::VIDEO);
     let props = props.chain(c.mask.is_some().then_some(Prop::MASK).into_iter().flatten());
     let props = props.chain(c.layer.space.then_some(Prop::SPACE).into_iter().flatten());

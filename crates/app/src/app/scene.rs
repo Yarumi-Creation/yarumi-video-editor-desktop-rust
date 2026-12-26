@@ -9,7 +9,7 @@ use std::rc::Rc;
 use yarumi_compositor::space::{Camera, base_size, place};
 use yarumi_core::ClipId;
 use yarumi_project::AssetSource;
-use yarumi_timeline::{Clip, EditCommand, LightKind, Pose, Prop, Sequence, TrackKind, space::Vec3};
+use yarumi_timeline::{Clip, EditCommand, Emitter, LightKind, Pose, Prop, Sequence, TrackKind, space::Vec3};
 use yarumi_ui::{MainWindow, ParamsUi, SpaceItem, SpaceUi};
 
 /// A drag in progress: the timeline as it would be on release, and the scale the views keep meanwhile.
@@ -102,7 +102,25 @@ impl App {
                 }
                 lines
             }
-            Some(AssetSource::Null {}) => (0..3)
+            Some(AssetSource::Particles {})
+                if matches!(c.particles.emitter, Emitter::Line | Emitter::Box | Emitter::Sphere) =>
+            {
+                // The box they are born in.
+                let half = |p| seq.param(c, p, frame) / 2.0;
+                let flat = c.particles.emitter == Emitter::Line;
+                let [w, h, d] = [Prop::EmitWidth, Prop::EmitHeight, Prop::EmitDepth].map(half);
+                let (h, d) = if flat { (0.0, 0.0) } else { (h, d) };
+                let at = |x: f64, y: f64, z: f64| pose.apply([x * w, y * h, z * d]);
+                let round =
+                    |z| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)].map(|(x, y)| at(x, y, z));
+                let mut lines = vec![round(-1.0).to_vec(), round(1.0).to_vec()];
+                lines.extend(
+                    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                        .map(|(x, y)| vec![at(x, y, -1.0), at(x, y, 1.0)]),
+                );
+                lines
+            }
+            Some(AssetSource::Null {} | AssetSource::Particles {}) => (0..3)
                 .map(|i| {
                     let end = |d: f64| pose.apply(std::array::from_fn(|k| if k == i { d * size } else { 0.0 }));
                     vec![end(-1.0), end(1.0)]
@@ -285,7 +303,7 @@ impl App {
         let hit = |c: &Clip| {
             let drawn = !matches!(
                 self.source_of(c),
-                Some(AssetSource::Camera {} | AssetSource::Light {} | AssetSource::Null {})
+                Some(AssetSource::Camera {} | AssetSource::Light {} | AssetSource::Null {} | AssetSource::Particles {})
             );
             let p = place(&self.project, seq, c, self.playhead).filter(|_| drawn)?;
             let row = |i: usize| p.pin[i] * x + p.pin[i + 1] * y + p.pin[i + 2];

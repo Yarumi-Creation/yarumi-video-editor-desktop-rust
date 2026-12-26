@@ -447,6 +447,7 @@ fn extract(seq: &Sequence, ids: &[ClipId], name: String) -> Option<Nest> {
         let mut c = (*c).clone();
         c.id = new_ids[&c.id];
         c.layer = c.layer.remapped(&new_ids);
+        c.particles = c.particles.remapped(&new_ids);
         c.start -= start;
         c.link = c
             .link
@@ -473,6 +474,7 @@ fn copy_of(s: &Sequence) -> Sequence {
     for c in s.tracks.iter_mut().flat_map(|t| &mut t.clips) {
         c.id = ids[&c.id];
         c.layer = c.layer.remapped(&ids);
+        c.particles = c.particles.remapped(&ids);
         c.link = c
             .link
             .map(|l| *links.entry(l).or_insert_with(yarumi_timeline::LinkId::new));

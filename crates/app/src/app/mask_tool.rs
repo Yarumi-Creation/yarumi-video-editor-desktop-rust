@@ -188,11 +188,16 @@ impl App {
     pub(super) fn placed(&self, c: &yarumi_timeline::Clip, frame: i64) -> Placement {
         let seq = self.seq();
         let (w, h) = (seq.width.max(1), seq.height.max(1));
-        let x = yarumi_compositor::clip_xform(seq, c, frame);
+        // Particles cover the whole frame, wherever they fly.
+        let swarm = self.is_source(c.id, &yarumi_project::AssetSource::Particles {});
+        let x = match swarm {
+            true => Xform::IDENTITY,
+            false => yarumi_compositor::clip_xform(seq, c, frame),
+        };
         let base = base_size(&self.project, seq, c);
         let map = match seq.pin_at(c, frame) {
             Some(corners) => yarumi_compositor::pinned(corners),
-            None if c.layer.space => place(&self.project, seq, c, frame).map(|p| p.pin),
+            None if c.layer.space && !swarm => place(&self.project, seq, c, frame).map(|p| p.pin),
             None => None,
         };
         let map = map.map(|m| m.map(f64::from));

@@ -32,6 +32,7 @@ mod motion;
 mod multicam;
 mod nodes;
 mod params;
+mod particles;
 pub mod quality;
 mod scene;
 mod sequences;
@@ -557,6 +558,9 @@ impl App {
                     }
                     Some(AssetSource::Title {}) => slint::Color::from_rgb_u8(235, 235, 235),
                     Some(AssetSource::Adjustment {}) => slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
+                    Some(AssetSource::Particles {}) => {
+                        slint::Color::from_rgb_u8(c.particles.start[0], c.particles.start[1], c.particles.start[2])
+                    }
                     Some(AssetSource::Pattern {}) => {
                         slint::Color::from_rgb_u8(c.pattern.from[0], c.pattern.from[1], c.pattern.from[2])
                     }
@@ -674,6 +678,11 @@ impl App {
                         AssetSource::Adjustment {} => (
                             slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
                             "Adjustment layer · changes the tracks below it".into(),
+                            false,
+                        ),
+                        AssetSource::Particles {} => (
+                            slint::Color::from_rgb_u8(255, 160, 60),
+                            "Particles · their look is edited per clip in the Inspector".into(),
                             false,
                         ),
                         AssetSource::Pattern {} => (
@@ -1589,6 +1598,7 @@ impl App {
             | AssetSource::Null {}
             | AssetSource::Camera {}
             | AssetSource::Light {}
+            | AssetSource::Particles {}
             | AssetSource::Pattern {} => (true, false, None),
             AssetSource::Sequence { id } => {
                 let here = self.seq().id;
@@ -2417,6 +2427,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     template::wire(ui, app);
     track::wire(ui, app);
     scene::wire(ui, app);
+    particles::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));

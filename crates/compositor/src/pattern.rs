@@ -52,7 +52,7 @@ fn tri(t: f32) -> f32 {
     ((t - t.floor()) * 2.0 - 1.0).abs()
 }
 
-fn hash(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+pub(crate) fn hash(x: i32, y: i32, z: i32, seed: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343)
         ^ (y as u32).wrapping_mul(0xd816_3841)
         ^ (z as u32).wrapping_mul(0xcb1a_b31f)
@@ -63,7 +63,7 @@ fn hash(x: i32, y: i32, z: i32, seed: u32) -> u32 {
 }
 
 /// Gradient noise, about -1 to 1.
-fn noise(p: [f32; 3], seed: u32) -> f32 {
+pub(crate) fn noise(p: [f32; 3], seed: u32) -> f32 {
     let i = p.map(|v| v.floor() as i32);
     let f = p.map(|v| v - v.floor());
     let u = f.map(|t| t * t * t * (t * (t * 6.0 - 15.0) + 10.0));

@@ -126,6 +126,47 @@ fn main() {
         ),
     ];
 
+    // Particles: working out where they are is part of planning a frame.
+    let mut cases = cases;
+    for rate in [500.0, 5000.0] {
+        use yarumi_timeline::{Clip, Emitter, Prop, Sequence};
+        let mut project = yarumi_project::Project::new("bench");
+        let asset = yarumi_core::AssetId::new();
+        project.assets.push(yarumi_project::Asset {
+            id: asset,
+            name: "particles".into(),
+            source: yarumi_project::AssetSource::Particles {},
+        });
+        let mut c = Clip::new(asset, "particles", 0, 300, None);
+        c.particles.emitter = Emitter::Box;
+        for (p, v) in [
+            (Prop::Rate, rate),
+            (Prop::Life, 4.0),
+            (Prop::Vary, 0.0),
+            (Prop::Turbulence, 100.0),
+            (Prop::EmitWidth, 1600.0),
+            (Prop::EmitHeight, 800.0),
+        ] {
+            c.params.get_mut(p).value = v;
+        }
+        let mut seq = Sequence::new("s", yarumi_core::FrameRate::new(30, 1).expect("a rate"), W, H);
+        seq.tracks[0].clips.push(c);
+        let layers = yarumi_compositor::plan(&project, &seq, 200);
+        println!(
+            "planning {} particles: {:.1} ms",
+            rate * 4.0,
+            time(|| drop(yarumi_compositor::plan(&project, &seq, 200)))
+        );
+        cases.push((
+            if rate > 1000.0 {
+                "20,000 particles"
+            } else {
+                "2,000 particles"
+            },
+            layers,
+        ));
+    }
+
     let mut gpu = GpuCompositor::new().map_err(|e| eprintln!("GPU unavailable: {e}")).ok();
     println!("| 1080p frame | CPU ms | GPU ms |");
     println!("|---|---:|---:|");

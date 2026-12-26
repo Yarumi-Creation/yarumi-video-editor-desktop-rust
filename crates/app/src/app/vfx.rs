@@ -116,6 +116,7 @@ impl App {
             Some(AssetSource::Adjustment {}) => "Adjustment",
             Some(AssetSource::Null {}) => "Null",
             Some(AssetSource::Pattern {}) => "Pattern",
+            Some(AssetSource::Particles {}) => "Particles",
             Some(AssetSource::Camera {}) => "Camera",
             Some(AssetSource::Light {}) => "Light",
             Some(AssetSource::Sequence { .. }) => "Comp",
@@ -124,7 +125,7 @@ impl App {
     }
 
     /// Null and adjustment layers, cameras and lights have none.
-    fn has_picture(&self, asset: AssetId) -> bool {
+    pub(super) fn has_picture(&self, asset: AssetId) -> bool {
         let a = self.project.asset(asset);
         a.is_some_and(|a| {
             use AssetSource::{Adjustment, Camera, Light, Null};
@@ -380,6 +381,16 @@ impl App {
             "adjustment" => self.add_generated(AssetSource::Adjustment {}, "Adjustment", |_| {}),
             "null" => self.add_generated(AssetSource::Null {}, "Null", |_| {}),
             "pattern" => self.add_generated(AssetSource::Pattern {}, "Pattern", |_| {}),
+            "particles" => {
+                // The presets are made for 1080 lines.
+                let scale = (self.seq().height as f64 / 10.8).round();
+                self.add_generated(AssetSource::Particles {}, "Particles", |c| {
+                    let (p, params) = yarumi_timeline::Particles::preset("Fountain").unwrap_or_default();
+                    c.particles = p;
+                    *c.params.particles = params;
+                    c.params.scale.value = scale;
+                });
+            }
             "duplicate" => self.duplicate_layer(),
             "delete" => self.delete_layer(),
             "up" | "down" => {

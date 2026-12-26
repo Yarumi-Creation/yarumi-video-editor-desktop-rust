@@ -128,6 +128,11 @@ fn unscaled(pose: &Pose) -> Pose {
 }
 
 impl Camera {
+    /// How flat layers are seen.
+    pub(crate) fn plain(seq: &Sequence) -> Self {
+        Self::new(Pose::HERE, PLAIN_ANGLE, 1.0, (seq.width, seq.height))
+    }
+
     pub fn of(project: &Project, seq: &Sequence, frame: i64) -> Self {
         let clip = showing(project, seq, frame, |s| *s == AssetSource::Camera {}).next();
         let value = |p: Prop, default| clip.map_or(default, |c| seq.param(c, p, frame));
@@ -166,6 +171,11 @@ impl Camera {
             false => self.focal,
         };
         Some(([x * k / self.size.0 + 0.5, y * k / self.size.1 + 0.5], z))
+    }
+
+    /// Pixels on a canvas of the sequence's size per unit across at distance `z`.
+    pub(crate) fn zoom(&self, z: f64) -> f64 {
+        if self.perspective { self.focal / z } else { self.focal }
     }
 
     /// The map from the canvas (0..1) to a picture of `base` pixels at `pose` (0..1), with that a point is in front of the

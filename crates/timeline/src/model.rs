@@ -241,6 +241,9 @@ pub struct Clip {
     /// Text look of a title clip.
     #[serde(default, skip_serializing_if = "TextStyle::is_default")]
     pub style: TextStyle,
+    /// Settings of a particles clip (unused by other clips).
+    #[serde(default, skip_serializing_if = "crate::Particles::is_default")]
+    pub particles: crate::Particles,
     /// Look of a pattern clip (unused by other clips).
     #[serde(default, skip_serializing_if = "crate::Pattern::is_default")]
     pub pattern: crate::Pattern,
@@ -878,6 +881,7 @@ impl Clip {
             fill: None,
             settings: Default::default(),
             trackers: Vec::new(),
+            particles: Default::default(),
             pattern: Default::default(),
         }
     }
@@ -898,6 +902,7 @@ impl Clip {
         self.wheels = from.wheels;
         self.curves = from.curves.clone();
         self.pattern = from.pattern;
+        self.particles = from.particles;
     }
     pub fn end(&self) -> i64 {
         self.start + self.duration

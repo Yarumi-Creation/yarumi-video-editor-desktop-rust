@@ -288,3 +288,17 @@ export component CodeEditor inherits Rectangle {
         }
     }
 }
+
+// A line of a list that drops down.
+export component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 22px;
+    background: root.on ? Theme.accent-dim : (ta.has-hover ? Theme.raised : transparent);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text { x: 8px; width: parent.width - 16px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}

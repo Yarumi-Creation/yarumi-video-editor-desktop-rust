@@ -38,6 +38,10 @@
 - 3D layers in the VFX Studio: any picture layer can stand in space, with depth and turns, be seen through a camera (its
   view angle, distance and turns take keyframes) and be lit by ambient, point, sun and spot lights. A 3D panel shows the
   scene from the front, above and the side to move things in; dragging in the viewer turns the camera.
+- Particles: 12 presets (rain, snow, dust, sparks, embers, smoke-like, confetti, stars and more) to change freely. They
+  come from a point, a line, a box, a sphere or another layer's picture such as a title, look like shapes or like
+  another layer, and fly through gravity, wind, drag and turbulence, flat or in depth past the camera. Every number takes
+  keyframes and formulas, and the same seed always gives the same picture. Up to 20,000 at once.
 - Solids have their colour in the Inspector.
 - Fixed: template settings for a mask's place, size or feather had no effect.
 - Keys can also take out the dark or the bright parts, grow, shrink and soften the edge, and show the matte.

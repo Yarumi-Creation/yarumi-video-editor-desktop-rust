@@ -261,6 +261,26 @@ pub enum Prop {
     /// Speed ramp multiplier in percent of the clip speed (100 = unchanged). Keyframed, it speeds up or
     /// slows down the media inside the clip without changing the clip's length.
     Ramp,
+    /// Particles clips: see `crate::ParticleParams`.
+    Rate,
+    Life,
+    Speed,
+    Direction,
+    Spread,
+    Vary,
+    EmitWidth,
+    EmitHeight,
+    EmitDepth,
+    Gravity,
+    Wind,
+    Drag,
+    Turbulence,
+    DotSize,
+    EndSize,
+    Spin,
+    Streak,
+    FadeIn,
+    FadeOut,
 }
 
 impl Prop {
@@ -321,6 +341,7 @@ impl Prop {
         let video = Self::VIDEO.into_iter().chain([Prop::Volume, Prop::Ramp]);
         let made = Self::MASK.into_iter().chain(Self::PATTERN);
         let space = Self::SPACE.into_iter().chain(Self::CAMERA).chain(Self::LIGHT);
+        let space = space.chain(Self::PARTICLES);
         video.chain(made).chain(space)
     }
 
@@ -358,7 +379,12 @@ impl Prop {
             Prop::Cone => "Cone",
             Prop::ConeSoft => "Cone softness",
             Prop::Ramp => "Speed ramp",
+            _ => self.particle_info().map_or("", |i| i.2),
         }
+    }
+
+    fn particle_info(self) -> Option<&'static (Prop, &'static str, &'static str, (f64, f64))> {
+        crate::particles::ParticleParams::INFO.iter().find(|i| i.0 == self)
     }
 
     /// Allowed range, used to clamp edits.
@@ -390,6 +416,7 @@ impl Prop {
             Prop::Cone => (1.0, 175.0),
             Prop::ConeSoft => (0.0, 100.0),
             Prop::Ramp => (10.0, 1000.0),
+            _ => self.particle_info().map_or((0.0, 0.0), |i| i.3),
         }
     }
 }
@@ -452,6 +479,8 @@ pub struct ClipParams {
     pub cone_soft: Param,
     #[serde(skip_serializing_if = "Param::is_unramped")]
     pub ramp: Param,
+    #[serde(skip_serializing_if = "crate::ParticleParams::is_default")]
+    pub particles: Box<crate::ParticleParams>,
     /// Keyframes of a freeform mask's shape, sorted by frame (see `crate::shape_at`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shape: Vec<crate::ShapeKey>,
@@ -496,6 +525,7 @@ impl Default for ClipParams {
             cone: Param::constant(60.0),
             cone_soft: Param::constant(30.0),
             ramp: Param::constant(100.0),
+            particles: Default::default(),
             shape: Vec::new(),
             pin: Vec::new(),
         }
@@ -537,6 +567,7 @@ impl ClipParams {
             Prop::Cone => &self.cone,
             Prop::ConeSoft => &self.cone_soft,
             Prop::Ramp => &self.ramp,
+            _ => self.particles.get(p).unwrap_or(&self.ramp),
         }
     }
 
@@ -580,6 +611,7 @@ impl ClipParams {
             Prop::Cone => &mut self.cone,
             Prop::ConeSoft => &mut self.cone_soft,
             Prop::Ramp => &mut self.ramp,
+            _ => self.particles.get_mut(p).unwrap_or(&mut self.ramp),
         }
     }
 

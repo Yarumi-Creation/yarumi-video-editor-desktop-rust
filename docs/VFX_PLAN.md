@@ -74,7 +74,7 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Still to do: open-ended Bézier masks, variable feather, difference
   keys, light wrap, true camera solving, optional AI selection.
 
-## Phase 5: 3D layers, cameras, lights, particles — in progress
+## Phase 5: 3D layers, cameras, lights, particles — done, with limits
 
 - `timeline/src/space.rs` places clips in space (a 3×4 matrix per clip, parents included). `compositor/src/space.rs` turns
   that into what the compositor already has: a corner pin per layer, plus its depth and light. So preview, export, CPU and
@@ -85,6 +85,14 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Limits: layers are sorted by their middles and do not cut through each other. A layer that reaches behind the camera is
   not clipped at a near plane. No depth of field, shadows, reflections, materials, extruded shapes or imported models.
   At most 8 lights. Titles are drawn at frame size, so they soften when the camera goes close.
+- Particles (`timeline/src/particles.rs`, `compositor/src/particles.rs`, `particles.wgsl`): a particle's place follows from
+  its number, birth and age by a formula, not from the frame before. So there is nothing to cache or replay: any frame
+  draws at once, and preview and export are the same. Gravity, wind and drag are exact; turbulence is moving noise added
+  to the way. Motion is computed on the CPU and drawn on the GPU, with a CPU version as reference.
+- Limits of particles: at most 20,000 at once, beyond which the oldest are left out. They do not collide with anything or
+  feel each other, and "Smoke-like" is soft pictures, not a fluid simulation. Streaks but no lasting trails. An emitting
+  layer is used as it looks halfway through its length. Lights do not reach them, and as a whole they are in front of or
+  behind another 3D layer, not around it.
 
 ## Next
 
@@ -92,6 +100,6 @@ and what comes next. Nothing listed under "Next" exists yet.
 |---|---|
 | 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
 | 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked and combined masks *(done)*, better keying *(partly)*, roto masks |
-| 5 | 3D layers, cameras, lights *(done)*, particles |
+| 5 | 3D layers, cameras, lights, particles *(done)* |
 | 6 | Rigging, deformation, time effects, audio-driven parameters, Manim as layers |
 | 7 | Plugin nodes, interchange, optimization, documentation |

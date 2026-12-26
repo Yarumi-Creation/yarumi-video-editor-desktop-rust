@@ -44,6 +44,15 @@ Same example as above.
 
 Before they were drawn on the GPU, both took the CPU time even with a GPU present.
 
+## Particles: 2026-12-26, Windows 11, NVIDIA GTX 1080 Ti (Direct3D 12), release build
+
+| 1080p frame | Planning ms (CPU) | CPU ms | GPU ms |
+|---|---:|---:|---:|
+| 2,000 particles, 16 px, with turbulence | 0.2 | 107.5 | 6.8 |
+| 20,000 particles, 16 px, with turbulence | 1.3 | 149.7 | 11.0 |
+
+A plain layer took 5.2 ms on the GPU in the same run, reading the picture back included.
+
 ## Playback with decoding: 2026-12-23, Windows 11, NVIDIA GTX 1080 Ti (Vulkan), release build
 
 ```

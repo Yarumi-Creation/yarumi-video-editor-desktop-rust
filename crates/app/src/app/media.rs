@@ -95,6 +95,12 @@ impl App {
                         String::new(),
                         false,
                     ),
+                    AssetSource::Particles {} => (
+                        "Particles".into(),
+                        "Generated; each clip carries its own settings".into(),
+                        String::new(),
+                        false,
+                    ),
                     AssetSource::Pattern {} => (
                         "Pattern".into(),
                         "Generated gradient, shapes or noise; each clip carries its own look".into(),

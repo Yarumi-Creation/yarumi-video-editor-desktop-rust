@@ -7,6 +7,7 @@ mod blur;
 mod gpu;
 mod key;
 mod lut;
+mod particles;
 mod pattern;
 mod pool;
 pub mod shader;
@@ -15,6 +16,7 @@ mod text;
 
 pub use gpu::GpuCompositor;
 pub use lut::{Lut3d, parse_cube};
+pub use particles::{MAX_ALIVE, Swarm};
 pub use pattern::PatternLook;
 pub use pool::DecoderPool;
 pub use text::font_families;
@@ -47,6 +49,7 @@ pub enum Source {
     },
     /// A gradient, geometric pattern or noise.
     Pattern(PatternLook),
+    Particles(std::sync::Arc<Swarm>),
     /// A nested sequence: its own layers at the nested frame, drawn into a `width`×`height`-shaped image.
     // shortcut: media in nested layers does not use proxies; pass them down if busy nests limit playback.
     Nested {
@@ -76,6 +79,7 @@ impl Source {
                 | Source::MediaBlend { .. }
                 | Source::Text { .. }
                 | Source::Pattern(_)
+                | Source::Particles(_)
                 | Source::Nested { .. }
                 | Source::Matted { .. }
                 | Source::Adjustment
@@ -640,6 +644,31 @@ fn clip_layer(
                 soft: p(Prop::PatternSoft) / 100.0,
             })
         }
+        Some(AssetSource::Particles {}) => {
+            // Another layer's picture halfway through it, so it does not change under the particles.
+            let of = |wanted: bool, id: Option<yarumi_core::ClipId>| {
+                let l = seq.clip(id.filter(|_| wanted)?)?;
+                let source = project.asset(l.asset).map(|a| &a.source);
+                if matches!(
+                    source,
+                    Some(AssetSource::Particles {} | AssetSource::Adjustment {}) | None
+                ) {
+                    return None;
+                }
+                clip_layer(project, seq, l.start + l.duration / 2, l, 1.0, depth).map(|l| Layer {
+                    blend: BlendMode::Normal,
+                    ..l
+                })
+            };
+            let p = &c.particles;
+            let camera = match c.layer.space {
+                true => space::Camera::of(project, seq, frame),
+                false => space::Camera::plain(seq),
+            };
+            let from = of(p.emitter == yarumi_timeline::Emitter::Layer, p.from);
+            let sprite = of(p.look == yarumi_timeline::Look::Layer, p.sprite);
+            Source::Particles(Swarm::new(seq, c, frame, camera, from, sprite).into())
+        }
         Some(AssetSource::Adjustment {}) => Source::Adjustment,
         Some(AssetSource::Null {} | AssetSource::Camera {} | AssetSource::Light {}) => return None,
         Some(AssetSource::Sequence { id }) => match project.sequence(*id) {
@@ -697,8 +726,9 @@ fn dressed(
     let mut xform = clip_xform(seq, c, frame);
     xform.opacity *= fade as f32;
     let adjustment = source == Source::Adjustment;
-    // An adjustment covers the whole canvas; only its mask limits where it applies.
-    let xform = if adjustment {
+    // Both cover the whole canvas: only its mask limits where an adjustment applies, and particles are placed one by one.
+    let swarm = matches!(source, Source::Particles(_));
+    let xform = if adjustment || swarm {
         Xform {
             opacity: xform.opacity,
             ..Xform::IDENTITY
@@ -710,13 +740,17 @@ fn dressed(
         Some(corners) => Some(pinned(corners)?),
         None => None,
     };
-    let in_space = c.layer.space && pin.is_none() && !adjustment;
+    let in_space = c.layer.space && pin.is_none() && !adjustment && !swarm;
     let placed = match in_space {
         true => Some(space::place(project, seq, c, frame)?),
         false => None,
     };
     let (pin, depth, lit) = match placed {
         Some(p) => (Some(p.pin), Some(p.depth), p.lit),
+        None if swarm && c.layer.space => {
+            let middle = space::Camera::of(project, seq, frame).project(seq.pose(c, frame).at());
+            (pin, middle.map(|m| m.1 as f32), None)
+        }
         None => (pin, None, None),
     };
     // Pinned, the picture fills the frame before it is bent.
@@ -903,6 +937,7 @@ fn render_over(
             | Source::MediaBlend { .. }
             | Source::Text { .. }
             | Source::Pattern(_)
+            | Source::Particles(_)
             | Source::Nested { .. }
             | Source::Matted { .. } => match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
                 Ok(f) if plain && x.is_identity() && matches!(layer.source, Source::Media { .. }) => {
@@ -964,6 +999,7 @@ fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Resul
         }
         Source::Text { text, style } => text::rasterize(text, style, bw, bh)?,
         Source::Pattern(look) => pattern::draw(look, bw, bh),
+        Source::Particles(swarm) => particles::draw(&swarm.picture(source, bw, bh)?, bw, bh),
         Source::Nested { layers, width, height } => {
             let (nw, nh) = nested_size(layer, *width, *height, w, h);
             let (rgba, errors) = render_over(layers, source, nw, nh, [0; 4]);

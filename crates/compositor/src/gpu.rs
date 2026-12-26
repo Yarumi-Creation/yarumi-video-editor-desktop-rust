@@ -8,7 +8,7 @@ use crate::space::MAX_LIGHTS;
 use crate::{
     FrameSource, Layer, OFFLINE, Source, canvas_height, colour_tables, decode_box, decoded, fit, nested_size, radii,
 };
-use yarumi_timeline::{BlendMode, MaskOp, MaskStack, MatteMode};
+use yarumi_timeline::{BlendMode, Look, MaskOp, MaskStack, MatteMode};
 
 /// Numbers of a mask outline.
 const POLY: usize = 2 * yarumi_timeline::Outline::MAX_POLYGON;
@@ -24,6 +24,8 @@ pub struct GpuCompositor {
     sampler: wgpu::Sampler,
     target: Option<Target>,
     fx: Fx,
+    /// Particles covering what is behind them, and adding their light.
+    dots: [wgpu::RenderPipeline; 2],
     /// Pipelines of custom shader effects, by their parameters and code.
     custom: std::cell::RefCell<std::collections::HashMap<String, Result<wgpu::ComputePipeline, String>>>,
     /// Adapter name and backend, for honest status reporting.
@@ -228,6 +230,7 @@ impl GpuCompositor {
             ..Default::default()
         });
         let fx = Fx::new(&device);
+        let dots = [false, true].map(|add| dot_pipeline(&device, add));
         Ok(Self {
             device,
             queue,
@@ -238,6 +241,7 @@ impl GpuCompositor {
             sampler,
             target: None,
             fx,
+            dots,
             custom: Default::default(),
             adapter: format!("{} ({:?})", info.name, info.backend),
         })
@@ -377,6 +381,72 @@ impl GpuCompositor {
         }
     }
 
+    /// Draws particles alone on a transparent canvas (particles.wgsl).
+    fn particles(&self, enc: &mut wgpu::CommandEncoder, canvas: Canvas<'_>, p: &crate::particles::Picture) {
+        let look = Look::ALL.iter().position(|l| *l == p.look).unwrap_or(0) as f32;
+        let numbers = p.dots.iter().flat_map(|d| {
+            let ([x, y], [ux, uy], [vx, vy], [r, g, b, a]) = (d.at, d.u, d.v, d.colour);
+            [
+                x,
+                y,
+                ux,
+                uy,
+                vx,
+                vy,
+                r,
+                g,
+                b,
+                a,
+                canvas.w as f32,
+                canvas.h as f32,
+                look,
+                0.0,
+            ]
+        });
+        let bytes: Vec<u8> = numbers.flat_map(f32::to_ne_bytes).collect();
+        let sprite = p.sprite.as_ref().map(|f| self.upload(f.width, f.height, &f.rgba));
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("particles"),
+            layout: &self.dots[p.add as usize].get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(sprite.as_ref().unwrap_or(&self.fx.no_image)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("particles"),
+            size: bytes.len().max(4) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&buffer, 0, &bytes);
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("particles"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: canvas.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        if !p.dots.is_empty() {
+            pass.set_pipeline(&self.dots[p.add as usize]);
+            pass.set_bind_group(0, &group, &[]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..4, 0..p.dots.len() as u32);
+        }
+    }
+
     /// Draws what is queued, then returns a copy of the canvas for an adjustment layer to work on.
     fn canvas_copy(
         &self,
@@ -484,6 +554,15 @@ impl GpuCompositor {
                 let u = look.uniforms(w, h);
                 let view = self.compute(enc, &self.fx.pattern, u, (w, h), [none2, none3, none2, none2]);
                 return Ok((view, (w, h)));
+            }
+            Source::Particles(swarm) => {
+                let size = decode_box(&layer.xform, w, h);
+                let picture = swarm.picture(source, size.0, size.1)?;
+                let view = self.on_transparent(enc, &[], source, size, |g, enc, canvas, _| {
+                    g.particles(enc, canvas, &picture);
+                    Ok(g.flatten(enc, canvas, None))
+                })?;
+                return Ok((view, size));
             }
             Source::Nested { layers, width, height } => {
                 let size = nested_size(layer, *width, *height, w, h);
@@ -821,6 +900,7 @@ impl GpuCompositor {
                 | Source::MediaBlend { .. }
                 | Source::Text { .. }
                 | Source::Pattern(_)
+                | Source::Particles(_)
                 | Source::Nested { .. }
                 | Source::Matted { .. } => {
                     match self.input(enc, layer, source, w, h).and_then(|(input, size)| {
@@ -1036,6 +1116,53 @@ impl Fx {
     fn pipeline(&self, device: &wgpu::Device, shader: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
         compute_pipeline(device, &self.pipeline_layout, shader, entry)
     }
+}
+
+fn dot_pipeline(device: &wgpu::Device, add: bool) -> wgpu::RenderPipeline {
+    use wgpu::BlendFactor as F;
+    let shader = device.create_shader_module(wgpu::include_wgsl!("particles.wgsl"));
+    let attributes =
+        wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x4, 4 => Float32x4];
+    let part = |dst_factor| wgpu::BlendComponent {
+        src_factor: F::One,
+        dst_factor,
+        operation: wgpu::BlendOperation::Add,
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("particles"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 56,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &attributes,
+            })],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: CLEAR_FORMAT,
+                blend: Some(wgpu::BlendState {
+                    color: part(if add { F::One } else { F::OneMinusSrcAlpha }),
+                    alpha: part(F::OneMinusSrcAlpha),
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 fn compute_pipeline(

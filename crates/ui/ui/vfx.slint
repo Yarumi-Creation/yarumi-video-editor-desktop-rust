@@ -1,6 +1,6 @@
 import { Theme, Hint } from "theme.slint";
 import { Icons } from "icons.slint";
-import { TextButton, Toggle, PanelHeader, Panel, Chip, Field } from "widgets.slint";
+import { TextButton, Toggle, PanelHeader, Panel, Chip, Field, MenuItem } from "widgets.slint";
 import { KeyGraph, FormulaBox, ParamsUi } from "params.slint";
 import { NodeEditor, NodesUi } from "nodes.slint";
 import { ShaderEditor } from "shader.slint";
@@ -98,19 +98,6 @@ component Labelled inherits HorizontalLayout {
     @children
 }
 
-component MenuItem inherits Rectangle {
-    in property <string> text;
-    in property <bool> on;
-    callback clicked;
-    height: 22px;
-    background: root.on ? Theme.accent-dim : (ta.has-hover ? Theme.raised : transparent);
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    Text { x: 8px; width: parent.width - 16px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
 // Compositions of the project, the open one's settings and the layers that can be added.
 export component CompositionPanel inherits Panel {
     callback done;
@@ -163,6 +150,7 @@ export component CompositionPanel inherits Panel {
                         TextButton { text: "Null"; tip: "Invisible layer for others to follow"; clicked => { VfxUi.action("null"); root.done(); } }
                         TextButton { text: "Adjustment"; tip: "Its colour, blur and sharpen settings apply to every layer below"; clicked => { VfxUi.action("adjustment"); root.done(); } }
                         TextButton { text: "Pattern"; tip: "Gradient, stripes, grid, noise and more; choose which in the Inspector"; clicked => { VfxUi.action("pattern"); root.done(); } }
+                        TextButton { text: "Particles"; tip: "Rain, snow, sparks, confetti and more; choose which in the Inspector"; clicked => { VfxUi.action("particles"); root.done(); } }
                     }
                     Heading { text: "FROM THE BIN — click to add at the playhead"; wrap: word-wrap; }
                     if VfxUi.assets.length == 0: Text { text: "The project bin is empty. Import files in the Media workspace."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }

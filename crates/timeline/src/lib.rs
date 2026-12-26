@@ -12,6 +12,7 @@ pub mod expr;
 mod layer;
 mod model;
 mod nodes;
+mod particles;
 mod pattern;
 mod preset;
 mod snap;
@@ -32,6 +33,7 @@ pub use model::{
     Track, TrackKind, Transition, Wheel, WipeShape, dip_strength, shape_at,
 };
 pub use nodes::{Node, NodeGraph, NodeKind};
+pub use particles::{Colours, Emitter, Look, ParticleParams, Particles};
 pub use pattern::{Pattern, PatternKind};
 pub use preset::{Preset, apply as apply_preset};
 pub use snap::snap;
