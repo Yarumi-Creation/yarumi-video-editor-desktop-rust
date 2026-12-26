@@ -1,6 +1,6 @@
 import { SettingsBox } from "template.slint";
 import { Theme, Hint } from "theme.slint";
-import { Chip, TextButton, Field, MenuItem } from "widgets.slint";
+import { Chip, TextButton, Field, MenuItem, ChoiceField } from "widgets.slint";
 
 export struct ParamRow {
     label: string,
@@ -273,42 +273,6 @@ component ParticleChips inherits VerticalLayout {
 }
 
 // A name with a list to choose another from.
-component ChoiceField inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> value;
-    in property <[string]> choices;
-    callback picked(int);
-    spacing: 4px;
-    Text { text: root.title; width: 52px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
-    Rectangle {
-        horizontal-stretch: 1;
-        TextButton { width: parent.width; text: root.value; clicked => { menu.show(); } }
-        menu := PopupWindow {
-            y: parent.height;
-            width: parent.width;
-            height: min(root.choices.length, 8) * 22px + 2px;
-            Rectangle {
-                background: Theme.panel;
-                border-width: 1px;
-                border-color: Theme.accent;
-                Flickable {
-                    x: 1px;
-                    y: 1px;
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
-                    content-width: self.width;
-                    content-height: root.choices.length * 22px;
-                    VerticalLayout {
-                        for c[k] in root.choices: MenuItem {
-                            text: c;
-                            clicked => { root.picked(k); menu.close(); }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 export component KeyGraph inherits VerticalLayout {
     // Fills its place instead of the Inspector's fixed height.

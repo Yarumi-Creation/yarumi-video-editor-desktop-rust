@@ -18,8 +18,9 @@ import { CompositionPanel, LayersPanel, VfxUi, SequenceRow, LayerRow, LayerKey, 
 import { NodesUi, NodeRow, WireRow } from "nodes.slint";
 import { TrackUi, TrackBar, TrackOverlay } from "track.slint";
 import { SpaceUi, SpaceItem, SpaceOverlay } from "space.slint";
+import { PuppetUi, PuppetOverlay } from "puppet.slint";
 
-export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar, SpaceUi, SpaceItem }
+export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar, SpaceUi, SpaceItem, PuppetUi }
 
 // Color workspace scopes, computed in Rust (crates/app/src/scopes.rs) from the preview frame.
 export struct WheelVal {
@@ -807,6 +808,11 @@ component Monitor inherits Panel {
                     }
                 }
                 if root.tracking && TrackUi.open && VfxUi.is-comp: TrackOverlay {
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    aspect: root.aspect;
+                }
+                if root.tracking && PuppetUi.open && VfxUi.is-comp: PuppetOverlay {
                     width: parent.width - 2px;
                     height: parent.height - 2px;
                     aspect: root.aspect;

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { TextButton, Chip, Field } from "widgets.slint";
+import { TextButton, Chip, Field, Line } from "widgets.slint";
 
 // Place and width as fractions of the layer's length.
 export struct TrackBar {
@@ -53,19 +53,6 @@ component Heading inherits Text {
     font-weight: 700;
 }
 
-component Line inherits Rectangle {
-    in property <string> text;
-    in property <bool> on;
-    callback clicked;
-    height: 20px;
-    background: root.on ? Theme.accent-dim : (ta.has-hover ? Theme.raised : transparent);
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-checked: root.on;
-    accessible-action-default => { root.clicked(); }
-    Text { x: 6px; width: parent.width - 12px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
 
 component Number inherits HorizontalLayout {
     in property <string> label;

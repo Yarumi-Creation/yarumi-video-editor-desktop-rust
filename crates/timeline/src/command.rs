@@ -19,6 +19,11 @@ pub const EQ_RANGE_DB: f64 = 18.0;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)] // one command per user action; boxing the clip would only add noise
 pub enum EditCommand {
+    /// The pins that bend a clip's picture, all at once.
+    SetPuppet {
+        clip: ClipId,
+        puppet: Option<crate::Puppet>,
+    },
     /// What was measured in a clip's sound; `None` forgets it.
     SetSound {
         clip: ClipId,
@@ -398,6 +403,7 @@ impl EditCommand {
             SetGraph { .. } => "Node Graph",
             SetParticles { .. } => "Particles",
             SetPattern { .. } => "Pattern",
+            SetPuppet { .. } => "Puppet Pins",
             SetSound { .. } => "Sound Measurement",
             SetTrackers { .. } => "Motion Track",
             SetControls { .. } => "Template Controls",
@@ -605,6 +611,14 @@ impl EditCommand {
                     return Err(EditError::NoOp);
                 }
                 c.pattern = *pattern;
+            }
+            SetPuppet { clip, puppet } => {
+                puppet.iter().try_for_each(|p| p.check()).map_err(EditError::Invalid)?;
+                let c = clip_mut(seq, *clip)?;
+                if c.puppet == *puppet {
+                    return Err(EditError::NoOp);
+                }
+                c.puppet = puppet.clone();
             }
             SetSound { clip, sound } => {
                 let c = clip_mut(seq, *clip)?;

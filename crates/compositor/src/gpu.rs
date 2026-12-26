@@ -26,6 +26,8 @@ pub struct GpuCompositor {
     fx: Fx,
     /// Particles covering what is behind them, and adding their light.
     dots: [wgpu::RenderPipeline; 2],
+    /// Draws a bent picture (puppet.wgsl).
+    puppet: wgpu::RenderPipeline,
     /// Pipelines of custom shader effects, by their parameters and code.
     custom: std::cell::RefCell<std::collections::HashMap<String, Result<wgpu::ComputePipeline, String>>>,
     /// Adapter name and backend, for honest status reporting.
@@ -231,6 +233,7 @@ impl GpuCompositor {
         });
         let fx = Fx::new(&device);
         let dots = [false, true].map(|add| dot_pipeline(&device, add));
+        let puppet = puppet_pipeline(&device);
         Ok(Self {
             device,
             queue,
@@ -242,6 +245,7 @@ impl GpuCompositor {
             target: None,
             fx,
             dots,
+            puppet,
             custom: Default::default(),
             adapter: format!("{} ({:?})", info.name, info.backend),
         })
@@ -447,6 +451,53 @@ impl GpuCompositor {
         }
     }
 
+    /// Draws `flat` (colours multiplied by alpha) bent by `mesh`.
+    fn bend(&self, enc: &mut wgpu::CommandEncoder, canvas: Canvas<'_>, flat: &wgpu::TextureView, mesh: &crate::Mesh) {
+        let numbers = mesh
+            .triangles()
+            .flatten()
+            .flat_map(|(at, uv)| [at[0], at[1], uv[0], uv[1]]);
+        let bytes: Vec<u8> = numbers.flat_map(f32::to_ne_bytes).collect();
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("puppet"),
+            layout: &self.puppet.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(flat),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("puppet"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&buffer, 0, &bytes);
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("puppet"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: canvas.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.puppet);
+        pass.set_bind_group(0, &group, &[]);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..(bytes.len() / 16) as u32, 0..1);
+    }
+
     /// Draws what is queued, then returns a copy of the canvas for an adjustment layer to work on.
     fn canvas_copy(
         &self,
@@ -569,6 +620,17 @@ impl GpuCompositor {
                 let view =
                     self.on_transparent(enc, layers, source, size, |g, enc, c, _| Ok(g.flatten(enc, c, None)))?;
                 return Ok((view, size));
+            }
+            Source::Puppet { flat, mesh } => {
+                let [small, large] = mesh.sizes(&layer.xform, w, h);
+                let flat = std::slice::from_ref(&**flat);
+                let view = self.on_transparent(enc, flat, source, small, |g, enc, flat, source| {
+                    g.on_transparent(enc, &[], source, large, |g, enc, canvas, _| {
+                        g.bend(enc, canvas, flat.view, mesh);
+                        Ok(g.flatten(enc, canvas, None))
+                    })
+                })?;
+                return Ok((view, large));
             }
             Source::Matted { fill, matte, mode } => {
                 let size = decode_box(&layer.xform, w, h);
@@ -902,7 +964,8 @@ impl GpuCompositor {
                 | Source::Pattern(_)
                 | Source::Particles(_)
                 | Source::Nested { .. }
-                | Source::Matted { .. } => {
+                | Source::Matted { .. }
+                | Source::Puppet { .. } => {
                     match self.input(enc, layer, source, w, h).and_then(|(input, size)| {
                         let input = self.shaders(enc, input, size, layer, errors);
                         let view = self.effects(enc, input, size, layer, w, h)?;
@@ -1158,6 +1221,39 @@ fn dot_pipeline(device: &wgpu::Device, add: bool) -> wgpu::RenderPipeline {
             topology: wgpu::PrimitiveTopology::TriangleStrip,
             ..Default::default()
         },
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn puppet_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("puppet.wgsl"));
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("puppet"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 16,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2],
+            })],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: CLEAR_FORMAT,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: Default::default(),
         depth_stencil: None,
         multisample: Default::default(),
         multiview_mask: None,

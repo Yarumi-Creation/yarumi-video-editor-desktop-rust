@@ -91,6 +91,14 @@ and what comes next. Nothing listed under "Next" exists yet.
   frame's proportions. Copying another layer's position, rotation or scale, and keeping a distance, are done with formulas
   (`layer("Ball").x`), whose values are those before the parents.
 
+- Puppet pins (`timeline/src/puppet.rs`, `compositor/src/puppet.rs`, `puppet.wgsl`): every place of the picture moves as
+  rigidly as the pins allow (moving least squares, Schaefer and others 2006), computed directly at any frame, so nothing
+  is simulated or baked. The layer is drawn with its effects and masks in its own frame, and a mesh of 4 to 64 cells
+  across bends that picture. Pins hang on layers through the same `placement` as rigging.
+- Limits of puppet pins: the mesh covers the whole frame of the layer, not its outline, so two legs close together pull
+  on each other. No stiffness or order of overlapping parts. Keys hold all pins at once and move in straight lines. A
+  layer in space or with pinned corners is cut off at its frame; others may reach three times as far. At most 32 pins.
+
 ## Phase 5: 3D layers, cameras, lights, particles — done, with limits
 
 - `timeline/src/space.rs` places clips in space (a 3×4 matrix per clip, parents included). `compositor/src/space.rs` turns
@@ -118,5 +126,5 @@ and what comes next. Nothing listed under "Next" exists yet.
 | 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
 | 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked and combined masks *(done)*, better keying *(partly)*, roto masks |
 | 5 | 3D layers, cameras, lights, particles *(done)* |
-| 6 | Rigging *(done)*, deformation, time effects, audio-driven parameters *(done)*, Manim as layers |
+| 6 | Rigging *(done)*, puppet pins *(done)*, time effects, audio-driven parameters *(done)*, Manim as layers |
 | 7 | Plugin nodes, interchange, optimization, documentation |

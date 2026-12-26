@@ -10,6 +10,7 @@ mod lut;
 mod particles;
 mod pattern;
 mod pool;
+mod puppet;
 pub mod shader;
 pub mod space;
 mod text;
@@ -19,6 +20,7 @@ pub use lut::{Lut3d, parse_cube};
 pub use particles::{MAX_ALIVE, Swarm};
 pub use pattern::PatternLook;
 pub use pool::DecoderPool;
+pub use puppet::Mesh;
 pub use text::font_families;
 
 use std::path::PathBuf;
@@ -64,6 +66,11 @@ pub enum Source {
         matte: Option<Box<Layer>>,
         mode: MatteMode,
     },
+    /// A layer in its own frame, bent by puppet pins.
+    Puppet {
+        flat: Box<Layer>,
+        mesh: std::sync::Arc<Mesh>,
+    },
     /// An adjustment layer: the picture composited so far, with this layer's effects.
     Adjustment,
     /// Clip whose asset is missing from the project.
@@ -82,6 +89,7 @@ impl Source {
                 | Source::Particles(_)
                 | Source::Nested { .. }
                 | Source::Matted { .. }
+                | Source::Puppet { .. }
                 | Source::Adjustment
         )
     }
@@ -805,7 +813,8 @@ fn dressed(
         invert: m.invert != (op == MaskOp::Subtract),
         ..m
     });
-    (xform.opacity > 0.0 && xform.scale > 0.0).then_some(Layer {
+    let bend = seq.bend_at(c, frame).filter(|_| !adjustment && !swarm);
+    let layer = (xform.opacity > 0.0 && xform.scale > 0.0).then_some(Layer {
         source,
         xform,
         grade,
@@ -824,7 +833,42 @@ fn dressed(
         filters,
         shaders,
         blend: if adjustment { BlendMode::Normal } else { c.blend_mode },
+    })?;
+    Some(match bend {
+        Some(b) => bent(layer, &b),
+        None => layer,
     })
+}
+
+/// `layer` with its picture, effects and masks included, bent by puppet pins.
+fn bent(layer: Layer, bend: &yarumi_timeline::Bend) -> Layer {
+    // shortcut: a corner-pinned layer or one in space is cut off at its frame; grow its pin map to change that.
+    let mesh = Mesh::new(bend, layer.pin.is_some());
+    let mut xform = layer.xform;
+    xform.scale *= mesh.grown;
+    Layer {
+        xform,
+        wipe: layer.wipe,
+        pin: layer.pin,
+        depth: layer.depth,
+        lit: layer.lit.clone(),
+        blend: layer.blend,
+        source: Source::Puppet {
+            mesh: std::sync::Arc::new(mesh),
+            flat: Box::new(Layer {
+                // Its picture is scaled afterwards, but the blur is meant for the result.
+                blur: layer.blur / layer.xform.scale,
+                xform: Xform::IDENTITY,
+                wipe: None,
+                pin: None,
+                depth: None,
+                lit: None,
+                blend: BlendMode::Normal,
+                ..layer
+            }),
+        },
+        ..Layer::matte([0; 4])
+    }
 }
 
 /// Supplies decoded frames for media layers.
@@ -940,7 +984,8 @@ fn render_over(
             | Source::Pattern(_)
             | Source::Particles(_)
             | Source::Nested { .. }
-            | Source::Matted { .. } => match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
+            | Source::Matted { .. }
+            | Source::Puppet { .. } => match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
                 Ok(f) if plain && x.is_identity() && matches!(layer.source, Source::Media { .. }) => {
                     blit_fit(&mut canvas, w, h, &f)
                 }
@@ -1034,6 +1079,20 @@ fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Resul
                 rgba,
                 time: Rational::ZERO,
             }
+        }
+        Source::Puppet { flat, mesh } => {
+            let [small, large] = mesh.sizes(&layer.xform, w, h);
+            let (rgba, errors) = render_over(std::slice::from_ref(&**flat), source, small.0, small.1, [0; 4]);
+            if !errors.is_empty() {
+                return Err(errors.join("; "));
+            }
+            let flat = VideoFrame {
+                width: small.0,
+                height: small.1,
+                rgba,
+                time: Rational::ZERO,
+            };
+            puppet::draw(&flat, mesh, large)
         }
         _ => return Err("layer has no pixels".into()),
     };

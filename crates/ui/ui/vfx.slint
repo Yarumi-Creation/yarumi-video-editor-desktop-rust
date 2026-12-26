@@ -6,6 +6,7 @@ import { NodeEditor, NodesUi } from "nodes.slint";
 import { ShaderEditor } from "shader.slint";
 import { ControlsEditor } from "template.slint";
 import { TrackPanel, TrackUi } from "track.slint";
+import { PuppetPanel, PuppetUi } from "puppet.slint";
 import { SpacePanel, SpaceUi } from "space.slint";
 
 // VFX Studio workspace (compositions and their layers); driven from Rust (crates/app/src/app/vfx.rs).
@@ -291,11 +292,11 @@ export component LayersPanel inherits Panel {
     callback done;
     property <length> row-h: 24px;
     property <length> list-w: 672px;
-    // Shown in place of the layers: "Graph", "Nodes", "Formula", "Effects", "Controls", "Track", "3D" or "".
+    // Shown in place of the layers: "Graph", "Nodes", "Formula", "Effects", "Controls", "Track", "3D", "Puppet" or "".
     property <string> tool;
     // Counts requests to show the whole graph.
     property <int> fits;
-    init => { TrackUi.open = false; SpaceUi.open = false; }
+    init => { TrackUi.open = false; SpaceUi.open = false; PuppetUi.open = false; }
     VerticalLayout {
         PanelHeader {
             title: root.tool == "" ? "LAYERS — top layer first" : root.tool.to-uppercase();
@@ -305,7 +306,7 @@ export component LayersPanel inherits Panel {
                 padding: 2px;
                 alignment: start;
                 spacing: 4px;
-                for name in ["Graph", "Nodes", "Formula", "Effects", "Controls", "Track", "3D"]: Chip {
+                for name in ["Graph", "Nodes", "Formula", "Effects", "Controls", "Track", "3D", "Puppet"]: Chip {
                     height: 20px;
                     text: name;
                     on: root.tool == name;
@@ -313,6 +314,7 @@ export component LayersPanel inherits Panel {
                         root.tool = root.tool == name ? "" : name;
                         TrackUi.open = root.tool == "Track";
                         TrackUi.opened();
+                        PuppetUi.open = root.tool == "Puppet";
                         SpaceUi.open = root.tool == "3D";
                         SpaceUi.opened();
                         root.done();
@@ -385,6 +387,10 @@ export component LayersPanel inherits Panel {
             done => { root.done(); }
         }
         if VfxUi.is-comp && root.tool == "Track": TrackPanel {
+            vertical-stretch: 1;
+            done => { root.done(); }
+        }
+        if VfxUi.is-comp && root.tool == "Puppet": PuppetPanel {
             vertical-stretch: 1;
             done => { root.done(); }
         }

@@ -280,6 +280,9 @@ pub struct Clip {
     /// Motion tracks of its picture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trackers: Vec<crate::MotionTrack>,
+    /// Pins that bend its picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puppet: Option<crate::Puppet>,
     /// What was measured in its sound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<crate::Sound>,
@@ -884,6 +887,7 @@ impl Clip {
             fill: None,
             settings: Default::default(),
             trackers: Vec::new(),
+            puppet: None,
             sound: None,
             particles: Default::default(),
             pattern: Default::default(),
@@ -981,6 +985,9 @@ impl Clip {
         }
         all(&mut self.params.shape, |k| &mut k.frame, &to);
         all(&mut self.params.pin, |k| &mut k.frame, &to);
+        if let Some(p) = &mut self.puppet {
+            all(&mut p.poses, |k| &mut k.frame, &to);
+        }
         for m in &mut self.masks.others {
             for p in &mut m.params {
                 all(&mut p.keys, |k| &mut k.frame, &to);

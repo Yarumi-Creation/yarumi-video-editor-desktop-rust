@@ -302,3 +302,56 @@ export component MenuItem inherits Rectangle {
     Text { x: 8px; width: parent.width - 16px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
+
+// A title and a button that shows a list to choose from.
+export component ChoiceField inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> value;
+    in property <[string]> choices;
+    callback picked(int);
+    spacing: 4px;
+    Text { text: root.title; width: 52px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+    Rectangle {
+        horizontal-stretch: 1;
+        TextButton { width: parent.width; text: root.value; clicked => { menu.show(); } }
+        menu := PopupWindow {
+            y: parent.height;
+            width: parent.width;
+            height: min(root.choices.length, 8) * 22px + 2px;
+            Rectangle {
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.accent;
+                Flickable {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    content-width: self.width;
+                    content-height: root.choices.length * 22px;
+                    VerticalLayout {
+                        for c[k] in root.choices: MenuItem {
+                            text: c;
+                            clicked => { root.picked(k); menu.close(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One line of a list.
+export component Line inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 20px;
+    background: root.on ? Theme.accent-dim : (ta.has-hover ? Theme.raised : transparent);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    Text { x: 6px; width: parent.width - 12px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}

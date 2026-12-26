@@ -764,3 +764,67 @@ fn gpu_particles_match_cpu() {
         assert!(off * 500 < cpu.len(), "{look:?}: {off} of {} values differ", cpu.len());
     }
 }
+
+/// A picture bent by puppet pins, flat, turned and in space.
+#[test]
+fn gpu_puppets_match_cpu() {
+    use yarumi_core::{AssetId, FrameRate};
+    use yarumi_project::{Asset, AssetSource, Project};
+    use yarumi_timeline::{Clip, Mask, MaskShape, PatternKind, Prop, Puppet, Sequence};
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let asset = Asset {
+        id: AssetId::new(),
+        name: "a".into(),
+        source: AssetSource::Pattern {},
+    };
+    let mut c = Clip::new(asset.id, "p", 0, 90, None);
+    c.pattern.kind = PatternKind::Checker;
+    c.pattern.to = [250, 180, 20, 255];
+    c.params.get_mut(Prop::PatternSoft).value = 40.0;
+    c.mask = Some(Mask {
+        shape: MaskShape::Rectangle,
+        x: 50.0,
+        y: 50.0,
+        width: 70.0,
+        height: 40.0,
+        feather: 4.0,
+        invert: false,
+    });
+    let mut p = Puppet::default();
+    for at in [[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]] {
+        p.add(at, 16.0 / 9.0).unwrap();
+    }
+    p.pins[1].turns = true;
+    p.edit(0, |k| {
+        k.at = vec![[0.25, 0.75], [0.5, 0.4], [1.1, 0.7]];
+        k.turn[1] = 40.0;
+    });
+    c.puppet = Some(p);
+    for (space, scale, rotation) in [(false, 100.0, 0.0), (false, 140.0, 25.0), (true, 100.0, 10.0)] {
+        c.layer.space = space;
+        c.params.get_mut(Prop::Scale).value = scale;
+        c.params.get_mut(Prop::Rotation).value = rotation;
+        let mut seq = Sequence::composition("s", FrameRate::new(30, 1).unwrap(), 640, 360, 90);
+        seq.push_track(yarumi_timeline::TrackKind::Video);
+        seq.tracks[0].clips = vec![c.clone()];
+        let project = Project {
+            assets: vec![asset.clone()],
+            sequences: vec![seq.clone()],
+            ..Project::new("p")
+        };
+        let layers = yarumi_compositor::plan(&project, &seq, 0);
+        let (cpu, errors) = render(&layers, &mut Gradient, 320, 180);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        let lit = cpu.as_chunks::<4>().0.iter().filter(|p| p[0] > 20).count();
+        assert!(lit > 5000, "only {lit} pixels are drawn");
+        // Rounding may put single pixels on the other side of the edge of a triangle.
+        let off = cpu.iter().zip(&got).filter(|(a, b)| a.abs_diff(**b) > 4).count();
+        eprintln!("in space {space}, scale {scale}: {lit} lit, {off} off");
+        assert!(off * 500 < cpu.len(), "{off} of {} values differ", cpu.len());
+    }
+}

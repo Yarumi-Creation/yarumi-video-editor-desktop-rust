@@ -48,6 +48,8 @@
 - Rigging in compositions: a layer can look at another one, reach for it (its two parents bend like an arm, to either
   side) or move along the outline of a shape. The strength takes keyframes, so animation by hand and by reaching blend.
   A layer can also keep its own turn or size while its parent moves it.
+- Puppet pins in compositions: click pins onto a layer's picture and drag them, and it bends like rubber, with keyframes.
+  A pin can turn what is around it, and hang on another layer such as a null in an arm, like flesh on a bone.
 - Solids have their colour in the Inspector.
 - Fixed: template settings for a mask's place, size or feather had no effect.
 - Keys can also take out the dark or the bright parts, grow, shrink and soften the edge, and show the matte.

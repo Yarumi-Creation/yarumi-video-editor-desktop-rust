@@ -39,6 +39,9 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
 - Optional clip field `masks`, for a clip with several: `{ at, op, others: [{ mask, op, params, shape }] }`. The mask in
   `mask` (keyframes in `params`) is number `at` in the order they are applied; `others` are the rest, each with its five
   parameters (x, y, width, height, feather) and shape keys. `op` is `"Add"`, `"Subtract"` or `"Intersect"`.
+- Optional clip field `puppet`: `pins` (`rest` as fractions of the clip's frame, `turns`, and `on` with the `layer`, `offset` in
+  its pixels and `turn` in degrees), `poses` by source frame (`at` and `turn` per pin; one pose unless `animated`) and
+  `detail` (mesh cells across).
 - Optional clip field `sound` (measured audio clips): hexadecimal digits, 36 for every 1/30 second of the media from its
   start: one byte each for loudness, beat and 16 bands from 40 Hz to 14 kHz, 255 being the loudest moment. At most 30
   minutes.

@@ -34,6 +34,7 @@ mod multicam;
 mod nodes;
 mod params;
 mod particles;
+mod puppet;
 pub mod quality;
 mod rig;
 mod scene;
@@ -197,6 +198,7 @@ pub struct App {
     motion_fonts: Option<Vec<String>>,
     mask_drag: Option<mask_tool::Drag>,
     hearing: Option<hearing::Hearing>,
+    puppet: puppet::State,
     /// A running transcription: its cancel flag and progress in percent.
     transcribing: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, i32)>,
     /// Parameter shown in the Inspector's keyframe graph.
@@ -432,6 +434,7 @@ impl App {
             mask_drag: None,
             transcribing: None,
             hearing: None,
+            puppet: Default::default(),
             graph: None,
             formula: None,
             shader: shader::Draft::default(),
@@ -772,6 +775,7 @@ impl App {
         self.refresh_mask_values(ui);
         self.refresh_mask_overlay(ui);
         self.refresh_track(ui);
+        self.refresh_puppet(ui);
         self.refresh_vfx_playhead(ui);
         if ui.get_workspace() == subtitles::SUBTITLES_WORKSPACE {
             self.refresh_subtitles(ui);
@@ -2433,6 +2437,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     scene::wire(ui, app);
     particles::wire(ui, app);
     hearing::wire(ui, app);
+    puppet::wire(ui, app);
     rig::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();

@@ -1,0 +1,155 @@
+import { Theme } from "theme.slint";
+import { TextButton, Chip, Field, ChoiceField, Line } from "widgets.slint";
+
+// Puppet pins (VFX Studio); driven from Rust (crates/app/src/app/puppet.rs).
+export global PuppetUi {
+    // Whether the panel is shown, and with it the pins over the viewer.
+    in-out property <bool> open;
+    // Why the selected layer cannot be bent; empty when it can.
+    in property <string> why;
+    in property <[string]> pins;
+    in property <int> picked: -1;
+    in property <bool> turns;
+    in property <string> turn;
+    // The layer the pin hangs on, and what it could hang on ("nothing" first).
+    in property <string> on-layer;
+    in property <[string]> layers;
+    in property <bool> animated;
+    in property <bool> on-key;
+    in property <int> keys;
+    in property <string> detail;
+    in property <bool> show-mesh;
+    // SVG path in a (1000 × aspect) × 1000 box over the frame, and the pins as fractions of it.
+    in property <string> mesh;
+    in property <[float]> pin-x;
+    in property <[float]> pin-y;
+    // "delete", "turns", "animate", "key", "back", "next", "reset", "null" or "mesh".
+    callback action(string);
+    // "turn" or "detail", and what was typed.
+    callback number(string, string);
+    callback pick(int);
+    callback hang(int);
+    callback pressed(float, float);
+    callback moved(float, float);
+    callback released();
+}
+
+component Heading inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.fs-small;
+    font-weight: 700;
+}
+
+// Over the viewer's picture.
+export component PuppetOverlay inherits Rectangle {
+    in property <float> aspect;
+    clip: true;
+    if PuppetUi.mesh != "": Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 1000 * root.aspect;
+        viewbox-height: 1000;
+        commands: PuppetUi.mesh;
+        stroke: Theme.accent;
+        stroke-width: 1px;
+        opacity: 0.5;
+    }
+    for px[i] in PuppetUi.pin-x: Rectangle {
+        x: px * parent.width - 5px;
+        y: PuppetUi.pin-y[i] * parent.height - 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        border-width: 2px;
+        border-color: i == PuppetUi.picked ? #ffffff : #000000;
+        background: i == PuppetUi.picked ? Theme.accent : #facc15;
+    }
+    TouchArea {
+        mouse-cursor: crosshair;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                PuppetUi.pressed(self.mouse-x / self.width, self.mouse-y / self.height);
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                PuppetUi.released();
+            }
+        }
+        moved => {
+            if self.pressed {
+                PuppetUi.moved(self.mouse-x / self.width, self.mouse-y / self.height);
+            }
+        }
+    }
+}
+
+export component PuppetPanel inherits HorizontalLayout {
+    callback done;
+    padding: 8px;
+    spacing: 14px;
+    function act(what: string) { PuppetUi.action(what); root.done(); }
+    if PuppetUi.picked < 0: Text {
+        horizontal-stretch: 1;
+        text: PuppetUi.why != "" ? PuppetUi.why : "Click on the layer's picture in the viewer to put pins on it, then drag one: the picture bends as if it were rubber. Pins you leave alone hold it in place.";
+        color: Theme.text-dim;
+        font-size: Theme.fs;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if PuppetUi.picked >= 0: VerticalLayout {
+        width: 220px;
+        spacing: 4px;
+        Heading { text: "PINS"; }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: PuppetUi.pins.length * 20px;
+            VerticalLayout {
+                alignment: start;
+                for p[i] in PuppetUi.pins: Line { text: p; on: i == PuppetUi.picked; clicked => { PuppetUi.pick(i); root.done(); } }
+            }
+        }
+        TextButton { text: "Delete pin"; clicked => { root.act("delete"); } }
+    }
+    if PuppetUi.picked >= 0: VerticalLayout {
+        width: 300px;
+        spacing: 6px;
+        alignment: start;
+        Heading { text: "THIS PIN"; }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 22px;
+            Chip { width: 150px; text: "Turns the picture"; on: PuppetUi.turns; clicked => { root.act("turns"); } }
+            if PuppetUi.turns: Field { value: PuppetUi.turn; label: "Degrees clockwise"; accepted(t) => { PuppetUi.number("turn", t); } done => { root.done(); } }
+            if PuppetUi.turns: Text { text: "°"; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+        }
+        ChoiceField { title: "Hangs on"; value: PuppetUi.on-layer; choices: PuppetUi.layers; picked(i) => { PuppetUi.hang(i); root.done(); } }
+        TextButton { text: "Hang it on a new null"; tip: "Adds a null layer at the pin; parent it, animate it or let an arm reach with it"; clicked => { root.act("null"); } }
+        Text { text: "A pin that hangs on a layer is moved and turned by it, like flesh on a bone."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+    }
+    if PuppetUi.picked >= 0: VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 6px;
+        alignment: start;
+        Heading { text: "ALL PINS"; }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 22px;
+            alignment: start;
+            Chip { width: 80px; text: "Animate"; on: PuppetUi.animated; clicked => { root.act("animate"); } }
+            if PuppetUi.animated: TextButton { text: "◀"; tip: "Key before"; clicked => { root.act("back"); } }
+            if PuppetUi.animated: Chip { width: 40px; text: PuppetUi.on-key ? "◆" : "◇"; on: PuppetUi.on-key; clicked => { root.act("key"); } }
+            if PuppetUi.animated: TextButton { text: "▶"; tip: "Key after"; clicked => { root.act("next"); } }
+            if PuppetUi.animated: Text { text: PuppetUi.keys + (PuppetUi.keys == 1 ? " key" : " keys"); color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            height: 22px;
+            alignment: start;
+            TextButton { text: "Back to flat"; tip: "Every pin where it was put, at the playhead"; clicked => { root.act("reset"); } }
+            Chip { width: 90px; text: "Show mesh"; on: PuppetUi.show-mesh; clicked => { root.act("mesh"); } }
+            Text { text: "Cells across"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+            Field { width: 48px; value: PuppetUi.detail; label: "Cells of the mesh across the picture, 4 to 64"; accepted(t) => { PuppetUi.number("detail", t); } done => { root.done(); } }
+        }
+        Text { text: "With Animate on, dragging a pin sets a key at the playhead for all of them."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+    }
+}

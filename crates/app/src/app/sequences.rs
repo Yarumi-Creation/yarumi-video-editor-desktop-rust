@@ -448,6 +448,7 @@ fn extract(seq: &Sequence, ids: &[ClipId], name: String) -> Option<Nest> {
         c.id = new_ids[&c.id];
         c.layer = c.layer.remapped(&new_ids);
         c.particles = c.particles.remapped(&new_ids);
+        c.puppet = c.puppet.map(|p| p.remapped(&new_ids));
         c.start -= start;
         c.link = c
             .link
@@ -475,6 +476,7 @@ fn copy_of(s: &Sequence) -> Sequence {
         c.id = ids[&c.id];
         c.layer = c.layer.remapped(&ids);
         c.particles = c.particles.remapped(&ids);
+        c.puppet = c.puppet.take().map(|p| p.remapped(&ids));
         c.link = c
             .link
             .map(|l| *links.entry(l).or_insert_with(yarumi_timeline::LinkId::new));
