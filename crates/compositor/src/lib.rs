@@ -45,6 +45,8 @@ pub enum Source {
         a: Rational,
         b: Rational,
         t: f32,
+        /// Follow the motion from one to the other instead of fading.
+        flow: bool,
     },
     /// Title text in its style (see `text::rasterize`).
     Text {
@@ -692,6 +694,7 @@ fn clip_layer(
                     a,
                     b,
                     t,
+                    flow: c.flow,
                 },
                 None => Source::Media {
                     path: path.clone(),
@@ -1063,6 +1066,31 @@ fn render_over(
     (canvas, errors)
 }
 
+/// The motion between two frames of a file. In slow motion the same two are asked for again and again, so the last few
+/// are kept.
+fn motion(
+    path: &std::path::Path,
+    times: [Rational; 2],
+    a: &VideoFrame,
+    b: &VideoFrame,
+) -> Option<std::rc::Rc<yarumi_track::Flow>> {
+    type Known = (PathBuf, [Rational; 2], (u32, u32), std::rc::Rc<yarumi_track::Flow>);
+    thread_local!(static KNOWN: std::cell::RefCell<Vec<Known>> = const { std::cell::RefCell::new(Vec::new()) });
+    let size = (a.width, a.height);
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(k) = known.iter().find(|k| k.0 == path && k.1 == times && k.2 == size) {
+            return Some(k.3.clone());
+        }
+        let flow = yarumi_track::Flow::new(&a.rgba, &b.rgba, size.0 as usize, size.1 as usize)?;
+        let flow = std::rc::Rc::new(flow);
+        if known.len() >= 8 {
+            known.remove(0);
+        }
+        known.push((path.to_path_buf(), times, size, flow.clone()));
+        Some(flow)
+    })
+}
+
 /// Ungraded pixels of a media or text layer, decoded / rasterized at the size `decode_box` asks for.
 fn pixels(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Result<VideoFrame, String> {
     let f = decoded(layer, source, w, h)?;
@@ -1095,10 +1123,15 @@ fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Resul
     let (bw, bh) = decode_box(&layer.xform, w, h);
     let f = match &layer.source {
         Source::Media { path, time } => source.frame(path, *time, bw, bh)?,
-        Source::MediaBlend { path, a, b, t } => {
+        Source::MediaBlend { path, a, b, t, flow } => {
             let mut fa = source.frame(path, *a, bw, bh)?;
             let fb = source.frame(path, *b, bw, bh)?;
-            if (fa.width, fa.height) == (fb.width, fb.height) {
+            let same = (fa.width, fa.height) == (fb.width, fb.height);
+            let motion = (*flow && same).then(|| motion(path, [*a, *b], &fa, &fb)).flatten();
+            if let Some(m) = motion {
+                let (w, h) = (fa.width as usize, fa.height as usize);
+                fa.rgba = m.between(&fa.rgba, &fb.rgba, w, h, *t);
+            } else if same {
                 let wb = (t * 256.0).round() as u16;
                 for (x, y) in fa.rgba.iter_mut().zip(&fb.rgba) {
                     *x = ((*x as u16 * (256 - wb) + *y as u16 * wb + 128) >> 8) as u8;
@@ -2093,6 +2126,7 @@ mod tests {
         ed.execute(EditCommand::SetFrameBlend {
             clips: vec![id],
             on: true,
+            flow: false,
         })
         .unwrap();
         let layers = plan(&p, ed.sequence(), 1);
@@ -2104,6 +2138,34 @@ mod tests {
         let (c, errors) = render(&layers, &mut ByTime, 1, 1);
         assert!(errors.is_empty());
         assert_eq!(c[0], 50, "half of frame 0 (0) and frame 1 (100)");
+        // Following the motion, a square that moves by 20 pixels a frame is halfway, not twice there and faint.
+        struct Moving;
+        impl FrameSource for Moving {
+            fn frame(&mut self, _: &std::path::Path, time: Rational, w: u32, h: u32) -> Result<VideoFrame, String> {
+                let left = 40 + 20 * (time * Rational::integer(30)).floor() as u32;
+                let inside = |x: u32, y: u32| (left..left + 50).contains(&x) && (40..90).contains(&y);
+                let px = |x, y| [if inside(x, y) { 220 } else { 30 }, 30, 30, 255];
+                Ok(VideoFrame {
+                    width: w,
+                    height: h,
+                    rgba: (0..h).flat_map(|y| (0..w).flat_map(move |x| px(x, y))).collect(),
+                    time,
+                })
+            }
+        }
+        let flow = EditCommand::SetFrameBlend {
+            clips: vec![id],
+            on: true,
+            flow: true,
+        };
+        ed.execute(flow).unwrap();
+        let (c, errors) = render(&plan(&p, ed.sequence(), 1), &mut Moving, 240, 135);
+        assert!(errors.is_empty());
+        let row: Vec<u8> = [44, 56, 75, 94, 106].map(|x| px(&c, 240, x, 65)[0]).into();
+        assert!(
+            row[0] < 60 && row[1] > 190 && row[2] > 190 && row[3] > 190 && row[4] < 60,
+            "{row:?}"
+        );
         // On whole frames there is nothing to blend.
         assert!(matches!(plan(&p, ed.sequence(), 2)[0].source, Source::Media { .. }));
     }

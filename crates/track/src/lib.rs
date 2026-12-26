@@ -2,6 +2,9 @@
 //! many small features and fitting one motion to them. Positions are pixels of the pictures given; nothing is
 //! reported without a score of how well it matched.
 
+mod dense;
+
+pub use dense::Flow;
 use std::rc::Rc;
 
 pub type Point = [f32; 2];

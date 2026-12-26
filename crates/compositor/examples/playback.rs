@@ -87,6 +87,30 @@ fn main() {
         "mean of 8 frames to each side",
         Box::new(|t| moments(around(t, 8), Mixing::Even)),
     ));
+    // At half speed, every other frame lies between two of the file's.
+    for (name, flow) in [("half speed, blended", false), ("half speed, optical flow", true)] {
+        let time = &time;
+        let path = &path;
+        cases.push((
+            name,
+            Box::new(move |t: Rational| {
+                let f = (t.to_f64() * fps).round() as i64;
+                if f % 2 == 0 {
+                    return vec![Layer::media(path, time(f / 2))];
+                }
+                vec![Layer {
+                    source: Source::MediaBlend {
+                        path: path.clone(),
+                        a: time(f / 2),
+                        b: time(f / 2 + 1),
+                        t: 0.5,
+                        flow,
+                    },
+                    ..Layer::matte([0; 4])
+                }]
+            }),
+        ));
+    }
     for (name, samples) in [("motion blur, 6 samples", 6), ("motion blur, 16 samples", 16)] {
         let moved = move |l: Layer, i: i32| Layer {
             xform: Xform {

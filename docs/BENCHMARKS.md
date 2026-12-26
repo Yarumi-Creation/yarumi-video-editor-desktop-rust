@@ -78,6 +78,8 @@ Time effects, 2026-12-26, same file, Direct3D 12 (one layer took 9.8 / 16.7 ms a
 | motion blur, 6 samples (while playing) | 17.8 / 24.6 ms / 0 | 8.9 / 15.4 / 0 | 5.6 / 12.8 / 0 |
 | denoise, 2 frames to each side | 28.8 / 35.1 ms / 8 of 110 | 11.9 / 18.7 / 1 | 6.1 / 13.4 / 1 |
 | mean, 8 frames to each side | 83.0 / 118.9 ms / all | 21.1 / 23.6 / 1 | 8.6 / 9.3 / 1 |
+| half speed, blended (every other frame) | 14.0 / 22.8 ms / 0 | 7.1 / 15.7 / 0 | 4.3 / 12.7 / 0 |
+| half speed, optical flow (every other frame) | 272.8 / 302.5 ms / 55 | 232.5 / 253.8 / 55 | 217.0 / 246.9 / 55 |
 
 What the numbers decided:
 

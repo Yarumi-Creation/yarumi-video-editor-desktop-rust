@@ -53,6 +53,8 @@
 - Motion blur for layers of a composition, from their real movement, with shutter angle, offset and samples.
 - Time effects: Echo leaves fading copies behind, Mean averages the frames around, Denoise does so only where they are
   alike, and Displace shows earlier moments where another layer is dark.
+- Optical flow for slow and ramped clips: new frames in between that follow what moves, instead of fading. Across a cut it
+  shows one shot or the other.
 - Media in nested sequences uses proxies too when they are on.
 - Solids have their colour in the Inspector.
 - Fixed: template settings for a mask's place, size or feather had no effect.

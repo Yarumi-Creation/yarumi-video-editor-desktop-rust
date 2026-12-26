@@ -926,7 +926,9 @@ impl App {
                     ),
                     kv(
                         "Motion",
-                        if c.blend {
+                        if c.blend && c.flow {
+                            "optical flow".into()
+                        } else if c.blend {
                             "frame blending".into()
                         } else {
                             "frame sampling".into()
@@ -1858,8 +1860,8 @@ impl App {
         self.refresh();
     }
 
-    /// Turns frame blending on or off for the selected clips (on when any is off).
-    fn toggle_blend(&mut self) {
+    /// Turns frame blending or optical flow on or off for the selected clips (on when any is off).
+    fn toggle_blend(&mut self, flow: bool) {
         let ids: Vec<ClipId> = self
             .selection
             .iter()
@@ -1869,13 +1871,17 @@ impl App {
         if ids.is_empty() {
             return self.status("Select a clip to blend its frames", true);
         }
-        let on = ids.iter().any(|id| self.seq().clip(*id).is_some_and(|c| !c.blend));
-        if self.exec(EditCommand::SetFrameBlend { clips: ids, on }) {
+        let is = |c: &Clip| c.blend && c.flow == flow;
+        let on = ids.iter().any(|id| self.seq().clip(*id).is_some_and(|c| !is(c)));
+        let flow = on && flow;
+        if self.exec(EditCommand::SetFrameBlend { clips: ids, on, flow }) {
             self.status(
-                if on {
-                    "Frame blending: slow and ramped motion mixes neighbouring frames"
-                } else {
-                    "Frame sampling: slow motion repeats frames"
+                match (on, flow) {
+                    (true, true) => {
+                        "Optical flow: slow and ramped motion gets new frames that follow what moves, in stills and export; while playing they are blended"
+                    }
+                    (true, false) => "Frame blending: slow and ramped motion mixes neighbouring frames",
+                    _ => "Frame sampling: slow motion repeats frames",
                 },
                 false,
             );
@@ -2363,7 +2369,8 @@ fn file_command(app: &Rc<RefCell<App>>, cmd: &str) {
                 }
                 "toggle-enabled" => a.toggle_enabled(),
                 "toggle-reversed" => a.toggle_reversed(),
-                "toggle-blend" => a.toggle_blend(),
+                "toggle-blend" => a.toggle_blend(false),
+                "toggle-flow" => a.toggle_blend(true),
                 _ => tracing::warn!("unknown command {cmd}"),
             }
         }

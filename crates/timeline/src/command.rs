@@ -281,10 +281,12 @@ pub enum EditCommand {
         clip: ClipId,
         on: bool,
     },
-    /// Frame blending on or off for each clip.
+    /// Frame blending on or off for each clip; with `flow` it follows the motion.
     SetFrameBlend {
         clips: Vec<ClipId>,
         on: bool,
+        #[serde(default)]
+        flow: bool,
     },
     /// How each clip combines with the picture below it.
     SetBlendMode {
@@ -479,6 +481,9 @@ impl EditCommand {
             SetSpeed { .. } => "Speed",
             SetReversed { on: true, .. } => "Reverse",
             SetReversed { on: false, .. } => "Play Forward",
+            SetFrameBlend {
+                on: true, flow: true, ..
+            } => "Optical Flow",
             SetFrameBlend { on: true, .. } => "Frame Blending",
             SetFrameBlend { on: false, .. } => "Frame Sampling",
             SetBlendMode { .. } => "Blend Mode",
@@ -1014,7 +1019,7 @@ impl EditCommand {
                     return Err(EditError::NoOp);
                 }
             }
-            SetFrameBlend { clips, on } => {
+            SetFrameBlend { clips, on, flow } => {
                 let mut changed = false;
                 for id in clips {
                     let (ti, ci) = seq.find_clip(*id).ok_or(EditError::ClipNotFound)?;
@@ -1022,8 +1027,8 @@ impl EditCommand {
                         return Err(EditError::TrackLocked(seq.tracks[ti].name.clone()));
                     }
                     let c = &mut seq.tracks[ti].clips[ci];
-                    changed |= c.blend != *on;
-                    c.blend = *on;
+                    changed |= (c.blend, c.flow) != (*on, *flow);
+                    (c.blend, c.flow) = (*on, *flow);
                 }
                 if !changed {
                     return Err(EditError::NoOp);

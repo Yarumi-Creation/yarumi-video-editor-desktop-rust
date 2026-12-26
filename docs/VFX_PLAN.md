@@ -104,6 +104,12 @@ and what comes next. Nothing listed under "Next" exists yet.
   time but not more memory. A picture that only moves is made once. At most 17 frames per effect and 128 pictures per
   layer. The decoder keeps up to 384 MB of frames once something looks back. Playing uses at most 6 samples of motion
   blur unless the preview quality is Full; export uses all.
+- Optical flow (`track/src/dense.rs`): TV-L1 at up to 384 pixels wide, with a block search for small things the smallest
+  sizes lose, both ways, on the CPU. Each pixel weighs both motions and standing still by how well their two ends agree.
+  About a quarter of a second per pair of 1080p frames, so while playing the frames are blended unless the preview
+  quality is Full.
+- Limits of optical flow: thin rims beside what moves can smear, since what was hidden is not known; repeating patterns,
+  glass, flicker and motion of more than about a tenth of the width per frame can be followed wrongly.
 - Limits of time effects: between two frames, movement is taken as even, so at most a curve within one frame is cut
   short; a turn of more than half a circle per frame goes the short way. Particles are not blurred, they have streaks.
   Movement inside a video is not blurred. Denoise compares places and does not follow what moves. The numbers have no

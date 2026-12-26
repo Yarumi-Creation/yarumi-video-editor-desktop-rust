@@ -218,6 +218,9 @@ pub struct Clip {
     /// Slow or ramped motion mixes the two nearest media frames instead of repeating one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blend: bool,
+    /// With `blend`: the frames in between are made by following the motion instead of fading.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flow: bool,
     /// How the clip combines with the tracks below it.
     #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
     pub blend_mode: BlendMode,
@@ -867,6 +870,7 @@ impl Clip {
             speed: 1.0,
             reversed: false,
             blend: false,
+            flow: false,
             blend_mode: BlendMode::Normal,
             effects: Vec::new(),
             link: None,

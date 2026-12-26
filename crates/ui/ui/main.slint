@@ -923,7 +923,8 @@ component Inspector inherits Panel {
     in property <bool> has-selection;
     callback toggle-enabled;
     callback toggle-reversed;
-    callback toggle-blend;
+    // Whether to follow the motion.
+    callback toggle-blend(bool);
     callback params-done;
     VerticalLayout {
         PanelHeader { title: "INSPECTOR"; }
@@ -958,7 +959,7 @@ component Inspector inherits Panel {
                 spacing: 6px;
                 TextButton { text: "Enable / Disable"; tip: "Toggle clip output (Shift+E)"; clicked => { root.toggle-enabled(); } }
                 TextButton { text: "Reverse"; tip: "Play the clip (and its linked audio) backwards, or forwards again"; clicked => { root.toggle-reversed(); } }
-                TextButton { text: "Blend frames"; tip: "Slow or ramped motion: mix the two nearest frames instead of repeating one"; clicked => { root.toggle-blend(); } }
+                TextButton { text: "Blend frames"; tip: "Slow or ramped motion: mix the two nearest frames instead of repeating one"; clicked => { root.toggle-blend(false); } }
             }
             if ParamsUi.blend-mode != -1: HorizontalLayout {
                 spacing: 4px;
@@ -972,6 +973,8 @@ component Inspector inherits Panel {
             }
             HorizontalLayout {
                 alignment: start;
+                spacing: 6px;
+                TextButton { text: "Optical flow"; tip: "Slow or ramped motion: make new frames in between that follow what moves. While playing they are blended; stills and export have them"; clicked => { root.toggle-blend(true); } }
                 TextButton { text: "Paste attributes"; tip: "Give the selected clips the look and sound of the copied clip, not its timing (Ctrl+Alt+V)"; clicked => { ParamsUi.paste-attributes(); root.params-done(); } }
             }
             ParamsPanel { done => { root.params-done(); } }
@@ -1432,7 +1435,7 @@ export component MainWindow inherits Window {
                             has-selection: root.has-selection;
                             toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
                             toggle-reversed => { root.command("toggle-reversed"); keys.focus(); }
-                            toggle-blend => { root.command("toggle-blend"); keys.focus(); }
+                            toggle-blend(flow) => { root.command(flow ? "toggle-flow" : "toggle-blend"); keys.focus(); }
                             params-done => { keys.focus(); }
                         }
                     }
@@ -1564,7 +1567,7 @@ export component MainWindow inherits Window {
                         has-selection: root.has-selection;
                         toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
                         toggle-reversed => { root.command("toggle-reversed"); keys.focus(); }
-                        toggle-blend => { root.command("toggle-blend"); keys.focus(); }
+                        toggle-blend(flow) => { root.command(flow ? "toggle-flow" : "toggle-blend"); keys.focus(); }
                         params-done => { keys.focus(); }
                     }
                 }
@@ -1606,7 +1609,7 @@ export component MainWindow inherits Window {
                             has-selection: root.has-selection;
                             toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
                             toggle-reversed => { root.command("toggle-reversed"); keys.focus(); }
-                            toggle-blend => { root.command("toggle-blend"); keys.focus(); }
+                            toggle-blend(flow) => { root.command(flow ? "toggle-flow" : "toggle-blend"); keys.focus(); }
                             params-done => { keys.focus(); }
                         }
                     }
@@ -1674,7 +1677,7 @@ export component MainWindow inherits Window {
                             has-selection: root.has-selection;
                             toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
                             toggle-reversed => { root.command("toggle-reversed"); keys.focus(); }
-                            toggle-blend => { root.command("toggle-blend"); keys.focus(); }
+                            toggle-blend(flow) => { root.command(flow ? "toggle-flow" : "toggle-blend"); keys.focus(); }
                             params-done => { keys.focus(); }
                         }
                     }

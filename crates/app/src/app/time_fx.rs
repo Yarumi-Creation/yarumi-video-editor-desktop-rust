@@ -111,6 +111,14 @@ impl App {
         };
         if quick {
             yarumi_compositor::fewer_samples(layers, QUICK_SAMPLES);
+            // Following motion takes about a quarter of a second for every new pair of frames.
+            for l in layers {
+                l.visit(&mut |l| {
+                    if let yarumi_compositor::Source::MediaBlend { flow, .. } = &mut l.source {
+                        *flow = false;
+                    }
+                });
+            }
         }
     }
 
