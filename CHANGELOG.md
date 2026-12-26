@@ -20,6 +20,10 @@
   given seed. They also work as mattes.
 - Fixed: with an NVIDIA card on Windows, a nested sequence or an effect could come out black in single frames while
   the preview and an export used the GPU at the same time. Yarumi now draws with Direct3D 12 there, not Vulkan.
+- Motion graphics templates: a lower third, a title card and a captioned picture, placed from Motion Graphics. Each clip
+  has its own text, colours, fonts, sizes, pictures and switches in the Inspector, and can be made longer or shorter
+  while its beginning and end keep their speed. Any composition can become a template: choose under "Controls" in the
+  VFX Studio what clips may change, and save it with its media in your template folder.
 - Shader effects: glow, light rays, turbulent displacement, ripple, swirl, lens distortion, kaleidoscope, halftone,
   posterize, CRT screen, digital glitch and plasma. They work on footage, solids and adjustment layers. The VFX Studio
   has an editor for their code (WGSL) with colours, mistakes by line and a live picture, and saves your own effects.

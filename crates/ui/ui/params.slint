@@ -1,3 +1,4 @@
+import { SettingsBox } from "template.slint";
 import { Theme, Hint } from "theme.slint";
 import { Chip, TextButton, Field } from "widgets.slint";
 
@@ -507,6 +508,7 @@ export component ParamsPanel inherits VerticalLayout {
             }
         }
     }
+    SettingsBox { done => { root.done(); } }
     if ParamsUi.has-pattern: VerticalLayout {
         spacing: 4px;
         padding-bottom: 4px;

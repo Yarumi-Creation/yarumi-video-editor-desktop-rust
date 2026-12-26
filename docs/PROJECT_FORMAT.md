@@ -31,6 +31,12 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
   the speed ramp.
 - An entry of `effects` may have `shader` (WGSL code, at most 20,000 characters) instead of `filter`; its parameters
   are read as `p.<id>`. The code is checked again before it runs (`crates/compositor/src/shader.rs`).
+- Optional sequence field `controls` (compositions): `[{id, name, layer, field}]`, the settings clips may change; a
+  control whose layer is gone is ignored. Optional clip field `settings`: `{control id: value}` for the composition the
+  clip shows; a value of the wrong type is ignored and numbers are clamped. Optional `comp.hold`: the frame where a
+  longer clip waits and a shorter one skips. Optional clip field `fill`: RGBA in place of a solid's colour. Older
+  versions ignore all four.
+- A template is a folder with an ordinary project file whose active sequence is the composition, and its media.
 - Optional clip field `pattern` (pattern clips; omitted when default): `{ kind, from: [r, g, b, a], to, detail, seed }`.
   `kind` is `"Linear"`, `"Radial"`, `"Conical"`, `"Stripes"`, `"Rings"`, `"Waves"`, `"Checker"`, `"Grid"`, `"Dots"`,
   `"Noise"`, `"Turbulence"` or `"Cells"`. `params.pattern_size` (% of the frame height, default 25), `pattern_angle`

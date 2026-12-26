@@ -43,6 +43,13 @@ fn details(info: &yarumi_media::MediaInfo) -> String {
     lines.join("\n")
 }
 
+/// Whether a file a project names may be copied along with it: media and LUTs only.
+pub(super) fn collectable(p: &std::path::Path) -> bool {
+    p.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .is_some_and(|e| e == "cube" || super::MEDIA_EXTENSIONS.contains(&e.as_str()))
+}
+
 impl App {
     pub(super) fn refresh_media(&self, ui: &MainWindow) {
         let seq = self.seq();
@@ -261,13 +268,8 @@ impl App {
         self.collecting = Some(cancel.clone());
         self.show_collecting("0 %");
         std::thread::spawn(move || {
-            let allowed = |p: &std::path::Path| {
-                p.extension()
-                    .map(|e| e.to_string_lossy().to_lowercase())
-                    .is_some_and(|e| e == "cube" || super::MEDIA_EXTENSIONS.contains(&e.as_str()))
-            };
             let mut shown = 0;
-            let result = project.collect(&dir, allowed, |done, total| {
+            let result = project.collect(&dir, collectable, |done, total| {
                 let percent = (done * 100).checked_div(total).unwrap_or(100);
                 if percent != shown {
                     shown = percent;

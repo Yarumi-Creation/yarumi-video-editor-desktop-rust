@@ -265,6 +265,12 @@ pub struct Clip {
     /// Parent layer, track matte and colour label.
     #[serde(default, skip_serializing_if = "crate::LayerProps::is_default")]
     pub layer: crate::LayerProps,
+    /// Colour of a solid or shape, in place of its asset's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<[u8; 4]>,
+    /// Values for the controls of the composition this clip shows, by control id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<u32, crate::Setting>,
 }
 
 /// Master and per-channel tone curves. Each curve is a list of `[input, output]` points in 0..1, sorted by
@@ -788,6 +794,8 @@ impl Clip {
             curves: Curves::default(),
             angle: None,
             layer: Default::default(),
+            fill: None,
+            settings: Default::default(),
             pattern: Default::default(),
         }
     }
@@ -1211,6 +1219,9 @@ pub struct Sequence {
     /// Node graph of a composition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<crate::NodeGraph>,
+    /// Settings of its layers that clips showing it can change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<crate::Control>,
 }
 
 /// Audio submix: the tracks routed to it are summed, then its compressor, fader and mute apply.
@@ -1252,6 +1263,7 @@ impl Sequence {
             limiter: false,
             comp: None,
             graph: None,
+            controls: Vec::new(),
         };
         for kind in [
             TrackKind::Video,

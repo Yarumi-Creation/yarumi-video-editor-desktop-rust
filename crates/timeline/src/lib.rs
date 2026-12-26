@@ -6,6 +6,7 @@
 mod anim;
 mod ass;
 mod command;
+mod control;
 mod edit;
 pub mod expr;
 mod layer;
@@ -19,6 +20,7 @@ mod srt;
 pub use anim::{ClipParams, Interp, Key, Param, Prop};
 pub use ass::{AssLine, parse_ass, parse_ass_styled, write_ass};
 pub use command::{EQ_RANGE_DB, EditCommand, Editor, PlaceMode};
+pub use control::{Control, Field, Setting};
 pub use edit::{Edge, EditError};
 pub use layer::{Composition, LayerProps, Matte, MatteMode, Placement};
 pub use model::eval as eval_curve;

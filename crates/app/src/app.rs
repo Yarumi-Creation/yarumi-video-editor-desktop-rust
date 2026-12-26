@@ -36,6 +36,7 @@ pub mod quality;
 mod sequences;
 mod shader;
 mod subtitles;
+mod template;
 mod update;
 mod vfx;
 
@@ -197,6 +198,8 @@ pub struct App {
     /// Parameter whose formula is shown, with a text that could not be applied and its clip.
     formula: Option<(yarumi_timeline::Prop, Option<(ClipId, String)>)>,
     shader: shader::Draft,
+    /// The user's own templates: name and project file.
+    templates: Vec<(String, PathBuf)>,
     /// Pen tool: the key pressed on (clip, property, sequence frame), moved or removed on release.
     pen_grab: Option<(ClipId, Prop, i64)>,
     /// Curve editor drag in progress: the live points of the edited curve and the grabbed index.
@@ -423,6 +426,7 @@ impl App {
             graph: None,
             formula: None,
             shader: shader::Draft::default(),
+            templates: template::load(),
             pen_grab: None,
             curve_drag: None,
             shown_workspace: -1,
@@ -903,6 +907,7 @@ impl App {
         self.refresh_mixer(ui);
         self.refresh_effects(ui);
         self.refresh_shader(ui);
+        self.refresh_templates(ui);
         self.refresh_color(ui);
         self.refresh_media(ui);
         self.refresh_motion(ui);
@@ -1645,6 +1650,9 @@ impl App {
             if let Some(track) = target(kind) {
                 let mut clip = Clip::new(asset.id, asset.name.clone(), start, duration, length);
                 clip.link = link;
+                if kind == TrackKind::Video && self.stretches(&asset.source) {
+                    clip.source_len = None;
+                }
                 if matches!(asset.source, AssetSource::Title {}) {
                     clip.text = "Your title".into();
                 }
@@ -2383,6 +2391,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     graph::wire(ui, app);
     formula::wire(ui, app);
     shader::wire(ui, app);
+    template::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));

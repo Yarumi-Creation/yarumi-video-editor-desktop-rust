@@ -15,6 +15,9 @@ pub struct Composition {
     pub background: [u8; 4],
     /// Length in frames, whatever the layers' lengths; nothing is drawn after it.
     pub duration: i64,
+    /// Where a clip longer or shorter than this waits or skips (see `Sequence::held_frame`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<i64>,
 }
 
 /// Which part of the matte layer's picture decides how much of a layer is seen.
@@ -155,6 +158,7 @@ impl Sequence {
         s.comp = Some(Composition {
             background: [0; 4],
             duration: duration.max(1),
+            hold: None,
         });
         s
     }
@@ -452,6 +456,7 @@ mod tests {
             comp: Composition {
                 background: [1, 2, 3, 255],
                 duration: 0,
+                hold: None,
             },
         })
         .unwrap();

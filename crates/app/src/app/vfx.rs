@@ -208,7 +208,7 @@ impl App {
     }
 
     /// The selected layer's (track, clip) indices, when exactly one is selected.
-    fn selected_layer(&self) -> Option<(usize, usize)> {
+    pub(super) fn selected_layer(&self) -> Option<(usize, usize)> {
         let mut ids = self.selection.iter();
         match (ids.next(), ids.next()) {
             (Some(id), None) => self.seq().find_clip(*id),
@@ -306,6 +306,9 @@ impl App {
         let items = kinds.into_iter().filter(|(on, _)| *on).map(|(_, kind)| {
             let mut c = Clip::new(asset.id, asset.name.clone(), start, duration, length);
             c.link = link;
+            if kind == TrackKind::Video && self.stretches(&asset.source) {
+                c.source_len = None;
+            }
             c.layer.label = (self.seq().tracks.len() % LABELS.len()) as u8;
             if matches!(asset.source, AssetSource::Title {}) {
                 c.text = "Your title".into();

@@ -216,9 +216,18 @@ impl App {
         id
     }
 
-    /// Places a five-second clip of a generated asset (reusing an identical one in the bin), set up by
-    /// `setup`, and selects it; returns the track's name.
-    fn place_generated(
+    /// Whether clips of it can be any length: a composition with a hold time.
+    pub(super) fn stretches(&self, source: &AssetSource) -> bool {
+        let AssetSource::Sequence { id } = source else {
+            return false;
+        };
+        let comp = self.sequence_by_id(*id).and_then(|s| s.comp);
+        comp.is_some_and(|c| c.hold.is_some())
+    }
+
+    /// Places a clip of a generated asset (reusing an identical one in the bin), five seconds or a sequence's
+    /// length long and set up by `setup`, and selects it; returns the track's name.
+    pub(super) fn place_generated(
         &mut self,
         start: i64,
         on: Option<usize>,
@@ -227,7 +236,13 @@ impl App {
         setup: impl FnOnce(&mut Clip),
     ) -> Option<String> {
         let rate = self.seq().rate;
-        let len = rate.seconds_to_frame(yarumi_core::Rational::integer(5));
+        let own = match source {
+            AssetSource::Sequence { id } => self.sequence_by_id(id).map(|s| s.duration()),
+            _ => None,
+        };
+        let len = own.unwrap_or_else(|| rate.seconds_to_frame(yarumi_core::Rational::integer(5)));
+        // Not a template that waits: it has no end.
+        let source_len = own.filter(|_| !self.stretches(&source));
         let free = |t: &yarumi_timeline::Track| {
             t.kind == TrackKind::Video && !t.locked && !t.clips.iter().any(|c| c.start < start + len && c.end() > start)
         };
@@ -238,7 +253,7 @@ impl App {
         }
         let track = chosen.or_else(|| top(self.seq()))?;
         let asset = self.generated_asset(source, name);
-        let mut clip = Clip::new(asset, name, start, len, None);
+        let mut clip = Clip::new(asset, name, start, len, source_len);
         setup(&mut clip);
         let id = clip.id;
         self.exec(EditCommand::Place {

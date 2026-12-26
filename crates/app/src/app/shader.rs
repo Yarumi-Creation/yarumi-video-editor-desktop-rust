@@ -93,7 +93,7 @@ fn keep_values(mut new: PluginEffect, old: &PluginEffect) -> PluginEffect {
 }
 
 /// A file name for an effect's name.
-fn slug(name: &str) -> String {
+pub(super) fn slug(name: &str) -> String {
     let dashed: String = name
         .to_lowercase()
         .chars()

@@ -19,6 +19,16 @@ pub const EQ_RANGE_DB: f64 = 18.0;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)] // one command per user action; boxing the clip would only add noise
 pub enum EditCommand {
+    /// The composition's controls, in the order they are shown.
+    SetControls {
+        controls: Vec<crate::Control>,
+    },
+    /// A clip's value for a control of its composition; `None` goes back to the composition's own.
+    SetSetting {
+        clip: ClipId,
+        control: u32,
+        value: Option<crate::Setting>,
+    },
     AddTrack {
         kind: TrackKind,
     },
@@ -333,6 +343,8 @@ impl EditCommand {
             SetComposition { .. } => "Composition Settings",
             SetGraph { .. } => "Node Graph",
             SetPattern { .. } => "Pattern",
+            SetControls { .. } => "Template Controls",
+            SetSetting { .. } => "Template Setting",
             SetExpr { expr: None, .. } => "Remove Formula",
             SetExpr { .. } => "Formula",
             SetParent { .. } => "Parent Layer",
@@ -487,6 +499,7 @@ impl EditCommand {
             SetComposition { comp } => {
                 let comp = crate::Composition {
                     duration: comp.duration.max(1),
+                    hold: comp.hold.map(|h| h.clamp(0, comp.duration.max(1) - 1)),
                     ..*comp
                 };
                 match &mut seq.comp {
@@ -514,6 +527,37 @@ impl EditCommand {
                     return Err(EditError::NoOp);
                 }
                 c.pattern = *pattern;
+            }
+            SetControls { controls } => {
+                if seq.comp.is_none() {
+                    return Err(EditError::Invalid("this sequence is not a composition".into()));
+                }
+                let mut ids: Vec<u32> = controls.iter().map(|c| c.id).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                if ids.len() < controls.len() {
+                    return Err(EditError::Invalid("two controls have the same id".into()));
+                }
+                if controls.len() > crate::Control::MAX {
+                    return Err(EditError::Invalid(format!(
+                        "a template has at most {} controls",
+                        crate::Control::MAX
+                    )));
+                }
+                if seq.controls == *controls {
+                    return Err(EditError::NoOp);
+                }
+                seq.controls = controls.clone();
+            }
+            SetSetting { clip, control, value } => {
+                let s = &mut clip_mut(seq, *clip)?.settings;
+                if s.get(control) == value.as_ref() {
+                    return Err(EditError::NoOp);
+                }
+                match value {
+                    Some(v) => s.insert(*control, v.clone()),
+                    None => s.remove(control),
+                };
             }
             SetGraph { graph } => {
                 if seq.comp.is_none() {

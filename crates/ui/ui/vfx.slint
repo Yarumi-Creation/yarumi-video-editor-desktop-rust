@@ -4,6 +4,7 @@ import { TextButton, Toggle, PanelHeader, Panel, Chip, Field } from "widgets.sli
 import { KeyGraph, FormulaBox, ParamsUi } from "params.slint";
 import { NodeEditor, NodesUi } from "nodes.slint";
 import { ShaderEditor } from "shader.slint";
+import { ControlsEditor } from "template.slint";
 
 // VFX Studio workspace (compositions and their layers); driven from Rust (crates/app/src/app/vfx.rs).
 export struct SequenceRow {
@@ -297,36 +298,31 @@ export component LayersPanel inherits Panel {
     callback done;
     property <length> row-h: 24px;
     property <length> list-w: 640px;
-    property <bool> graph;
-    property <bool> nodes;
-    property <bool> formula;
-    property <bool> shader;
+    // Shown in place of the layers: "Graph", "Nodes", "Formula", "Effects", "Controls" or "".
+    property <string> tool;
     // Counts requests to show the whole graph.
     property <int> fits;
     VerticalLayout {
         PanelHeader {
-            title: root.nodes ? "NODES" : (root.formula ? "FORMULA" : root.shader ? "EFFECTS" : (root.graph ? "GRAPH" : "LAYERS — top layer first"));
+            title: root.tool == "" ? "LAYERS — top layer first" : root.tool.to-uppercase();
             HorizontalLayout {
                 x: 200px;
                 height: parent.height;
                 padding: 2px;
                 alignment: start;
                 spacing: 4px;
-                Chip { height: 20px; text: "Graph"; on: root.graph; clicked => { root.graph = !root.graph; root.nodes = false; root.formula = false; root.shader = false; root.done(); } }
-                Chip { height: 20px; text: "Nodes"; on: root.nodes; clicked => { root.nodes = !root.nodes; root.graph = false; root.formula = false; root.shader = false; root.done(); } }
-                Chip { height: 20px; text: "Formula"; on: root.formula; clicked => { root.formula = !root.formula; root.graph = false; root.nodes = false; root.shader = false; root.done(); } }
-                Chip { height: 20px; text: "Effects"; on: root.shader; clicked => { root.shader = !root.shader; root.graph = false; root.nodes = false; root.formula = false; root.done(); } }
-                if root.nodes: Chip { height: 20px; text: "Use nodes"; on: NodesUi.on; clicked => { NodesUi.action("on"); root.fits += 1; root.done(); } }
-                if root.nodes: Chip { height: 20px; text: "+ Merge"; clicked => { NodesUi.action("merge"); root.done(); } }
-                if root.nodes: Chip { height: 20px; text: "+ Matte"; clicked => { NodesUi.action("matte"); root.done(); } }
-                if root.nodes: Chip { height: 20px; text: "View node"; clicked => { NodesUi.action("view"); root.done(); } }
-                if root.nodes: Chip { height: 20px; text: "Remove node"; clicked => { NodesUi.action("delete"); root.done(); } }
-                if root.nodes: Chip { height: 20px; text: "Arrange"; clicked => { NodesUi.action("arrange"); root.fits += 1; root.done(); } }
-                if root.nodes: Chip { height: 20px; text: "Fit"; clicked => { root.fits += 1; root.done(); } }
-                if !root.nodes && !root.formula && !root.shader: Chip { height: 20px; text: "Up"; clicked => { VfxUi.action("up"); root.done(); } }
-                if !root.nodes && !root.formula && !root.shader: Chip { height: 20px; text: "Down"; clicked => { VfxUi.action("down"); root.done(); } }
-                if !root.nodes && !root.formula && !root.shader: Chip { height: 20px; text: "Duplicate"; clicked => { VfxUi.action("duplicate"); root.done(); } }
-                if !root.nodes && !root.formula && !root.shader: Chip { height: 20px; text: "Delete"; clicked => { VfxUi.action("delete"); root.done(); } }
+                for name in ["Graph", "Nodes", "Formula", "Effects", "Controls"]: Chip { height: 20px; text: name; on: root.tool == name; clicked => { root.tool = root.tool == name ? "" : name; root.done(); } }
+                if root.tool == "Nodes": Chip { height: 20px; text: "Use nodes"; on: NodesUi.on; clicked => { NodesUi.action("on"); root.fits += 1; root.done(); } }
+                if root.tool == "Nodes": Chip { height: 20px; text: "+ Merge"; clicked => { NodesUi.action("merge"); root.done(); } }
+                if root.tool == "Nodes": Chip { height: 20px; text: "+ Matte"; clicked => { NodesUi.action("matte"); root.done(); } }
+                if root.tool == "Nodes": Chip { height: 20px; text: "View node"; clicked => { NodesUi.action("view"); root.done(); } }
+                if root.tool == "Nodes": Chip { height: 20px; text: "Remove node"; clicked => { NodesUi.action("delete"); root.done(); } }
+                if root.tool == "Nodes": Chip { height: 20px; text: "Arrange"; clicked => { NodesUi.action("arrange"); root.fits += 1; root.done(); } }
+                if root.tool == "Nodes": Chip { height: 20px; text: "Fit"; clicked => { root.fits += 1; root.done(); } }
+                if root.tool == "" || root.tool == "Graph": Chip { height: 20px; text: "Up"; clicked => { VfxUi.action("up"); root.done(); } }
+                if root.tool == "" || root.tool == "Graph": Chip { height: 20px; text: "Down"; clicked => { VfxUi.action("down"); root.done(); } }
+                if root.tool == "" || root.tool == "Graph": Chip { height: 20px; text: "Duplicate"; clicked => { VfxUi.action("duplicate"); root.done(); } }
+                if root.tool == "" || root.tool == "Graph": Chip { height: 20px; text: "Delete"; clicked => { VfxUi.action("delete"); root.done(); } }
             }
         }
         if !VfxUi.is-comp: Text {
@@ -338,12 +334,12 @@ export component LayersPanel inherits Panel {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        if VfxUi.is-comp && root.graph && ParamsUi.graph-row >= 0: HorizontalLayout {
+        if VfxUi.is-comp && root.tool == "Graph" && ParamsUi.graph-row >= 0: HorizontalLayout {
             vertical-stretch: 1;
             padding: 8px;
             KeyGraph { large: true; done => { root.done(); } }
         }
-        if VfxUi.is-comp && root.graph && ParamsUi.graph-row < 0: Text {
+        if VfxUi.is-comp && root.tool == "Graph" && ParamsUi.graph-row < 0: Text {
             vertical-stretch: 1;
             text: "Select a layer, turn on keyframing (○) for one of its parameters in the Inspector, then press the ~ beside it.";
             color: Theme.text-dim;
@@ -352,7 +348,7 @@ export component LayersPanel inherits Panel {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        if VfxUi.is-comp && root.nodes: editor := NodeEditor {
+        if VfxUi.is-comp && root.tool == "Nodes": editor := NodeEditor {
             vertical-stretch: 1;
             property <int> fits: root.fits;
             changed fits => { self.fit(); }
@@ -364,12 +360,12 @@ export component LayersPanel inherits Panel {
                 font-size: Theme.fs;
             }
         }
-        if VfxUi.is-comp && root.formula && ParamsUi.formula-row >= 0: HorizontalLayout {
+        if VfxUi.is-comp && root.tool == "Formula" && ParamsUi.formula-row >= 0: HorizontalLayout {
             vertical-stretch: 1;
             padding: 8px;
             FormulaBox { large: true; done => { root.done(); } }
         }
-        if VfxUi.is-comp && root.formula && ParamsUi.formula-row < 0: Text {
+        if VfxUi.is-comp && root.tool == "Formula" && ParamsUi.formula-row < 0: Text {
             vertical-stretch: 1;
             text: "Select a layer and press the = beside one of its parameters in the Inspector to compute it with a formula.";
             color: Theme.text-dim;
@@ -378,11 +374,15 @@ export component LayersPanel inherits Panel {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        if VfxUi.is-comp && root.shader: ShaderEditor {
+        if VfxUi.is-comp && root.tool == "Controls": ControlsEditor {
             vertical-stretch: 1;
             done => { root.done(); }
         }
-        if VfxUi.is-comp && !root.graph && !root.nodes && !root.formula && !root.shader: Rectangle {
+        if VfxUi.is-comp && root.tool == "Effects": ShaderEditor {
+            vertical-stretch: 1;
+            done => { root.done(); }
+        }
+        if VfxUi.is-comp && root.tool == "": Rectangle {
             vertical-stretch: 1;
             clip: true;
             HorizontalLayout {

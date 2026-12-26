@@ -51,12 +51,15 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Shader effects (`compositor/src/shader.rs`, `assets/shaders`): a WGSL function `effect(uv, colour)`; name and parameters
   come from comments. An effect on a clip carries its code, so projects do not depend on the plugins folder. FFmpeg
   filter effects always run before shaders, because they need the decoded picture on the CPU.
+- Templates (`timeline/src/control.rs`): a composition lists `controls`, a clip showing it holds `settings`. The
+  compositor applies them to a copy of the composition when it plans a frame, so caches, export and undo need nothing
+  new. The library is project files, written by the same code as "collect files".
 
 ## Next
 
 | Phase | Content |
 |---|---|
-| 3 | Expressions *(done)*, patterns *(done)*, templates, custom WGSL effects *(done)* |
+| 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
 | 4 | Point tracking, stabilization, animated roto masks, better keying |
 | 5 | 3D layers, cameras, lights, particles |
 | 6 | Rigging, deformation, time effects, audio-driven parameters, Manim as layers |

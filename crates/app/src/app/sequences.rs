@@ -288,6 +288,7 @@ impl App {
             nest.seq.comp = Some(yarumi_timeline::Composition {
                 background: [0; 4],
                 duration: nest.seq.duration(),
+                hold: None,
             });
         }
         let track_of = |i: Option<usize>| i.map(|i| seq.tracks[i].id);
@@ -475,6 +476,9 @@ fn copy_of(s: &Sequence) -> Sequence {
         c.link = c
             .link
             .map(|l| *links.entry(l).or_insert_with(yarumi_timeline::LinkId::new));
+    }
+    for c in &mut s.controls {
+        c.layer = ids.get(&c.layer).copied().unwrap_or(c.layer);
     }
     s
 }

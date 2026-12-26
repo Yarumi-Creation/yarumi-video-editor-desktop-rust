@@ -559,7 +559,9 @@ fn clip_layer(
     depth: u32,
 ) -> Option<Layer> {
     let source = match project.asset(c.asset).map(|a| &a.source) {
-        Some(AssetSource::ColorMatte { rgba }) => Source::Matte(clip_grade(seq, c, frame).apply(*rgba)),
+        Some(AssetSource::ColorMatte { rgba }) => {
+            Source::Matte(clip_grade(seq, c, frame).apply(c.fill.unwrap_or(*rgba)))
+        }
         Some(AssetSource::Media { path, info }) if info.video.is_some() => {
             let mf = c.media_frame(frame);
             let fps = info.video.as_ref().and_then(|v| v.frame_rate).map(|r| r.to_f64());
@@ -600,7 +602,13 @@ fn clip_layer(
         Some(AssetSource::Null {}) => return None,
         Some(AssetSource::Sequence { id }) => match project.sequence(*id) {
             Some(inner) if depth < MAX_NEST_DEPTH => Source::Nested {
-                layers: plan_at(project, inner, c.play_frame(frame), depth + 1, c.angle),
+                layers: plan_at(
+                    project,
+                    &inner.with_settings(&c.settings),
+                    inner.held_frame(c.play_frame(frame), c.source_in + c.duration),
+                    depth + 1,
+                    c.angle,
+                ),
                 width: inner.width,
                 height: inner.height,
             },
@@ -1323,11 +1331,66 @@ mod tests {
     }
 
     #[test]
+    fn clips_of_one_template_differ_and_stretch_around_its_hold() {
+        use yarumi_timeline::{Control, Field, Param, Setting};
+        // A solid that is black at the start, red in the middle (frame 5 on) and black again at the last frame.
+        let (mut p, mut ed, _) = comp(&[([200, 0, 0, 255], 100.0)]);
+        let layer = ed.sequence().tracks[0].clips[0].id;
+        let mut opacity = Param::constant(0.0);
+        for (f, v) in [(0, 0.0), (5, 100.0), (8, 100.0), (9, 0.0)] {
+            opacity.set_animated(f, true);
+            opacity.set(f, v);
+        }
+        let mut params = ed.sequence().tracks[0].clips[0].params.clone();
+        params.opacity = opacity;
+        ed.execute(EditCommand::SetParams {
+            clip: layer,
+            params: Box::new(params),
+        })
+        .unwrap();
+        let set = yarumi_timeline::Composition {
+            background: [0, 0, 0, 255],
+            duration: 10,
+            hold: Some(6),
+        };
+        ed.execute(EditCommand::SetComposition { comp: set }).unwrap();
+        let colour = Control::new("Colour", layer, Field::Fill);
+        ed.execute(EditCommand::SetControls {
+            controls: vec![colour.clone()],
+        })
+        .unwrap();
+        let inner = ed.sequence().clone();
+        let asset = yarumi_project::Asset {
+            id: yarumi_core::AssetId::new(),
+            name: "T".into(),
+            source: AssetSource::Sequence { id: inner.id },
+        };
+        let mut outer = Sequence::new("O", inner.rate, inner.width, inner.height);
+        let mut long = yarumi_timeline::Clip::new(asset.id, "a", 0, 40, None);
+        long.settings.insert(colour.id, Setting::Colour([0, 200, 0, 255]));
+        let short = yarumi_timeline::Clip::new(asset.id, "b", 40, 8, None);
+        outer.tracks[0].clips = vec![long, short];
+        p.assets.push(asset);
+        p.sequences = vec![outer.clone(), inner];
+        let at = |f| px(&render(&plan(&p, &outer, f), &mut Failing, 4, 4).0, 4, 1, 1);
+        let black = [0, 0, 0, 255];
+        assert_eq!(
+            [at(0), at(6), at(30), at(38), at(39)],
+            [black, [0, 200, 0, 255], [0, 200, 0, 255], [0, 200, 0, 255], black]
+        );
+        assert_eq!(
+            [at(40), at(45), at(46), at(47)],
+            [black, [200, 0, 0, 255], [200, 0, 0, 255], black]
+        );
+    }
+
+    #[test]
     fn compositions_draw_background_solo_layers_and_end_on_time() {
         let (p, mut ed, _) = comp(&[([200, 0, 0, 255], 50.0), ([0, 200, 0, 255], 50.0)]);
         let set = yarumi_timeline::Composition {
             background: [0, 0, 90, 255],
             duration: 5,
+            hold: None,
         };
         ed.execute(EditCommand::SetComposition { comp: set }).unwrap();
         let shot = |ed: &Editor, f| render(&plan(&p, ed.sequence(), f), &mut Failing, 4, 4).0;

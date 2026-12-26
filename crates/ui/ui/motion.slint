@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { TextButton, PanelHeader, Panel, Chip, Field } from "widgets.slint";
 import { ParamsPanel } from "params.slint";
+import { TemplateList, SettingsBox } from "template.slint";
 
 // Motion Graphics workspace (title styling); driven from Rust (crates/app/src/app/motion.rs).
 export global MotionUi {
@@ -81,8 +82,13 @@ export component TitleStylePanel inherits Panel {
                 TextButton { text: "Add title at playhead"; primary: true; clicked => { MotionUi.add-title(); root.done(); } }
                 TextButton { text: "Add rectangle"; tip: "A violet shape layer (a matte with a rectangle mask); size, position and feather in the Color workspace"; clicked => { MotionUi.add-shape(false); root.done(); } }
                 TextButton { text: "Add ellipse"; tip: "A violet shape layer (a matte with an ellipse mask); size, position and feather in the Color workspace"; clicked => { MotionUi.add-shape(true); root.done(); } }
+            }
+            HorizontalLayout {
+                alignment: start;
                 TextButton { text: "Add pattern"; tip: "Gradient, stripes, grid, noise and more; choose which in the Inspector"; clicked => { MotionUi.add-pattern(); root.done(); } }
             }
+            TemplateList { done => { root.done(); } }
+            SettingsBox { done => { root.done(); } }
         }
         if MotionUi.has-title: Flickable {
             vertical-stretch: 1;

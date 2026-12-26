@@ -1,0 +1,185 @@
+import { Theme, Hint } from "theme.slint";
+import { TextButton, Toggle, Chip, Field } from "widgets.slint";
+
+// Motion graphics templates; driven from Rust (crates/app/src/app/template.rs).
+export struct ControlRow {
+    name: string,
+    // Layer and setting.
+    of: string,
+}
+
+export struct SettingRow {
+    name: string,
+    // "text", "colour", "number", "switch", "align", "picture", or "gone" when its layer no longer exists.
+    kind: string,
+    text: string,
+    colour: color,
+    // The clip has a value of its own.
+    changed: bool,
+}
+
+export global TemplateUi {
+    // Built-in ones first, then the user's.
+    in property <[string]> templates;
+    callback insert(int);
+    callback open-folder();
+    // Settings of the selected clip.
+    in property <[SettingRow]> settings;
+    in property <[string]> pictures;
+    // Row and the typed text, "true"/"false" for a switch, 0 to 2 for a side, an index into `pictures`.
+    callback set(int, string);
+    callback reset(int);
+    // What the open composition offers, and what its selected layer could.
+    in property <[ControlRow]> controls;
+    in property <string> layer;
+    in property <[string]> fields;
+    in property <string> hold;
+    callback expose(int);
+    callback rename(int, string);
+    callback remove(int);
+    callback raise(int);
+    callback set-hold(string);
+    callback save(string);
+}
+
+component Heading inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.fs-small;
+    font-weight: 700;
+}
+
+component Choice inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 22px;
+    background: ta.has-hover ? Theme.raised : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text { x: 8px; width: parent.width - 16px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component PicturePicker inherits TextButton {
+    callback picked(int);
+    tip: TemplateUi.pictures.length == 0 ? "Import a picture or video first" : "Choose a picture or video of the bin";
+    clicked => { menu.show(); }
+    menu := PopupWindow {
+        y: parent.height;
+        width: max(180px, parent.width);
+        height: max(1, min(TemplateUi.pictures.length, 10)) * 22px + 2px;
+        Rectangle {
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.accent;
+            if TemplateUi.pictures.length == 0: Text { text: "No pictures in the bin"; color: Theme.text-faint; font-size: Theme.fs-small; }
+            Flickable {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                content-width: self.width;
+                content-height: TemplateUi.pictures.length * 22px;
+                VerticalLayout {
+                    for p[k] in TemplateUi.pictures: Choice { text: p; clicked => { root.picked(k); menu.close(); } }
+                }
+            }
+        }
+    }
+}
+
+// The selected clip's values for its template's controls.
+export component SettingsBox inherits VerticalLayout {
+    callback done;
+    spacing: 4px;
+    if TemplateUi.settings.length > 0: Heading { text: "TEMPLATE — type \\n for a new line"; }
+    for s[i] in TemplateUi.settings: HorizontalLayout {
+        height: 24px;
+        spacing: 4px;
+        Text { width: 92px; text: s.name; color: Theme.text-dim; font-size: Theme.fs; overflow: elide; vertical-alignment: center; }
+        if s.kind == "colour": Rectangle { width: 24px; background: s.colour; border-width: 1px; border-color: Theme.border; border-radius: 3px; }
+        if s.kind == "text" || s.kind == "number" || s.kind == "colour": Field {
+            horizontal-stretch: 1;
+            value: s.text;
+            label: s.name;
+            accepted(t) => { TemplateUi.set(i, t); }
+            done => { root.done(); }
+        }
+        if s.kind == "switch": Chip { text: s.text == "true" ? "On" : "Off"; on: s.text == "true"; clicked => { TemplateUi.set(i, s.text == "true" ? "false" : "true"); root.done(); } }
+        if s.kind == "align": Chip { text: "Left"; on: s.text == "0"; clicked => { TemplateUi.set(i, "0"); root.done(); } }
+        if s.kind == "align": Chip { text: "Centre"; on: s.text == "1"; clicked => { TemplateUi.set(i, "1"); root.done(); } }
+        if s.kind == "align": Chip { text: "Right"; on: s.text == "2"; clicked => { TemplateUi.set(i, "2"); root.done(); } }
+        if s.kind == "picture": PicturePicker { horizontal-stretch: 1; text: s.text; picked(k) => { TemplateUi.set(i, k); root.done(); } }
+        if s.kind == "gone": Text { horizontal-stretch: 1; text: "its layer was deleted"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+        if s.kind == "switch" || s.kind == "align": Rectangle { horizontal-stretch: 1; }
+        Toggle { width: 20px; visible: s.changed; letter: "×"; tip: "Back to the template's own value"; toggled => { TemplateUi.reset(i); root.done(); } }
+    }
+}
+
+// The library, to place templates in the open sequence.
+export component TemplateList inherits VerticalLayout {
+    callback done;
+    spacing: 6px;
+    Heading { text: "TEMPLATES — placed at the playhead; settings in the Inspector"; wrap: word-wrap; }
+    for t[i] in TemplateUi.templates: TextButton { text: t; tip: "Add \"" + t + "\" at the playhead. It can be made longer or shorter: its beginning and end keep their speed"; clicked => { TemplateUi.insert(i); root.done(); } }
+    HorizontalLayout {
+        alignment: start;
+        TextButton { text: "Open folder"; tip: "Your own templates, a folder each; copy one there to add it. Save one under \"Controls\" in the VFX Studio"; clicked => { TemplateUi.open-folder(); root.done(); } }
+    }
+}
+
+// Makes the open composition a template: which settings of its layers clips can change.
+export component ControlsEditor inherits HorizontalLayout {
+    callback done;
+    padding: 8px;
+    spacing: 12px;
+    VerticalLayout {
+        width: 260px;
+        spacing: 4px;
+        Heading { text: TemplateUi.layer == "" ? "SELECT ONE LAYER to offer its settings" : "OFFER A SETTING OF " + TemplateUi.layer; overflow: elide; }
+        Flickable {
+            vertical-stretch: 1;
+            interactive: false;
+            content-width: self.width;
+            content-height: TemplateUi.fields.length * 22px;
+            VerticalLayout {
+                alignment: start;
+                for f[i] in TemplateUi.fields: Choice { text: "+ " + f; clicked => { TemplateUi.expose(i); root.done(); } }
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 4px;
+        Heading { text: "CLIPS OF THIS COMPOSITION CAN CHANGE"; }
+        Flickable {
+            vertical-stretch: 1;
+            interactive: false;
+            content-width: self.width;
+            content-height: max(1, TemplateUi.controls.length) * 26px;
+            VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+                if TemplateUi.controls.length == 0: Text { text: "Nothing yet: every clip looks the same."; color: Theme.text-faint; font-size: Theme.fs; }
+                for c[i] in TemplateUi.controls: HorizontalLayout {
+                    height: 24px;
+                    spacing: 6px;
+                    Field { width: 200px; value: c.name; label: "Name of the setting"; accepted(t) => { TemplateUi.rename(i, t); } done => { root.done(); } }
+                    Text { horizontal-stretch: 1; text: c.of; color: Theme.text-dim; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
+                    TextButton { text: "Up"; enabled: i > 0; clicked => { TemplateUi.raise(i); root.done(); } }
+                    TextButton { text: "×"; tip: "Stop offering it; clips go back to the composition's own value"; clicked => { TemplateUi.remove(i); root.done(); } }
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        width: 260px;
+        spacing: 6px;
+        alignment: start;
+        Heading { text: "HOLD AT (seconds, or none)"; }
+        Field { value: TemplateUi.hold; label: "Time where a longer clip waits"; accepted(t) => { TemplateUi.set-hold(t); } done => { root.done(); } }
+        Text { text: "A clip made longer waits here, one made shorter skips from here, so the ending always plays."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+        Heading { text: "SAVE AS TEMPLATE"; }
+        Field { value: ""; label: "Type a name, Enter"; accepted(t) => { TemplateUi.save(t); } done => { root.done(); } }
+    }
+}
