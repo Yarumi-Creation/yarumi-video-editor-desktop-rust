@@ -487,7 +487,11 @@ impl GpuCompositor {
                         }
                     }
                 }
-                Source::Media { .. } | Source::MediaBlend { .. } | Source::Text { .. } | Source::Nested { .. } => {
+                Source::Media { .. }
+                | Source::MediaBlend { .. }
+                | Source::Text { .. }
+                | Source::Nested { .. }
+                | Source::Matted { .. } => {
                     match decoded(layer, source, w, h).and_then(|f| {
                         let input = self.upload(f.width, f.height, &f.rgba);
                         let view = self.effects(input, (f.width, f.height), layer, w, h)?;

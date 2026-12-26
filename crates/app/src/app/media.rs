@@ -88,6 +88,12 @@ impl App {
                         String::new(),
                         false,
                     ),
+                    AssetSource::Null {} => (
+                        "Null object".into(),
+                        "Draws nothing; other layers can follow it".into(),
+                        String::new(),
+                        false,
+                    ),
                     AssetSource::Sequence { id } => (
                         "Nested sequence".into(),
                         self.sequence_by_id(*id)

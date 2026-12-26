@@ -35,6 +35,7 @@ updates it too. To remove Yarumi: Settings → Apps on Windows,
 - Frame-accurate edits: insert, overwrite, razor, delete, ripple delete, move (across tracks),
   trim, ripple trim, rolling, slip, slide — linked clips follow — with undo/redo
 - Drag and drop from the bin to a track, and transitions or plugins onto a clip
+- VFX Studio: compositions with layers, null objects, parenting, anchor points and track mattes (first part; see [docs/VFX_PLAN.md](docs/VFX_PLAN.md))
 - Blend modes (Normal, Multiply, Screen, Add), adjustment layers, and paste attributes
 - Snapping, markers, in/out points, timecode (incl. 29.97/59.94 drop-frame)
 - Instant-based playback clock (Space, J/K/L shuttle, frame stepping, edit-point jumps)

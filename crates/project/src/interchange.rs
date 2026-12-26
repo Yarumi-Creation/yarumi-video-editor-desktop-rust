@@ -99,6 +99,7 @@ pub fn write_edl(project: &Project, seq: &Sequence) -> String {
             Some(AssetSource::Sequence { .. }) => out += "* NESTED SEQUENCE\n",
             Some(AssetSource::Title {}) => out += &format!("* TITLE: {}\n", c.text.replace(['\r', '\n'], " ")),
             Some(AssetSource::Adjustment {}) => out += "* ADJUSTMENT LAYER\n",
+            Some(AssetSource::Null {}) => out += "* NULL OBJECT\n",
             _ => out += "* GENERATED COLOUR MATTE\n",
         }
         if c.dissolve_in > 0 {

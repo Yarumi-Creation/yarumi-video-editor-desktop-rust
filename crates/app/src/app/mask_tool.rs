@@ -166,14 +166,7 @@ impl App {
             (seq.tracks[t].kind == TrackKind::Video && c.start <= frame && frame < c.end()).then_some(c)
         })?;
         let (w, h) = (seq.width.max(1), seq.height.max(1));
-        let p = |prop| c.param(prop, frame) as f32;
-        let x = Xform {
-            x: p(Prop::PosX) / w as f32,
-            y: p(Prop::PosY) / h as f32,
-            scale: p(Prop::Scale) / 100.0,
-            rotation: p(Prop::Rotation),
-            opacity: 1.0,
-        };
+        let x = yarumi_compositor::clip_xform(seq, c, frame);
         // Same fitted size as the compositor: media and nested sequences keep their aspect, the rest fill.
         let base = match self.project.asset(c.asset).map(|a| &a.source) {
             Some(AssetSource::Media { info, .. }) => info.video.as_ref().map(|v| fit(v.width, v.height, w, h)),

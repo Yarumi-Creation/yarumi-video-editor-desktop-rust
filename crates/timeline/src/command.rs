@@ -29,6 +29,36 @@ pub enum EditCommand {
         track: TrackId,
         name: String,
     },
+    /// Swaps a track with the next one of its kind (`up`: drawn over it).
+    MoveTrack {
+        track: TrackId,
+        up: bool,
+    },
+    /// Adds each clip on a new track with that name: picture layers right above `above` (or on top), sound
+    /// layers at the end.
+    AddLayers {
+        items: Vec<(TrackKind, String, Clip)>,
+        above: Option<TrackId>,
+    },
+    /// Background and length (at least one frame) of a composition.
+    SetComposition {
+        comp: crate::Composition,
+    },
+    /// Makes a layer follow another one, or none (see `LayerProps::parent`).
+    SetParent {
+        clip: ClipId,
+        parent: Option<ClipId>,
+        frame: i64,
+    },
+    /// Cuts a layer out by another layer's picture, or stops doing so.
+    SetMatte {
+        clip: ClipId,
+        matte: Option<crate::Matte>,
+    },
+    SetLabel {
+        clip: ClipId,
+        label: u8,
+    },
     /// Changes the frame size (even, 16–8192 per side). Clips keep their pixel offsets and are refitted.
     SetSequenceSize {
         width: u32,
@@ -283,6 +313,13 @@ impl EditCommand {
             AddTrack { .. } => "Add Track",
             RemoveTrack { .. } => "Delete Track",
             RenameTrack { .. } => "Rename Track",
+            MoveTrack { .. } => "Reorder Layers",
+            AddLayers { .. } => "Add Layer",
+            SetComposition { .. } => "Composition Settings",
+            SetParent { .. } => "Parent Layer",
+            SetMatte { matte: None, .. } => "Remove Matte",
+            SetMatte { .. } => "Track Matte",
+            SetLabel { .. } => "Layer Label",
             RenameSequence { .. } => "Rename Sequence",
             SetSequenceSize { .. } => "Sequence Size",
             SetTrackFlags { .. } => "Track Settings",
@@ -392,6 +429,57 @@ impl EditCommand {
             RenameTrack { track, name } => {
                 let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
                 seq.tracks[ti].name = name.clone();
+            }
+            MoveTrack { track, up } => {
+                let i = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let kind = seq.tracks[i].kind;
+                let same = |t: &crate::Track| t.kind == kind;
+                let other = if *up {
+                    seq.tracks[i + 1..].iter().position(same).map(|n| i + 1 + n)
+                } else {
+                    seq.tracks[..i].iter().rposition(same)
+                };
+                seq.tracks.swap(i, other.ok_or(EditError::NoOp)?);
+            }
+            AddLayers { items, above } => {
+                let mut at = match above {
+                    Some(t) => seq.track_index(*t).ok_or(EditError::TrackNotFound)? + 1,
+                    None => {
+                        let top = seq.tracks.iter().rposition(|t| t.kind == TrackKind::Video);
+                        top.map_or(0, |i| i + 1)
+                    }
+                };
+                if items.is_empty() {
+                    return Err(EditError::NoOp);
+                }
+                for (kind, name, clip) in items {
+                    let mut t = crate::Track::new(*kind, name.clone());
+                    t.targeted = !seq.tracks.iter().any(|o| o.kind == *kind && o.targeted);
+                    let id = t.id;
+                    if *kind == TrackKind::Video {
+                        seq.tracks.insert(at, t);
+                        at += 1;
+                    } else {
+                        seq.tracks.push(t);
+                    }
+                    edit::place(seq, id, clip.clone(), false)?;
+                }
+            }
+            SetComposition { comp } => {
+                let comp = crate::Composition {
+                    duration: comp.duration.max(1),
+                    ..*comp
+                };
+                match &mut seq.comp {
+                    Some(c) if *c != comp => *c = comp,
+                    Some(_) => return Err(EditError::NoOp),
+                    None => return Err(EditError::Invalid("this sequence is not a composition".into())),
+                }
+            }
+            SetParent { clip, parent, frame } => seq.set_parent(*clip, *parent, *frame)?,
+            SetMatte { clip, matte } => seq.set_matte(*clip, *matte)?,
+            SetLabel { clip, label } => {
+                clip_mut(seq, *clip)?.layer.label = label % crate::LayerProps::LABELS;
             }
             SetTrackFlags {
                 track,

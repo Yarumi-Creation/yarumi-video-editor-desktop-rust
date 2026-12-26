@@ -10,8 +10,9 @@ import { CueList, SubtitlesUi, CueRow } from "subtitles.slint";
 import { MediaWorkspace, MediaUi, MediaRow } from "media.slint";
 import { ManimWorkspace, ManimUi, ManimToken } from "manim.slint";
 import { TitleStylePanel, MotionUi, Field } from "motion.slint";
+import { CompositionPanel, LayersPanel, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick } from "vfx.slint";
 
-export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, ManimToken, MotionUi }
+export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, ManimToken, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick }
 
 // Color workspace scopes, computed in Rust (crates/app/src/scopes.rs) from the preview frame.
 export struct WheelVal {
@@ -1589,6 +1590,35 @@ export component MainWindow inherits Window {
                 if root.workspace == 5: MixerWorkspace { done => { keys.focus(); } }
                 if root.workspace == 9: ExportWorkspace { }
                 if root.workspace == 10: ExportWorkspace { converter: true; }
+                if root.workspace == 11: VerticalLayout {
+                    padding: 3px;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 3px;
+                        CompositionPanel { width: 300px; done => { keys.focus(); } }
+                        Monitor {
+                            title: "VIEWER — " + root.sequence-name;
+                            frame: root.frame;
+                            timecode: root.timecode;
+                            duration: root.duration;
+                            note: root.monitor-note;
+                            playing: root.playing;
+                            aspect: root.sequence-aspect;
+                            transport(t) => { root.transport(t); keys.focus(); }
+                        }
+                        Inspector {
+                            width: 320px;
+                            rows: root.inspector;
+                            has-selection: root.has-selection;
+                            toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
+                            toggle-reversed => { root.command("toggle-reversed"); keys.focus(); }
+                            toggle-blend => { root.command("toggle-blend"); keys.focus(); }
+                            params-done => { keys.focus(); }
+                        }
+                    }
+                    LayersPanel { height: 300px; done => { keys.focus(); } }
+                }
                 if root.workspace == root.workspaces.length - 1: Settings {
                     themes: root.themes;
                     accents: root.accents;

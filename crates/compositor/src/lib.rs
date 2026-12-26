@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use yarumi_core::Rational;
 use yarumi_media::VideoFrame;
 use yarumi_project::{AssetSource, Project};
-use yarumi_timeline::{BlendMode, Prop, Sequence, TextStyle, TrackKind};
+use yarumi_timeline::{BlendMode, MatteMode, Prop, Sequence, TextStyle, TrackKind};
 
 /// Pixel content of one layer.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +49,14 @@ pub enum Source {
         width: u32,
         height: u32,
     },
+    /// A layer cut out by a track matte, drawn on a transparent canvas. No `matte`: the matte layer shows
+    /// nothing at this frame.
+    // shortcut: composited on the CPU like nested sequences; move it onto the GPU path together with them.
+    Matted {
+        fill: Box<Layer>,
+        matte: Option<Box<Layer>>,
+        mode: MatteMode,
+    },
     /// An adjustment layer: the picture composited so far, with this layer's effects.
     Adjustment,
     /// Clip whose asset is missing from the project.
@@ -64,6 +72,7 @@ impl Source {
                 | Source::MediaBlend { .. }
                 | Source::Text { .. }
                 | Source::Nested { .. }
+                | Source::Matted { .. }
                 | Source::Adjustment
         )
     }
@@ -340,14 +349,20 @@ pub fn angle_grid(project: &Project, multicam: &Sequence, frame: i64) -> (Vec<La
 
 /// `angle` keeps only that video track (V1 = 0), shown even if hidden: a multicam clip's chosen angle.
 fn plan_at(project: &Project, seq: &Sequence, frame: i64, depth: u32, angle: Option<u8>) -> Vec<Layer> {
-    seq.tracks
-        .iter()
-        .filter(|t| t.kind == TrackKind::Video)
+    if seq.comp.is_some_and(|c| frame >= c.duration) {
+        return Vec::new();
+    }
+    let background = seq.comp.map(|c| Layer::matte(c.background)).filter(|_| angle.is_none());
+    let background = background.filter(|l| !matches!(l.source, Source::Matte([.., 0])));
+    let video = || seq.tracks.iter().filter(|t| t.kind == TrackKind::Video);
+    let any_solo = video().any(|t| t.solo);
+    let layers = video()
         .enumerate()
-        .filter(|(i, t)| angle.map_or(!t.hidden, |a| *i == a as usize))
+        .filter(|(i, t)| angle.map_or(!t.hidden && (!any_solo || t.solo), |a| *i == a as usize))
         .map(|(_, t)| t)
         .flat_map(|t| {
-            let clips = t.clips_at(frame).into_iter().filter(|(c, _)| c.enabled);
+            let clips = t.clips_at(frame).into_iter();
+            let clips = clips.filter(|(c, _)| c.enabled && !seq.is_matte(c.id));
             let wipe = t.wipe_at(frame);
             // A dip draws its colour over the track's clip(s), so lower tracks are covered at the cut.
             let dip = t.dip_at(frame).map(|(colour, k)| {
@@ -358,6 +373,9 @@ fn plan_at(project: &Project, seq: &Sequence, frame: i64, depth: u32, angle: Opt
             clips
                 .filter_map(move |(c, fade)| {
                     let mut l = clip_layer(project, seq, frame, c, fade, depth)?;
+                    if l.source != Source::Adjustment {
+                        l = matted(project, seq, frame, c, l, depth);
+                    }
                     l.wipe = wipe.filter(|(id, ..)| *id == c.id).map(|(_, shape, p)| Wipe {
                         shape,
                         progress: p as f32,
@@ -366,8 +384,41 @@ fn plan_at(project: &Project, seq: &Sequence, frame: i64, depth: u32, angle: Opt
                 })
                 .chain(dip)
         })
-        .filter(|l| l.xform.opacity > 0.0)
-        .collect()
+        .filter(|l| l.xform.opacity > 0.0);
+    background.into_iter().chain(layers).collect()
+}
+
+/// `fill`, the layer of clip `c`, cut out by the clip's track matte if it has one.
+fn matted(project: &Project, seq: &Sequence, frame: i64, c: &yarumi_timeline::Clip, fill: Layer, depth: u32) -> Layer {
+    let Some((m, mode)) = c.layer.matte.and_then(|m| Some((seq.clip(m.layer)?, m.mode))) else {
+        return fill;
+    };
+    let matte = (m.contains(frame) && m.enabled).then(|| clip_layer(project, seq, frame, m, 1.0, depth));
+    let normal = |l| Layer {
+        blend: BlendMode::Normal,
+        ..l
+    };
+    Layer {
+        blend: fill.blend,
+        source: Source::Matted {
+            fill: Box::new(normal(fill)),
+            matte: matte.flatten().map(|l| Box::new(normal(l))),
+            mode,
+        },
+        ..Layer::matte([0; 4])
+    }
+}
+
+/// Placement and opacity of a clip on the canvas, with its anchor point and parent layers applied.
+pub fn clip_xform(seq: &Sequence, c: &yarumi_timeline::Clip, frame: i64) -> Xform {
+    let p = seq.placement(c, frame);
+    Xform {
+        x: p.x as f32 / seq.width.max(1) as f32,
+        y: p.y as f32 / seq.height.max(1) as f32,
+        scale: p.scale as f32,
+        rotation: p.rotation as f32,
+        opacity: (c.param(Prop::Opacity, frame) as f32 / 100.0).clamp(0.0, 1.0),
+    }
 }
 
 /// Layer for one visible clip, `fade` scaling its opacity (dissolves); `None` when it draws nothing.
@@ -414,6 +465,7 @@ fn clip_layer(
             style: c.style.clone(),
         },
         Some(AssetSource::Adjustment {}) => Source::Adjustment,
+        Some(AssetSource::Null {}) => return None,
         Some(AssetSource::Sequence { id }) => match project.sequence(*id) {
             Some(inner) if depth < MAX_NEST_DEPTH => Source::Nested {
                 layers: plan_at(project, inner, c.play_frame(frame), depth + 1, c.angle),
@@ -424,13 +476,8 @@ fn clip_layer(
         },
         None => Source::Missing,
     };
-    let xform = Xform {
-        x: p(Prop::PosX) / seq.width.max(1) as f32,
-        y: p(Prop::PosY) / seq.height.max(1) as f32,
-        scale: p(Prop::Scale) / 100.0,
-        rotation: p(Prop::Rotation),
-        opacity: (p(Prop::Opacity) / 100.0).clamp(0.0, 1.0) * fade as f32,
-    };
+    let mut xform = clip_xform(seq, c, frame);
+    xform.opacity *= fade as f32;
     let adjustment = source == Source::Adjustment;
     // An adjustment covers the whole canvas; only its mask limits where it applies.
     let xform = if adjustment {
@@ -583,28 +630,30 @@ fn render_over(
                     Err(e) => errors.push(e),
                 }
             }
-            Source::Media { .. } | Source::MediaBlend { .. } | Source::Text { .. } | Source::Nested { .. } => {
-                match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
-                    Ok(f) if plain && x.is_identity() && matches!(layer.source, Source::Media { .. }) => {
-                        blit_fit(&mut canvas, w, h, &f)
-                    }
-                    Ok(f) => draw(
-                        &mut canvas,
-                        w,
-                        h,
-                        x,
-                        fit(f.width, f.height, w, h),
-                        &Img::Frame(&f),
-                        wipe,
-                        mask,
-                        mode,
-                    ),
-                    Err(e) => {
-                        draw(&mut canvas, w, h, x, full, &Img::Solid(OFFLINE), wipe, mask, mode);
-                        errors.push(e);
-                    }
+            Source::Media { .. }
+            | Source::MediaBlend { .. }
+            | Source::Text { .. }
+            | Source::Nested { .. }
+            | Source::Matted { .. } => match pixels(layer, source, w, h).map(|f| graded(f, &layer.grade)) {
+                Ok(f) if plain && x.is_identity() && matches!(layer.source, Source::Media { .. }) => {
+                    blit_fit(&mut canvas, w, h, &f)
                 }
-            }
+                Ok(f) => draw(
+                    &mut canvas,
+                    w,
+                    h,
+                    x,
+                    fit(f.width, f.height, w, h),
+                    &Img::Frame(&f),
+                    wipe,
+                    mask,
+                    mode,
+                ),
+                Err(e) => {
+                    draw(&mut canvas, w, h, x, full, &Img::Solid(OFFLINE), wipe, mask, mode);
+                    errors.push(e);
+                }
+            },
         }
     }
     (canvas, errors)
@@ -656,6 +705,27 @@ fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Resul
                 time: Rational::ZERO,
             }
         }
+        Source::Matted { fill, matte, mode } => {
+            let (mut rgba, mut errors) = render_over(std::slice::from_ref(&**fill), source, bw, bh, [0; 4]);
+            let cover = matte.as_ref().map(|m| {
+                let (px, e) = render_over(std::slice::from_ref(&**m), source, bw, bh, [0; 4]);
+                errors.extend(e);
+                px
+            });
+            if !errors.is_empty() {
+                return Err(errors.join("; "));
+            }
+            let cover = cover.unwrap_or_else(|| vec![0; rgba.len()]);
+            for (px, m) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(cover.as_chunks::<4>().0) {
+                px[3] = (px[3] as f32 * matte_coverage(*m, *mode)).round() as u8;
+            }
+            VideoFrame {
+                width: bw,
+                height: bh,
+                rgba,
+                time: Rational::ZERO,
+            }
+        }
         _ => return Err("layer has no pixels".into()),
     };
     let mut f = f;
@@ -663,6 +733,18 @@ fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Resul
         f = yarumi_media::apply_chain(&f, chain)?;
     }
     Ok(f)
+}
+
+/// How much of a layer a matte pixel lets through, 0..1.
+fn matte_coverage(m: [u8; 4], mode: MatteMode) -> f32 {
+    let a = m[3] as f32 / 255.0;
+    let luma = (0.2126 * m[0] as f32 + 0.7152 * m[1] as f32 + 0.0722 * m[2] as f32) / 255.0 * a;
+    match mode {
+        MatteMode::Alpha => a,
+        MatteMode::AlphaInverted => 1.0 - a,
+        MatteMode::Luma => luma,
+        MatteMode::LumaInverted => 1.0 - luma,
+    }
 }
 
 /// Combined lift/gamma/gain wheels then curves, as one 8-bit table per channel (`None` when neither is set).
@@ -1020,6 +1102,101 @@ mod tests {
             })
         }
     }
+    /// A composition with these mattes as layers (bottom to top), as `(colour, scale %)`.
+    fn comp(layers: &[([u8; 4], f64)]) -> (Project, Editor, Vec<yarumi_core::ClipId>) {
+        let mut p = Project::new("t");
+        let mut s = Sequence::composition("C", yarumi_core::FrameRate::fps(30), 4, 4, 10);
+        let mut ids = Vec::new();
+        for (rgba, scale) in layers {
+            let id = AssetId::new();
+            p.assets.push(Asset {
+                id,
+                name: "m".into(),
+                source: AssetSource::ColorMatte { rgba: *rgba },
+            });
+            let mut c = Clip::new(id, "m", 0, 10, None);
+            c.params.scale.value = *scale;
+            ids.push(c.id);
+            let t = s.push_track(TrackKind::Video);
+            let t = s.track_index(t).unwrap();
+            s.tracks[t].clips.push(c);
+        }
+        p.sequences = vec![s.clone()];
+        (p, Editor::new(s), ids)
+    }
+
+    #[test]
+    fn mattes_cut_layers_out_by_alpha_or_luma() {
+        // A half-size grey matte (luma 100/255) over a full red layer on a 4×4 canvas: the middle 2×2 is covered.
+        let (p, mut ed, ids) = comp(&[([200, 0, 0, 255], 100.0), ([100, 100, 100, 255], 50.0)]);
+        for (mode, inside, outside) in [
+            (MatteMode::Alpha, 200, 0),
+            (MatteMode::AlphaInverted, 0, 200),
+            (MatteMode::Luma, 78, 0),
+            (MatteMode::LumaInverted, 122, 200),
+        ] {
+            let matte = Some(yarumi_timeline::Matte { layer: ids[1], mode });
+            ed.execute(EditCommand::SetMatte { clip: ids[0], matte }).unwrap();
+            let layers = plan(&p, ed.sequence(), 0);
+            assert_eq!(layers.len(), 1, "the matte layer itself is not drawn");
+            let (c, errors) = render(&layers, &mut Failing, 4, 4);
+            assert!(errors.is_empty(), "{errors:?}");
+            assert_eq!(px(&c, 4, 1, 1), [inside, 0, 0, 255], "{mode:?}");
+            assert_eq!(px(&c, 4, 0, 0), [outside, 0, 0, 255], "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn compositions_draw_background_solo_layers_and_end_on_time() {
+        let (p, mut ed, _) = comp(&[([200, 0, 0, 255], 50.0), ([0, 200, 0, 255], 50.0)]);
+        let set = yarumi_timeline::Composition {
+            background: [0, 0, 90, 255],
+            duration: 5,
+        };
+        ed.execute(EditCommand::SetComposition { comp: set }).unwrap();
+        let shot = |ed: &Editor, f| render(&plan(&p, ed.sequence(), f), &mut Failing, 4, 4).0;
+        let c = shot(&ed, 0);
+        assert_eq!((px(&c, 4, 0, 0), px(&c, 4, 1, 1)), ([0, 0, 90, 255], [0, 200, 0, 255]));
+        let solo = EditCommand::SetTrackFlags {
+            track: ed.sequence().tracks[0].id,
+            locked: None,
+            hidden: None,
+            muted: None,
+            solo: Some(true),
+            targeted: None,
+        };
+        ed.execute(solo).unwrap();
+        assert_eq!(px(&shot(&ed, 4), 4, 1, 1), [200, 0, 0, 255]);
+        assert!(
+            plan(&p, ed.sequence(), 5).is_empty(),
+            "nothing after the composition's end"
+        );
+    }
+
+    #[test]
+    fn layers_follow_their_parent_on_the_canvas() {
+        // The parent (scaled to a quarter, top) moves one canvas pixel right; its half-size child goes along.
+        let (p, mut ed, ids) = comp(&[([200, 0, 0, 255], 50.0), ([0, 0, 0, 0], 25.0)]);
+        let parent = EditCommand::SetParent {
+            clip: ids[0],
+            parent: Some(ids[1]),
+            frame: 0,
+        };
+        ed.execute(parent).unwrap();
+        let shot = |ed: &Editor| render(&plan(&p, ed.sequence(), 0), &mut Failing, 4, 4).0;
+        let c = shot(&ed);
+        assert_eq!((px(&c, 4, 1, 1), px(&c, 4, 3, 1)), ([200, 0, 0, 255], [0, 0, 0, 255]));
+        let right = EditCommand::SetParam {
+            clip: ids[1],
+            prop: Prop::PosX,
+            frame: 0,
+            value: 1.0,
+        };
+        ed.execute(right).unwrap();
+        let c = shot(&ed);
+        assert_eq!((px(&c, 4, 1, 1), px(&c, 4, 3, 1)), ([0, 0, 0, 255], [200, 0, 0, 255]));
+    }
+
     struct Failing;
     impl FrameSource for Failing {
         fn frame(&mut self, p: &std::path::Path, _: Rational, _: u32, _: u32) -> Result<VideoFrame, String> {

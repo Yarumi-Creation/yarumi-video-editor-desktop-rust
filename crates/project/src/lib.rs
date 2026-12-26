@@ -14,8 +14,9 @@ use yarumi_core::{AssetId, FrameRate};
 use yarumi_media::MediaInfo;
 use yarumi_timeline::Sequence;
 
-/// 2 added adjustment layers and blend modes, which earlier versions cannot read or would draw wrongly.
-pub const FORMAT_VERSION: u32 = 2;
+/// 2 added adjustment layers and blend modes, 3 compositions, layer parenting, mattes, anchor points and null
+/// objects, which earlier versions cannot read or would draw wrongly.
+pub const FORMAT_VERSION: u32 = 3;
 pub const EXTENSION: &str = "yvproj";
 
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +51,8 @@ pub enum AssetSource {
     Title {},
     /// Draws nothing itself: its clips' colour, blur and sharpen settings apply to the picture below them.
     Adjustment {},
+    /// Draws nothing: an invisible layer for others to follow.
+    Null {},
     /// Another sequence of this project used as a clip (nesting); its length is the sequence's length.
     Sequence { id: yarumi_core::SequenceId },
 }
@@ -391,6 +394,29 @@ mod tests {
             .find(|t| t.kind == yarumi_timeline::TrackKind::Video && t.clips.is_empty())
             .unwrap();
         t.clips.push(c);
+        assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
+
+        // A composition with a null parent, a matte and an anchor.
+        let mut s = Sequence::composition("Comp 01", FrameRate::fps(24), 640, 360, 48);
+        let null = AssetId::new();
+        p.assets.push(Asset {
+            id: null,
+            name: "Null".into(),
+            source: AssetSource::Null {},
+        });
+        let mut clips = [id, null, id].map(|a| Clip::new(a, "layer", 0, 48, None));
+        clips[0].layer.parent = Some(clips[1].id);
+        clips[0].layer.matte = Some(yarumi_timeline::Matte {
+            layer: clips[2].id,
+            mode: yarumi_timeline::MatteMode::Luma,
+        });
+        clips[0].params.anchor_x.value = 12.0;
+        for c in clips {
+            let t = s.push_track(yarumi_timeline::TrackKind::Video);
+            let t = s.track_index(t).unwrap();
+            s.tracks[t].clips.push(c);
+        }
+        p.sequences.push(s);
         assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
     }
 }

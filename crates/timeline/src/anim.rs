@@ -42,6 +42,10 @@ impl Param {
         self.keys.is_empty()
     }
 
+    fn is_zero(&self) -> bool {
+        self.keys.is_empty() && self.value == 0.0
+    }
+
     /// The speed ramp at its default: no keys and 100 %.
     pub fn is_unramped(&self) -> bool {
         self.keys.is_empty() && self.value == 100.0
@@ -151,6 +155,10 @@ pub enum Prop {
     Scale,
     /// Degrees, clockwise.
     Rotation,
+    /// The point the clip turns and scales around, in sequence pixels from its centre (before scaling);
+    /// it is drawn at the clip's position.
+    AnchorX,
+    AnchorY,
     /// Percent.
     Opacity,
     /// Audio gain in dB.
@@ -177,11 +185,13 @@ pub enum Prop {
 }
 
 impl Prop {
-    pub const VIDEO: [Prop; 10] = [
+    pub const VIDEO: [Prop; 12] = [
         Prop::PosX,
         Prop::PosY,
         Prop::Scale,
         Prop::Rotation,
+        Prop::AnchorX,
+        Prop::AnchorY,
         Prop::Opacity,
         Prop::Brightness,
         Prop::Contrast,
@@ -205,6 +215,8 @@ impl Prop {
             Prop::PosY => "Position Y",
             Prop::Scale => "Scale",
             Prop::Rotation => "Rotation",
+            Prop::AnchorX => "Anchor X",
+            Prop::AnchorY => "Anchor Y",
             Prop::Opacity => "Opacity",
             Prop::Volume => "Volume",
             Prop::Brightness => "Brightness",
@@ -224,7 +236,7 @@ impl Prop {
     /// Allowed range, used to clamp edits.
     pub fn range(self) -> (f64, f64) {
         match self {
-            Prop::PosX | Prop::PosY => (-100_000.0, 100_000.0),
+            Prop::PosX | Prop::PosY | Prop::AnchorX | Prop::AnchorY => (-100_000.0, 100_000.0),
             Prop::Scale => (0.0, 10_000.0),
             Prop::Rotation => (-36_000.0, 36_000.0),
             Prop::Opacity => (0.0, 100.0),
@@ -249,6 +261,10 @@ pub struct ClipParams {
     pub pos_y: Param,
     pub scale: Param,
     pub rotation: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub anchor_x: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub anchor_y: Param,
     pub opacity: Param,
     pub volume: Param,
     pub brightness: Param,
@@ -281,6 +297,8 @@ impl Default for ClipParams {
             pos_y: Param::constant(0.0),
             scale: Param::constant(100.0),
             rotation: Param::constant(0.0),
+            anchor_x: Param::constant(0.0),
+            anchor_y: Param::constant(0.0),
             opacity: Param::constant(100.0),
             volume: Param::constant(0.0),
             brightness: Param::constant(0.0),
@@ -306,6 +324,8 @@ impl ClipParams {
             Prop::PosY => &self.pos_y,
             Prop::Scale => &self.scale,
             Prop::Rotation => &self.rotation,
+            Prop::AnchorX => &self.anchor_x,
+            Prop::AnchorY => &self.anchor_y,
             Prop::Opacity => &self.opacity,
             Prop::Volume => &self.volume,
             Prop::Brightness => &self.brightness,
@@ -328,6 +348,8 @@ impl ClipParams {
             Prop::PosY => &mut self.pos_y,
             Prop::Scale => &mut self.scale,
             Prop::Rotation => &mut self.rotation,
+            Prop::AnchorX => &mut self.anchor_x,
+            Prop::AnchorY => &mut self.anchor_y,
             Prop::Opacity => &mut self.opacity,
             Prop::Volume => &mut self.volume,
             Prop::Brightness => &mut self.brightness,

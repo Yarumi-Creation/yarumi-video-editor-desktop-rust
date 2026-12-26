@@ -381,6 +381,26 @@ fn gpu_blend_modes_and_adjustments_match_cpu() {
         "inside a nest".into(),
         vec![nest(vec![base.clone(), adjust, over(BlendMode::Multiply, 0.5)])],
     ));
+    // A picture seen through a turned, half-transparent matte, blended over another; also inside a nest.
+    let matted = Layer {
+        source: Source::Matted {
+            fill: Box::new(over(BlendMode::Normal, 0.8)),
+            matte: Some(Box::new(Layer {
+                xform: Xform {
+                    scale: 0.5,
+                    rotation: 30.0,
+                    opacity: 0.6,
+                    ..Xform::IDENTITY
+                },
+                ..base.clone()
+            })),
+            mode: yarumi_timeline::MatteMode::LumaInverted,
+        },
+        blend: BlendMode::Screen,
+        ..Layer::matte([0; 4])
+    };
+    cases.push(("matted".into(), vec![base.clone(), matted.clone()]));
+    cases.push(("matted in a nest".into(), vec![base.clone(), nest(vec![matted])]));
     for (name, layers) in cases {
         let (cpu, e1) = render(&layers, &mut Checker, 64, 36);
         let (gpu_px, e2) = gpu.render(&layers, &mut Checker, 64, 36).unwrap();

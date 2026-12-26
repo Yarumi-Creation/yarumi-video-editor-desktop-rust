@@ -1,6 +1,6 @@
 # Development status
 
-Last updated: 2026-12-08. Tested on Windows 11, AMD Radeon RX 6650 XT, Rust 1.99.
+Last updated: 2026-12-26. Tested on Windows 11, AMD Radeon RX 6650 XT, Rust 1.99.
 
 Legend: ✅ implemented and tested · 🟡 implemented, untested on target hardware / manually tested only ·
 🟠 partial · ⬜ not implemented · ⛔ blocked by external dependency
@@ -132,3 +132,12 @@ dmg installers (Windows has setup.exe), testing with a real screen reader. Revie
 
 Reference documents: [codec support](docs/CODEC_SUPPORT.md), [GPU support](docs/GPU_SUPPORT.md),
 [Manim integration](docs/MANIM_INTEGRATION.md), [File Converter](docs/CONVERTER_SUPPORT.md).
+
+## VFX Studio
+
+See docs/VFX_PLAN.md for the design, limits and next phases.
+
+| Item | Status | Notes |
+|---|---|---|
+| Compositions, layers, parenting, anchors, mattes | ✅ / 🟡 | unit tests for parenting, loops, mattes, solo and saving; GPU against CPU parity test with mattes, also in a nest. GUI verified on Windows (GeForce GTX 1080 Ti): new composition, adding layers, choosing parent and matte, trim, move, background, undo, scrub, playback, placing it in a sequence, From clips, recovery from autosave. Not tried by hand: export of a composition, bin media as a layer, duplicate / delete / reorder buttons |
+| Node graph, graph editor, expressions, tracking, 3D, particles, rigging | ⬜ | |

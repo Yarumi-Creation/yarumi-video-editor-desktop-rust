@@ -259,6 +259,9 @@ pub struct Clip {
     /// Multicam angle: for a nested sequence, only its video track of this index (V1 = 0) is drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<u8>,
+    /// Parent layer, track matte and colour label.
+    #[serde(default, skip_serializing_if = "crate::LayerProps::is_default")]
+    pub layer: crate::LayerProps,
 }
 
 /// Master and per-channel tone curves. Each curve is a list of `[input, output]` points in 0..1, sorted by
@@ -781,6 +784,7 @@ impl Clip {
             wheels: ColorWheels::default(),
             curves: Curves::default(),
             angle: None,
+            layer: Default::default(),
         }
     }
     /// Takes over how `from` looks and sounds: transform, colour, mask, blend mode, effects and volume with
@@ -1186,6 +1190,9 @@ pub struct Sequence {
     /// Audio submix buses, between the tracks routed to them and the master.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<Bus>,
+    /// Set on compositions, whose tracks are layers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comp: Option<crate::Composition>,
 }
 
 /// Audio submix: the tracks routed to it are summed, then its compressor, fader and mute apply.
@@ -1225,6 +1232,7 @@ impl Sequence {
             out_point: None,
             buses: Vec::new(),
             limiter: false,
+            comp: None,
         };
         for kind in [
             TrackKind::Video,
@@ -1252,7 +1260,11 @@ impl Sequence {
         id
     }
 
+    /// End of the last clip, or a composition's own length.
     pub fn duration(&self) -> i64 {
+        if let Some(c) = self.comp {
+            return c.duration;
+        }
         self.tracks.iter().map(Track::end).max().unwrap_or(0)
     }
 

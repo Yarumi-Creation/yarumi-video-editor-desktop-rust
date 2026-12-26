@@ -11,7 +11,7 @@ use yarumi_ui::{MainWindow, ParamRow, ParamsUi};
 pub(super) fn unit(p: Prop) -> (&'static str, f32, i32) {
     // (unit, drag step per pixel, decimals)
     match p {
-        Prop::PosX | Prop::PosY => ("px", 1.0, 0),
+        Prop::PosX | Prop::PosY | Prop::AnchorX | Prop::AnchorY => ("px", 1.0, 0),
         Prop::Scale | Prop::Opacity | Prop::Brightness | Prop::Contrast | Prop::Saturation => ("%", 0.5, 1),
         Prop::Rotation => ("°", 0.5, 1),
         Prop::Volume => ("dB", 0.1, 1),
@@ -46,7 +46,10 @@ impl App {
             rows.extend(
                 Prop::VIDEO
                     .into_iter()
-                    .filter(|p| placed || !matches!(p, Prop::PosX | Prop::PosY | Prop::Scale | Prop::Rotation))
+                    .filter(|p| {
+                        use Prop::{AnchorX, AnchorY, PosX, PosY, Rotation, Scale};
+                        placed || !matches!(p, PosX | PosY | Scale | Rotation | AnchorX | AnchorY)
+                    })
                     .map(|p| (v, p)),
             );
             if self.clip(v).is_some_and(|c| c.mask.is_some()) {

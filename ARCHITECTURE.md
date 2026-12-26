@@ -20,7 +20,7 @@ app (binary: state, interaction, wiring; preview worker thread)
 Crates planned for later phases (created only when they have real code): `effects`, `color`,
 `animation`, `subtitles`, `converter`, `plugins`, `cache` (SQLite).
 
-The workspaces live in the app crate, one module each under `crates/app/src/app/` (`effects`, `media`,
+The workspaces live in the app crate, one module each under `crates/app/src/app/` (`effects`, `media`, `vfx`,
 `mixer`, `subtitles`, `manim_studio`, `export`, `params`) with pure helpers beside them (`scopes.rs`,
 `manim.rs`). Manim runs as a separate Python process (`python -m manim render …`, interpreter from
 `YARUMI_PYTHON`); its output is imported like any other media file, each render as a new file.
@@ -61,6 +61,12 @@ snapshots (bounded to 500); this is a deliberate shortcut, marked in code, to re
 
 Track clip lists are sorted and non-overlapping, so `Track::clips_in_range` finds visible clips by binary
 search. The UI only builds rows for visible clips (timeline virtualization).
+
+## Compositions
+
+A composition is a `Sequence` with `comp` set; its layers are clips, normally one per track. `timeline::layer` holds
+parenting, mattes and labels. `compositor::plan_at` resolves parents into each layer's placement and wraps a matted
+layer in `Source::Matted`, so preview and export need no special cases. See [docs/VFX_PLAN.md](docs/VFX_PLAN.md).
 
 ## UI
 

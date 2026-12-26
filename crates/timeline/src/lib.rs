@@ -7,6 +7,7 @@ mod anim;
 mod ass;
 mod command;
 mod edit;
+mod layer;
 mod model;
 mod preset;
 mod snap;
@@ -16,6 +17,7 @@ pub use anim::{ClipParams, Interp, Key, Param, Prop};
 pub use ass::{AssLine, parse_ass, parse_ass_styled, write_ass};
 pub use command::{EQ_RANGE_DB, EditCommand, Editor, PlaceMode};
 pub use edit::{Edge, EditError};
+pub use layer::{Composition, LayerProps, Matte, MatteMode, Placement};
 pub use model::eval as eval_curve;
 pub use model::{
     AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, LinkId, Marker, Mask, MaskShape,

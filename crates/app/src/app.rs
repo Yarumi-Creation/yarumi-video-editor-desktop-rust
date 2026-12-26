@@ -34,8 +34,9 @@ pub mod quality;
 mod sequences;
 mod subtitles;
 mod update;
+mod vfx;
 
-const WORKSPACES: [(&str, Option<&str>); 12] = [
+const WORKSPACES: [(&str, Option<&str>); 13] = [
     ("Home", None),
     ("Media", None),
     ("Editing", None),
@@ -47,6 +48,7 @@ const WORKSPACES: [(&str, Option<&str>); 12] = [
     ("Subtitles", None),
     ("Export", None),
     ("File Converter", None),
+    ("VFX Studio", None),
     ("Settings", None),
 ];
 
@@ -531,6 +533,7 @@ impl App {
                     }
                     Some(AssetSource::Title {}) => slint::Color::from_rgb_u8(235, 235, 235),
                     Some(AssetSource::Adjustment {}) => slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
+                    Some(AssetSource::Null {}) => slint::Color::from_rgb_u8(60, 60, 70),
                     Some(AssetSource::Sequence { id }) if self.project.sequence(*id).is_some() => {
                         slint::Color::from_rgb_u8(0x5B, 0x3D, 0xB8)
                     }
@@ -644,11 +647,21 @@ impl App {
                             "Adjustment layer · changes the tracks below it".into(),
                             false,
                         ),
+                        AssetSource::Null {} => (
+                            slint::Color::from_rgb_u8(60, 60, 70),
+                            "Null object · an invisible layer for others to follow".into(),
+                            false,
+                        ),
                         AssetSource::Sequence { id } => match self.sequence_by_id(*id) {
                             Some(s) => (
                                 slint::Color::from_rgb_u8(0x5B, 0x3D, 0xB8),
                                 format!(
-                                    "Nested sequence · {}×{} · {}",
+                                    "{} · {}×{} · {}",
+                                    if s.comp.is_some() {
+                                        "Composition"
+                                    } else {
+                                        "Nested sequence"
+                                    },
                                     s.width,
                                     s.height,
                                     yarumi_core::format_timecode(s.duration(), s.rate)
@@ -700,6 +713,7 @@ impl App {
         self.refresh_params(ui);
         self.refresh_mask_values(ui);
         self.refresh_mask_overlay(ui);
+        self.refresh_vfx_playhead(ui);
         if ui.get_workspace() == subtitles::SUBTITLES_WORKSPACE {
             self.refresh_subtitles(ui);
         }
@@ -868,6 +882,7 @@ impl App {
         self.refresh_color(ui);
         self.refresh_media(ui);
         self.refresh_motion(ui);
+        self.refresh_vfx(ui);
     }
 
     // ---------------------------------------------------------------- playback
@@ -1511,6 +1526,58 @@ impl App {
         self.place_asset_at(index, mode, None);
     }
 
+    /// Whether an asset has picture and sound to place in the active sequence, and its length in frames (`None`
+    /// = any length); an error says why it cannot be placed.
+    fn asset_streams(&self, asset: &Asset) -> Result<(bool, bool, Option<i64>), String> {
+        let rate = self.seq().rate;
+        Ok(match &asset.source {
+            AssetSource::ColorMatte { .. }
+            | AssetSource::Title {}
+            | AssetSource::Adjustment {}
+            | AssetSource::Null {} => (true, false, None),
+            AssetSource::Sequence { id } => {
+                let here = self.seq().id;
+                let Some(inner) = self.sequence_by_id(*id) else {
+                    return Err(format!("{} no longer exists", asset.name));
+                };
+                if *id == here || self.project_snapshot().nests(*id, here) {
+                    return Err(format!(
+                        "{} contains this sequence, so it cannot be nested in it",
+                        asset.name
+                    ));
+                }
+                if inner.rate != rate {
+                    return Err(format!(
+                        "{} has a different frame rate; nesting needs the same rate",
+                        asset.name
+                    ));
+                }
+                let len = inner.duration();
+                if len < 1 {
+                    return Err(format!("{} is empty", asset.name));
+                }
+                let has = |k| inner.tracks.iter().any(|t| t.kind == k && !t.clips.is_empty());
+                (
+                    has(TrackKind::Video) || inner.comp.is_some(),
+                    has(TrackKind::Audio),
+                    Some(len),
+                )
+            }
+            AssetSource::Media { info, .. } => {
+                let still = info.video.as_ref().is_some_and(|v| v.still);
+                let len = if still {
+                    None
+                } else {
+                    info.duration.map(|d| rate.seconds_to_frame(d))
+                };
+                if !still && len.is_none_or(|l| l < 1) {
+                    return Err(format!("{} has no usable duration", asset.name));
+                }
+                (info.video.is_some(), info.audio.is_some() && !still, len)
+            }
+        })
+    }
+
     /// Places an asset at a frame on a track (its index), or at the playhead on the targeted tracks. The half
     /// that the track cannot hold (the sound of a video file) goes to its targeted track either way.
     fn place_asset_at(&mut self, index: usize, mode: PlaceMode, dropped: Option<(i64, usize)>) {
@@ -1525,45 +1592,9 @@ impl App {
             let targeted = || seq.tracks.iter().find(|t| t.kind == kind && t.targeted).map(|t| t.id);
             on.filter(|(k, _)| *k == kind).map(|(_, id)| id).or_else(targeted)
         };
-        let (wants_video, wants_audio, length) = match &asset.source {
-            AssetSource::ColorMatte { .. } | AssetSource::Title {} | AssetSource::Adjustment {} => (true, false, None),
-            AssetSource::Sequence { id } => {
-                let here = self.seq().id;
-                let Some(inner) = self.sequence_by_id(*id) else {
-                    return self.status(format!("{} no longer exists", asset.name), true);
-                };
-                if *id == here || self.project_snapshot().nests(*id, here) {
-                    return self.status(
-                        format!("{} contains this sequence, so it cannot be nested in it", asset.name),
-                        true,
-                    );
-                }
-                if inner.rate != rate {
-                    return self.status(
-                        format!("{} has a different frame rate; nesting needs the same rate", asset.name),
-                        true,
-                    );
-                }
-                let len = inner.duration();
-                if len < 1 {
-                    return self.status(format!("{} is empty", asset.name), true);
-                }
-                let has = |k| inner.tracks.iter().any(|t| t.kind == k && !t.clips.is_empty());
-                (has(TrackKind::Video), has(TrackKind::Audio), Some(len))
-            }
-            AssetSource::Media { info, .. } => {
-                let still = info.video.as_ref().is_some_and(|v| v.still);
-                let len = if still {
-                    None
-                } else {
-                    info.duration.map(|d| rate.seconds_to_frame(d))
-                };
-                if !still && len.is_none_or(|l| l < 1) {
-                    self.status(format!("{} has no usable duration", asset.name), true);
-                    return;
-                }
-                (info.video.is_some(), info.audio.is_some() && !still, len)
-            }
+        let (wants_video, wants_audio, length) = match self.asset_streams(&asset) {
+            Ok(s) => s,
+            Err(e) => return self.status(e, true),
         };
         if let Some((kind, _)) = on
             && !(if kind == TrackKind::Video {
@@ -2314,6 +2345,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     keymap::wire(ui, app);
     layout::wire(ui, app);
     motion::wire(ui, app);
+    vfx::wire(ui, app);
     mask_tool::wire(ui, app);
     subtitles::wire(ui, app);
     params::wire(ui, app);

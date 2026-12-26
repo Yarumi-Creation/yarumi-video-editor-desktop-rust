@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- VFX Studio workspace, first part: compositions with their own size, length and background, made new or from
+  selected clips, and usable as clips in any sequence with the same frame rate.
+- Layers: solids, text, shapes, null objects, adjustments and bin items, with order, solo, lock, labels, trimming
+  and moving.
+- Parenting between layers, anchor points for every clip, and alpha or luma track mattes.
+- Projects are saved in format 3. Earlier projects open as before; earlier versions of Yarumi cannot open new ones.
 - Yarumi's own code is now under the MIT licence. The packages as a whole are under GPL-3.0 because of FFmpeg.
 
 ## 0.3.0 — 2026-12-24

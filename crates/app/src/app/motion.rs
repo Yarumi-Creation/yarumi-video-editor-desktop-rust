@@ -157,19 +157,23 @@ impl App {
         self.refresh();
     }
 
+    /// A mask of 30 % of the frame's height, as wide in pixels, so it starts as a circle or square.
+    pub(super) fn centred_mask(&self, shape: MaskShape) -> Mask {
+        let (w, h) = (self.seq().width as f32, self.seq().height as f32);
+        Mask {
+            width: 30.0 * h / w,
+            height: 30.0,
+            ..Mask::new(shape)
+        }
+    }
+
     /// A shape layer: a violet matte with a centred rectangle or ellipse mask, at the playhead. Its size,
     /// position and feather are the mask's (Color workspace / Inspector), its colour the matte's.
     fn add_shape(&mut self, shape: MaskShape) {
         let source = AssetSource::ColorMatte {
             rgba: [0x8b, 0x5c, 0xf6, 255],
         };
-        // Percent of the frame: 30 % of the height, as wide in pixels, so it starts as a circle or square.
-        let (w, h) = (self.seq().width as f32, self.seq().height as f32);
-        let mask = Mask {
-            width: 30.0 * h / w,
-            height: 30.0,
-            ..Mask::new(shape)
-        };
+        let mask = self.centred_mask(shape);
         let name = if shape == MaskShape::Ellipse {
             "Ellipse"
         } else {
@@ -185,6 +189,21 @@ impl App {
             );
         }
         self.refresh();
+    }
+
+    /// The bin's asset with this source, added under `name` when there is none.
+    pub(super) fn generated_asset(&mut self, source: AssetSource, name: &str) -> AssetId {
+        if let Some(a) = self.project.assets.iter().find(|a| a.source == source) {
+            return a.id;
+        }
+        let id = AssetId::new();
+        self.project.assets.push(Asset {
+            id,
+            name: name.into(),
+            source,
+        });
+        self.assets_dirty = true;
+        id
     }
 
     /// Places a five-second clip of a generated asset (reusing an identical one in the bin), set up by
@@ -208,19 +227,7 @@ impl App {
             self.exec(EditCommand::AddTrack { kind: TrackKind::Video });
         }
         let track = chosen.or_else(|| top(self.seq()))?;
-        let asset = match self.project.assets.iter().find(|a| a.source == source) {
-            Some(a) => a.id,
-            None => {
-                let id = AssetId::new();
-                self.project.assets.push(Asset {
-                    id,
-                    name: name.into(),
-                    source,
-                });
-                self.assets_dirty = true;
-                id
-            }
-        };
+        let asset = self.generated_asset(source, name);
         let mut clip = Clip::new(asset, name, start, len, None);
         setup(&mut clip);
         let id = clip.id;

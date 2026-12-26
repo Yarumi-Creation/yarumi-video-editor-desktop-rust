@@ -1,0 +1,411 @@
+import { Theme, Hint } from "theme.slint";
+import { Icons } from "icons.slint";
+import { TextButton, Toggle, PanelHeader, Panel, Chip } from "widgets.slint";
+import { Field } from "motion.slint";
+
+// VFX Studio workspace (compositions and their layers); driven from Rust (crates/app/src/app/vfx.rs).
+export struct SequenceRow {
+    name: string,
+    comp: bool,
+    active: bool,
+}
+
+export struct LayerRow {
+    name: string,
+    kind: string,
+    label: color,
+    // Sound layer: no parent, matte or label.
+    audio: bool,
+    // Can have a matte: null, adjustment and sound layers cannot.
+    picture: bool,
+    hidden: bool,
+    solo: bool,
+    locked: bool,
+    selected: bool,
+    // Names of the layers it refers to; empty for none.
+    parent: string,
+    matte: string,
+    matte-mode: string,
+    // Bar position and length as fractions of the composition.
+    x: float,
+    w: float,
+}
+
+export struct LayerKey {
+    row: int,
+    x: float,
+}
+
+export struct TimeTick {
+    x: float,
+    label: string,
+}
+
+export global VfxUi {
+    in property <[SequenceRow]> sequences;
+    in property <bool> is-comp;
+    in property <string> name;
+    in property <string> size;
+    in property <string> rate;
+    in property <string> seconds;
+    in property <string> background;
+    in property <[string]> assets;
+    in property <[LayerRow]> layers;
+    in property <[LayerKey]> keys;
+    in property <[TimeTick]> ticks;
+    in property <float> playhead;
+    // Layers the open menu offers, "None" first.
+    in property <[string]> choices;
+    callback open-sequence(int);
+    callback rename(string);
+    callback set-size(string);
+    callback set-seconds(string);
+    callback set-background(string);
+    // "new", "compose", "copy", "solid", "text", "rectangle", "ellipse", "adjustment", "null", "duplicate",
+    // "delete", "up", "down"
+    callback action(string);
+    callback add-asset(int);
+    callback select(int);
+    // "hidden", "solo", "locked", "label", "matte-mode"
+    callback toggle(int, string);
+    callback rename-layer(int, string);
+    callback list-choices(int, bool);
+    // Row, matte (else parent), index into `choices`.
+    callback choose(int, bool, int);
+    // Row, 0 move / 1 start / 2 end, distance as a fraction of the composition.
+    callback drag(int, int, float);
+    callback scrub(float);
+}
+
+component Heading inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.fs-small;
+    font-weight: 700;
+}
+
+component Labelled inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 6px;
+    Text { width: 74px; text: root.label; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+    @children
+}
+
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 22px;
+    background: root.on ? Theme.accent-dim : (ta.has-hover ? Theme.raised : transparent);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text { x: 8px; width: parent.width - 16px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Compositions of the project, the open one's settings and the layers that can be added.
+export component CompositionPanel inherits Panel {
+    callback done;
+    VerticalLayout {
+        PanelHeader { title: "COMPOSITIONS"; }
+        Flickable {
+            vertical-stretch: 1;
+            interactive: false;
+            content-width: self.width;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                width: parent.width;
+                padding: 10px;
+                spacing: 6px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    TextButton { text: "New"; primary: true; tip: "New 10-second composition with this sequence's size and frame rate; it also appears in the bin, so it can be placed in other sequences"; clicked => { VfxUi.action("new"); root.done(); } }
+                    TextButton { text: "From clips"; tip: "Move the clips selected in the timeline into a new composition, which takes their place"; clicked => { VfxUi.action("compose"); root.done(); } }
+                    TextButton { text: "Copy"; tip: "Independent copy of the open composition or sequence: changing one leaves the other alone"; clicked => { VfxUi.action("copy"); root.done(); } }
+                }
+                for s[i] in VfxUi.sequences: MenuItem {
+                    text: (s.comp ? "Comp · " : "Sequence · ") + s.name;
+                    on: s.active;
+                    clicked => { VfxUi.open-sequence(i); root.done(); }
+                }
+                if VfxUi.is-comp: VerticalLayout {
+                    spacing: 6px;
+                    padding-top: 8px;
+                    Heading { text: "SETTINGS"; }
+                    Labelled { label: "Name"; Field { value: VfxUi.name; label: "Composition name"; accepted(t) => { VfxUi.rename(t); } done => { root.done(); } } }
+                    Labelled { label: "Size"; Field { value: VfxUi.size; label: "Size, such as 1920x1080"; accepted(t) => { VfxUi.set-size(t); } done => { root.done(); } } }
+                    Labelled { label: "Seconds"; Field { value: VfxUi.seconds; label: "Length in seconds"; accepted(t) => { VfxUi.set-seconds(t); } done => { root.done(); } } }
+                    Labelled { label: "Background"; Field { value: VfxUi.background; label: "Background colour as #RRGGBB, or none for transparent"; accepted(t) => { VfxUi.set-background(t); } done => { root.done(); } } }
+                    Labelled { label: "Frame rate"; Text { text: VfxUi.rate; color: Theme.text; font-size: Theme.fs; } }
+
+                    Heading { text: "ADD LAYER"; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        TextButton { text: "Solid"; clicked => { VfxUi.action("solid"); root.done(); } }
+                        TextButton { text: "Text"; clicked => { VfxUi.action("text"); root.done(); } }
+                        TextButton { text: "Rectangle"; clicked => { VfxUi.action("rectangle"); root.done(); } }
+                        TextButton { text: "Ellipse"; clicked => { VfxUi.action("ellipse"); root.done(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        TextButton { text: "Null"; tip: "Invisible layer for others to follow"; clicked => { VfxUi.action("null"); root.done(); } }
+                        TextButton { text: "Adjustment"; tip: "Its colour, blur and sharpen settings apply to every layer below"; clicked => { VfxUi.action("adjustment"); root.done(); } }
+                    }
+                    Heading { text: "FROM THE BIN — click to add at the playhead"; wrap: word-wrap; }
+                    if VfxUi.assets.length == 0: Text { text: "The project bin is empty. Import files in the Media workspace."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+                    for a[i] in VfxUi.assets: MenuItem { text: a; clicked => { VfxUi.add-asset(i); root.done(); } }
+                }
+            }
+        }
+    }
+}
+
+// Shows the current choice; a click lists the layers it can be set to.
+component LayerPicker inherits Rectangle {
+    in property <int> index;
+    in property <bool> matte;
+    in property <string> value;
+    in property <string> tip;
+    callback done;
+    height: 18px;
+    border-radius: 2px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: ta.has-hover ? Theme.raised : Theme.panel-alt;
+    accessible-role: button;
+    accessible-label: root.tip + ": " + (root.value == "" ? "none" : root.value);
+    accessible-action-default => { root.open(); }
+    function open() {
+        VfxUi.list-choices(root.index, root.matte);
+        menu.show();
+    }
+    Text {
+        x: 5px;
+        width: parent.width - 10px;
+        text: root.value == "" ? "—" : root.value;
+        color: root.value == "" ? Theme.text-faint : Theme.text;
+        font-size: Theme.fs-small;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.open(); }
+        changed has-hover => { Hint.text = self.has-hover ? root.tip : ""; }
+    }
+    menu := PopupWindow {
+        // Opens upwards: the layer list sits at the bottom of the window.
+        y: -self.height;
+        width: 180px;
+        height: min(VfxUi.choices.length, 10) * 22px + 2px;
+        Rectangle {
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.accent;
+            Flickable {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                content-width: self.width;
+                content-height: VfxUi.choices.length * 22px;
+                VerticalLayout {
+                    for c[k] in VfxUi.choices: MenuItem {
+                        text: c;
+                        clicked => { VfxUi.choose(root.index, root.matte, k); menu.close(); root.done(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component BarHandle inherits TouchArea {
+    in property <string> tip;
+    out property <length> off: self.pressed ? self.mouse-x + self.absolute-position.x - self.start : 0px;
+    property <length> start;
+    callback dropped(length);
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            self.start = self.mouse-x + self.absolute-position.x;
+        }
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+            self.dropped(self.mouse-x + self.absolute-position.x - self.start);
+        }
+    }
+    changed has-hover => { Hint.text = self.has-hover ? self.tip : ""; }
+}
+
+component LayerBar inherits Rectangle {
+    in property <LayerRow> layer;
+    in property <int> index;
+    callback done;
+    clip: true;
+    property <length> left: root.layer.x * root.width;
+    property <length> right: (root.layer.x + root.layer.w) * root.width;
+    function dropped(what: int, by: length) {
+        if abs(by) >= 2px {
+            VfxUi.drag(root.index, what, by / root.width);
+        }
+        root.done();
+    }
+    bar := Rectangle {
+        x: root.left + body.off + head.off;
+        y: 3px;
+        width: max(4px, root.right + body.off + tail.off - self.x);
+        height: parent.height - 6px;
+        border-radius: 2px;
+        background: root.layer.label.with-alpha(root.layer.hidden ? 0.25 : 0.65);
+        border-width: root.layer.selected ? 1px : 0px;
+        border-color: Theme.text;
+    }
+    // The handles stay where the drag began, so the pointer keeps them.
+    body := BarHandle {
+        x: root.left;
+        width: root.right - root.left;
+        mouse-cursor: move;
+        tip: "Drag to move the layer in time; drag an end to change where it starts or stops";
+        clicked => { VfxUi.select(root.index); }
+        dropped(by) => { root.dropped(0, by); }
+    }
+    head := BarHandle {
+        x: root.left;
+        width: 6px;
+        mouse-cursor: ew-resize;
+        tip: "Drag to change where the layer starts";
+        dropped(by) => { root.dropped(1, by); }
+    }
+    tail := BarHandle {
+        x: root.right - 6px;
+        width: 6px;
+        mouse-cursor: ew-resize;
+        tip: "Drag to change where the layer ends";
+        dropped(by) => { root.dropped(2, by); }
+    }
+}
+
+// Layer list and composition timeline; the whole composition always fits the width.
+// shortcut: no zoom, so very long compositions are coarse to edit here; use the Editing workspace's timeline for
+// those until this one gets its own zoom.
+export component LayersPanel inherits Panel {
+    callback done;
+    property <length> row-h: 24px;
+    property <length> list-w: 640px;
+    VerticalLayout {
+        PanelHeader {
+            title: "LAYERS — top layer first";
+            HorizontalLayout {
+                x: 200px;
+                height: parent.height;
+                padding: 2px;
+                alignment: start;
+                spacing: 4px;
+                Chip { height: 20px; text: "Up"; clicked => { VfxUi.action("up"); root.done(); } }
+                Chip { height: 20px; text: "Down"; clicked => { VfxUi.action("down"); root.done(); } }
+                Chip { height: 20px; text: "Duplicate"; clicked => { VfxUi.action("duplicate"); root.done(); } }
+                Chip { height: 20px; text: "Delete"; clicked => { VfxUi.action("delete"); root.done(); } }
+            }
+        }
+        if !VfxUi.is-comp: Text {
+            vertical-stretch: 1;
+            text: "This is an ordinary sequence. Open or create a composition on the left, or turn selected clips into one with \"From clips\".";
+            color: Theme.text-dim;
+            font-size: Theme.fs;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if VfxUi.is-comp: Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            HorizontalLayout {
+                height: 20px;
+                x: 0px;
+                y: 0px;
+                width: root.list-w;
+                padding-left: 90px;
+                spacing: 6px;
+                Heading { width: 200px; text: "NAME"; vertical-alignment: center; }
+                Heading { width: 110px; text: "PARENT"; vertical-alignment: center; }
+                Heading { text: "TRACK MATTE"; vertical-alignment: center; }
+            }
+            ruler := Rectangle {
+                x: root.list-w;
+                y: 0px;
+                width: parent.width - root.list-w;
+                height: 20px;
+                background: Theme.panel-alt;
+                clip: true;
+                for t in VfxUi.ticks: Rectangle {
+                    x: t.x * parent.width;
+                    width: 1px;
+                    background: Theme.border;
+                    Text { x: 4px; text: t.label; color: Theme.text-faint; font-size: 10px; }
+                }
+                TouchArea {
+                    pointer-event(e) => { if e.kind == PointerEventKind.down { VfxUi.scrub(self.mouse-x / self.width); } }
+                    moved => { VfxUi.scrub(self.mouse-x / self.width); }
+                }
+            }
+            Flickable {
+                y: 20px;
+                height: parent.height - 20px;
+                interactive: false;
+                content-width: self.width;
+                content-height: max(self.height, VfxUi.layers.length * root.row-h);
+                for l[i] in VfxUi.layers: Rectangle {
+                    y: i * root.row-h;
+                    height: root.row-h;
+                    background: l.selected ? Theme.raised : transparent;
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                    TouchArea { x: 0px; width: root.list-w; clicked => { VfxUi.select(i); root.done(); } }
+                    HorizontalLayout {
+                        x: 0px;
+                        width: root.list-w;
+                        padding: 3px;
+                        spacing: 4px;
+                        Rectangle {
+                            width: 12px;
+                            background: l.label;
+                            border-radius: 2px;
+                            accessible-role: button;
+                            accessible-label: "Label colour of " + l.name;
+                            TouchArea { clicked => { VfxUi.toggle(i, "label"); root.done(); } }
+                        }
+                        Toggle { icon: l.audio ? Icons.speaker : Icons.eye; on: !l.hidden; tip: l.audio ? "Hear this layer" : "Show this layer"; toggled => { VfxUi.toggle(i, "hidden"); root.done(); } }
+                        Toggle { letter: "S"; on: l.solo; tip: "Solo: only soloed layers are used"; toggled => { VfxUi.toggle(i, "solo"); root.done(); } }
+                        Toggle { icon: Icons.lock; on: l.locked; tip: "Lock this layer"; toggled => { VfxUi.toggle(i, "locked"); root.done(); } }
+                        Field { width: 130px; height: 18px; value: l.name; label: "Layer name"; accepted(t) => { VfxUi.rename-layer(i, t); } done => { root.done(); } }
+                        Text { width: 66px; text: l.kind; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; }
+                        if !l.audio: LayerPicker { width: 112px; index: i; value: l.parent; tip: "Parent: this layer moves, turns and scales with it"; done => { root.done(); } }
+                        if l.picture: LayerPicker { width: 112px; index: i; matte: true; value: l.matte; tip: "Track matte: this layer is seen only where the matte layer allows"; done => { root.done(); } }
+                        if l.picture: Rectangle {
+                            horizontal-stretch: 1;
+                            if l.matte != "": Chip { height: 18px; width: 96px; x: 0px; text: l.matte-mode; clicked => { VfxUi.toggle(i, "matte-mode"); root.done(); } }
+                        }
+                        if !l.picture: Rectangle { horizontal-stretch: 1; }
+                    }
+                    LayerBar { x: root.list-w; width: parent.width - root.list-w; layer: l; index: i; done => { root.done(); } }
+                }
+                for k in VfxUi.keys: Rectangle {
+                    x: root.list-w + k.x * (parent.width - root.list-w) - 2px;
+                    y: (k.row + 1) * root.row-h - 7px;
+                    width: 4px;
+                    height: 4px;
+                    background: Theme.text;
+                }
+                if VfxUi.layers.length == 0: Text { x: 90px; y: 10px; text: "No layers yet: add one on the left."; color: Theme.text-faint; font-size: Theme.fs; }
+            }
+            Rectangle {
+                x: root.list-w + VfxUi.playhead * ruler.width;
+                y: 0px;
+                width: 1px;
+                height: parent.height;
+                background: Theme.playhead;
+            }
+        }
+    }
+}

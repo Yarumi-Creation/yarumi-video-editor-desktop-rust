@@ -7,10 +7,10 @@ use yarumi_project::{Asset, AssetSource, Project};
 use yarumi_timeline::{EditCommand, Editor, Sequence, TrackKind};
 use yarumi_ui::MainWindow;
 
-/// "Sequence NN" with the lowest number not already used by `taken`.
-fn next_name(taken: &[String]) -> String {
+/// "<prefix> NN" with the lowest number not already used by `taken`.
+fn next_name(prefix: &str, taken: &[String]) -> String {
     (1..)
-        .map(|n| format!("Sequence {n:02}"))
+        .map(|n| format!("{prefix} {n:02}"))
         .find(|name| !taken.contains(name))
         .expect("unbounded")
 }
@@ -26,6 +26,11 @@ impl App {
             }
         }
         p
+    }
+
+    pub(super) fn free_name(&self, prefix: &str) -> String {
+        let taken: Vec<String> = self.project_snapshot().sequences.into_iter().map(|s| s.name).collect();
+        next_name(prefix, &taken)
     }
 
     /// A sequence as currently edited (the active one, a parked one or the project's copy).
@@ -88,7 +93,7 @@ impl App {
         ui.set_active_sequence(self.project.active_sequence as i32);
     }
 
-    fn switch_sequence(&mut self, i: usize) {
+    pub(super) fn switch_sequence(&mut self, i: usize) {
         if i == self.project.active_sequence || i >= self.project.sequences.len() {
             return;
         }
@@ -122,8 +127,7 @@ impl App {
 
     fn new_sequence(&mut self) {
         let cur = self.seq();
-        let taken: Vec<String> = self.project_snapshot().sequences.into_iter().map(|s| s.name).collect();
-        let seq = Sequence::new(next_name(&taken), cur.rate, cur.width, cur.height);
+        let seq = Sequence::new(self.free_name("Sequence"), cur.rate, cur.width, cur.height);
         let name = seq.name.clone();
         self.project.sequences.push(seq);
         self.switch_sequence(self.project.sequences.len() - 1);
@@ -197,7 +201,7 @@ impl App {
     }
 
     /// Copies the active sequence as edited into a new one (new clip ids; links kept within the copy).
-    fn duplicate_sequence(&mut self) {
+    pub(super) fn duplicate_sequence(&mut self) {
         let mut seq = copy_of(self.seq());
         let taken: Vec<String> = self.project_snapshot().sequences.into_iter().map(|s| s.name).collect();
         seq.name = (1..)
@@ -211,6 +215,9 @@ impl App {
             .find(|n| !taken.contains(n))
             .expect("unbounded");
         let name = seq.name.clone();
+        if seq.comp.is_some() {
+            self.sequence_asset(&name, seq.id);
+        }
         self.project.sequences.push(seq);
         self.switch_sequence(self.project.sequences.len() - 1);
         self.status(format!("Created {name}"), false);
@@ -265,16 +272,23 @@ impl App {
     }
 
     /// Moves the selected clips (with their linked partners) into a new sequence and puts that sequence
-    /// in their place as a nested clip.
-    fn nest_selection(&mut self) {
+    /// in their place as a nested clip. `comp` makes it a composition, with only the tracks that hold clips.
+    pub(super) fn nest_selection(&mut self, comp: bool) {
         let seq = self.seq();
         let mut ids: Vec<ClipId> = self.selection.iter().flat_map(|id| seq.link_group(*id)).collect();
         ids.sort_unstable();
         ids.dedup();
-        let taken: Vec<String> = self.project_snapshot().sequences.into_iter().map(|s| s.name).collect();
-        let Some(nest) = extract(seq, &ids, next_name(&taken)) else {
-            return self.status("Select the clips to nest first", true);
+        let name = self.free_name(if comp { "Comp" } else { "Sequence" });
+        let Some(mut nest) = extract(seq, &ids, name) else {
+            return self.status("Select the clips in the timeline first", true);
         };
+        if comp {
+            nest.seq.tracks.retain(|t| !t.clips.is_empty());
+            nest.seq.comp = Some(yarumi_timeline::Composition {
+                background: [0; 4],
+                duration: nest.seq.duration(),
+            });
+        }
         let track_of = |i: Option<usize>| i.map(|i| seq.tracks[i].id);
         let (video, audio) = (track_of(nest.video_track), track_of(nest.audio_track));
         let (name, id, start, len) = (nest.seq.name.clone(), nest.seq.id, nest.start, nest.seq.duration());
@@ -311,7 +325,7 @@ impl App {
         self.refresh();
     }
 
-    fn set_sequence_size(&mut self, text: &str) {
+    pub(super) fn set_sequence_size(&mut self, text: &str) {
         match parse_size(text) {
             Some((width, height)) => {
                 if self.exec(EditCommand::SetSequenceSize { width, height }) {
@@ -323,12 +337,20 @@ impl App {
         self.refresh();
     }
 
-    fn rename_sequence(&mut self, name: &str) {
+    pub(super) fn rename_sequence(&mut self, name: &str) {
         let name = name.trim();
         if name.is_empty() {
             return self.status("A sequence needs a name", true);
         }
-        self.exec(EditCommand::RenameSequence { name: name.into() });
+        let (id, old) = (self.seq().id, self.seq().name.clone());
+        if self.exec(EditCommand::RenameSequence { name: name.into() }) {
+            // The bin entry follows, unless it was given a name of its own.
+            let same = |a: &&mut Asset| a.source == (AssetSource::Sequence { id }) && a.name == old;
+            for a in self.project.assets.iter_mut().filter(same) {
+                a.name = name.into();
+                self.assets_dirty = true;
+            }
+        }
         self.refresh();
     }
 }
@@ -358,7 +380,7 @@ pub(super) fn wire(ui: &MainWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) 
     let a = app.clone();
     ui.on_sequence_to_bin(move || a.borrow_mut().sequence_to_bin());
     let a = app.clone();
-    ui.on_nest_selection(move || a.borrow_mut().nest_selection());
+    ui.on_nest_selection(move || a.borrow_mut().nest_selection(false));
     let a = app.clone();
     ui.on_multicam_selection(move || a.borrow_mut().multicam_selection());
     let g = slint::ComponentHandle::global::<yarumi_ui::MulticamUi>(ui);
@@ -408,6 +430,7 @@ fn extract(seq: &Sequence, ids: &[ClipId], name: String) -> Option<Nest> {
             .min_by_key(|t| rank(*t))
     };
     let mut links = std::collections::HashMap::new();
+    let new_ids: std::collections::HashMap<_, _> = picked.iter().map(|(_, c)| (c.id, ClipId::new())).collect();
     for (t, c) in &picked {
         let kind = seq.tracks[*t].kind;
         while out.tracks.iter().filter(|o| o.kind == kind).count() <= rank(*t) {
@@ -420,7 +443,8 @@ fn extract(seq: &Sequence, ids: &[ClipId], name: String) -> Option<Nest> {
             .nth(rank(*t))
             .map(|o| o.id)?;
         let mut c = (*c).clone();
-        c.id = ClipId::new();
+        c.id = new_ids[&c.id];
+        c.layer = c.layer.remapped(&new_ids);
         c.start -= start;
         c.link = c
             .link
@@ -442,8 +466,11 @@ fn copy_of(s: &Sequence) -> Sequence {
     let mut s = s.clone();
     s.id = yarumi_core::SequenceId::new();
     let mut links = std::collections::HashMap::new();
+    let clips = s.tracks.iter().flat_map(|t| &t.clips);
+    let ids: std::collections::HashMap<_, _> = clips.map(|c| (c.id, ClipId::new())).collect();
     for c in s.tracks.iter_mut().flat_map(|t| &mut t.clips) {
-        c.id = yarumi_core::ClipId::new();
+        c.id = ids[&c.id];
+        c.layer = c.layer.remapped(&ids);
         c.link = c
             .link
             .map(|l| *links.entry(l).or_insert_with(yarumi_timeline::LinkId::new));
@@ -467,8 +494,11 @@ mod tests {
 
     #[test]
     fn new_sequences_get_the_first_free_number() {
-        assert_eq!(next_name(&["Sequence 01".into()]), "Sequence 02");
-        assert_eq!(next_name(&["Sequence 02".into(), "Other".into()]), "Sequence 01");
+        assert_eq!(next_name("Sequence", &["Sequence 01".into()]), "Sequence 02");
+        assert_eq!(
+            next_name("Sequence", &["Sequence 02".into(), "Other".into()]),
+            "Sequence 01"
+        );
     }
 
     #[test]
@@ -480,7 +510,9 @@ mod tests {
             c.link = Some(link);
             t.clips.push(c);
         }
+        s.tracks[0].clips[0].layer.parent = Some(s.tracks[1].clips[0].id);
         let c = copy_of(&s);
+        assert_eq!(c.tracks[0].clips[0].layer.parent, Some(c.tracks[1].clips[0].id));
         assert_ne!(c.id, s.id);
         let (old, new): (Vec<_>, Vec<_>) = (
             s.tracks.iter().flat_map(|t| &t.clips).collect(),
