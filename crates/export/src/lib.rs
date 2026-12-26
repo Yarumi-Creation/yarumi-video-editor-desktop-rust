@@ -1,11 +1,13 @@
 //! Sequence export: renders every frame through the same compositor and mixer as the preview, encodes
 //! with FFmpeg and muxes into the container chosen by the file extension. Source media is only read.
 
+mod alpha;
 mod convert;
 mod hdr;
 mod registry;
 mod subs;
 
+pub use alpha::supports as supports_alpha;
 pub use convert::{check as check_conversion, conversion_project};
 pub use hdr::{Hdr, format_for as hdr_format, supports as supports_hdr};
 pub use registry::{EncoderInfo, Kind, encoders, supports_two_pass};
@@ -48,6 +50,8 @@ pub struct Settings {
     pub two_pass: bool,
     /// 10-bit BT.2020 PQ or HLG output (only with an encoder `hdr_format` accepts); `None` = SDR BT.709.
     pub hdr: Option<Hdr>,
+    /// Keep what is transparent instead of drawing over black (only where `supports_alpha`).
+    pub alpha: bool,
     /// Bring the mix to this integrated loudness (LUFS) with one gain for the whole export, as far as the
     /// `PEAK_CEILING_DB` true peak allows; `None` leaves the levels as mixed.
     pub loudness: Option<f64>,
@@ -128,6 +132,7 @@ impl Settings {
             subtitles: Vec::new(),
             two_pass: false,
             hdr: None,
+            alpha: false,
             loudness: None,
         }
     }
@@ -179,6 +184,8 @@ pub enum ExportError {
     Cancelled,
     #[error("encoder '{0}' has no 10-bit 4:2:0 input, so it cannot write HDR")]
     NoHdr(String),
+    #[error("{0} in this kind of file has no transparency: use ProRes in .mov, FFV1 in .mkv, VP9 in .webm, or .png")]
+    NoAlpha(String),
     #[error("two-pass scratch folder: {0}")]
     Io(std::io::Error),
 }
@@ -408,6 +415,13 @@ fn run(
             encoder::find_by_name(&s.video_encoder).ok_or_else(|| ExportError::NoEncoder(s.video_encoder.clone()))?;
         let rate = seq.rate.0;
         let vtb = (rate.den() as i32, rate.num() as i32);
+        let clear = match s.alpha {
+            true if s.hdr.is_some() => return Err(ExportError::NoAlpha("HDR".into())),
+            true => {
+                Some(alpha::format_for(vcodec, &s.path).ok_or_else(|| ExportError::NoAlpha(s.video_encoder.clone()))?)
+            }
+            false => None,
+        };
         let hdr_pix = match s.hdr {
             Some(_) => Some(hdr::format_for(vcodec).ok_or_else(|| ExportError::NoHdr(s.video_encoder.clone()))?),
             None => None,
@@ -422,12 +436,19 @@ fn run(
             s.gop,
             pass,
             s.hdr.zip(hdr_pix),
+            clear,
         )
         .map_err(ff("open video encoder"))?;
         let vindex = {
             let mut st = octx.add_stream(vcodec).map_err(ff("add video stream"))?;
             st.set_parameters(&venc);
             st.set_time_base(vtb);
+            if clear.is_some() {
+                // WebM players look for this.
+                let mut tags = ffmpeg_next::Dictionary::new();
+                tags.set("alpha_mode", "1");
+                st.set_metadata(tags);
+            }
             st.index()
         };
         Some(Stream {
@@ -553,7 +574,15 @@ fn run(
             // A fresh frame each time: some encoders (GIF) keep a reference to the last frame sent and
             // diff against it, so refilling the same buffer would make every frame look unchanged.
             *yuv = frame::Video::new(yuv.format(), w, h);
-            let (pixels, errors) = comp.render(&plan(project, seq, f), &mut pool, w, h);
+            let layers = plan(project, seq, f);
+            let (mut pixels, errors) = if s.alpha {
+                comp.render_clear(&layers, &mut pool, w, h)
+            } else {
+                comp.render(&layers, &mut pool, w, h)
+            };
+            if s.alpha && alpha::is_lossy(yuv.format()) {
+                alpha::fill_hidden(&mut pixels, w as usize);
+            }
             media_errors.extend(errors);
             let stride = rgba.stride(0);
             let row = w as usize * 4;

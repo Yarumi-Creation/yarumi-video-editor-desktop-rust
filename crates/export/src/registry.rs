@@ -103,7 +103,7 @@ fn probe(name: &'static str, label: &'static str, kind: Kind) -> EncoderInfo {
         return info;
     }
     let opened = match kind {
-        Kind::Video => open_video(codec, 256, 144, (1, 30), 1_000_000, false, None, None, None).map(|_| ()),
+        Kind::Video => open_video(codec, 256, 144, (1, 30), 1_000_000, false, None, None, None, None).map(|_| ()),
         Kind::Audio => open_audio(codec, 48_000, 128_000, false).map(|_| ()),
     };
     match opened {
@@ -167,6 +167,7 @@ pub(crate) fn open_video(
     gop: Option<u32>,
     pass: Option<(u8, &std::path::Path)>,
     hdr: Option<(crate::Hdr, format::Pixel)>,
+    alpha: Option<format::Pixel>,
 ) -> Result<encoder::Video, ffmpeg_next::Error> {
     use ffmpeg_next::color;
     let mut enc = codec::context::Context::new_with_codec(codec).encoder().video()?;
@@ -183,7 +184,7 @@ pub(crate) fn open_video(
                 crate::Hdr::Hlg => color::TransferCharacteristic::ARIB_STD_B67,
             });
         }
-        None => enc.set_format(pixel_format(codec)),
+        None => enc.set_format(alpha.unwrap_or_else(|| pixel_format(codec))),
     }
     enc.set_time_base(time_base);
     enc.set_frame_rate(Some((time_base.1, time_base.0)));
@@ -208,6 +209,10 @@ pub(crate) fn open_video(
     enc.set_flags(flags);
     if codec.name() == "dnxhd" {
         opts.set("profile", "dnxhr_hq");
+    }
+    if alpha.is_some() && codec.name() == "libvpx-vp9" {
+        // libvpx cannot keep alpha together with frames made for later reference.
+        opts.set("auto-alt-ref", "0");
     }
     enc.open_as_with(codec, opts)
 }

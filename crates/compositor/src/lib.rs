@@ -1001,6 +1001,11 @@ pub fn render(layers: &[Layer], source: &mut dyn FrameSource, w: u32, h: u32) ->
     render_over(layers, source, w, h, [0, 0, 0, 255])
 }
 
+/// `render` without the black behind everything: straight colour, with alpha where the layers leave gaps.
+pub fn render_clear(layers: &[Layer], source: &mut dyn FrameSource, w: u32, h: u32) -> (Vec<u8>, Vec<String>) {
+    render_over(layers, source, w, h, [0; 4])
+}
+
 /// `render` over a canvas filled with `background` (transparent for nested sequences).
 fn render_over(
     layers: &[Layer],
@@ -1420,8 +1425,30 @@ impl Compositor {
 
     /// Renders with the GPU; a GPU failure switches to the CPU for good and is logged.
     pub fn render(&mut self, layers: &[Layer], source: &mut dyn FrameSource, w: u32, h: u32) -> (Vec<u8>, Vec<String>) {
+        self.render_on(layers, source, w, h, false)
+    }
+
+    /// Like [`Compositor::render`], keeping what is transparent (see [`render_clear`]).
+    pub fn render_clear(
+        &mut self,
+        layers: &[Layer],
+        source: &mut dyn FrameSource,
+        w: u32,
+        h: u32,
+    ) -> (Vec<u8>, Vec<String>) {
+        self.render_on(layers, source, w, h, true)
+    }
+
+    fn render_on(
+        &mut self,
+        layers: &[Layer],
+        source: &mut dyn FrameSource,
+        w: u32,
+        h: u32,
+        clear: bool,
+    ) -> (Vec<u8>, Vec<String>) {
         if let Compositor::Gpu(g) = self {
-            match g.render(layers, source, w, h) {
+            match g.render(layers, source, w, h, clear) {
                 Ok(r) => return r,
                 Err(e) => {
                     tracing::error!("GPU compositor failed, switching to CPU: {e}");
@@ -1431,7 +1458,11 @@ impl Compositor {
                 }
             }
         }
-        render(layers, source, w, h)
+        if clear {
+            render_clear(layers, source, w, h)
+        } else {
+            render(layers, source, w, h)
+        }
     }
 }
 

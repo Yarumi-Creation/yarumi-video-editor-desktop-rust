@@ -55,6 +55,8 @@
   alike, and Displace shows earlier moments where another layer is dark.
 - Optical flow for slow and ramped clips: new frames in between that follow what moves, instead of fading. Across a cut it
   shows one shot or the other.
+- Transparent export: ProRes 4444, FFV1, VP9 (WebM) and PNG, TIFF or WebP pictures keep the places no clip covers
+  transparent.
 - Manim scenes as composition layers: transparent renders, settings that a scene offers (text, numbers, colours, switches,
   data files) shown as fields in the Inspector and in Manim Studio, scenes that move with the measured sound, and
   templates for a bar chart from CSV or JSON and for sound. Unchanged scenes use their last render again.

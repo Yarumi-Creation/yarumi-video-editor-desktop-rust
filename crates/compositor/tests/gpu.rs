@@ -282,7 +282,7 @@ fn gpu_matches_cpu_reference() {
     for (w, h) in [(160, 90), (320, 180)] {
         for n in 1..=layers.len() {
             let (cpu, _) = render(&layers[..n], &mut Gradient, w, h);
-            let (gpu_px, errors) = gpu.render(&layers[..n], &mut Gradient, w, h).unwrap();
+            let (gpu_px, errors) = gpu.render(&layers[..n], &mut Gradient, w, h, false).unwrap();
             assert!(errors.is_empty());
             assert_eq!(cpu.len(), gpu_px.len());
             let diffs: Vec<u8> = cpu.iter().zip(&gpu_px).map(|(a, b)| a.abs_diff(*b)).collect();
@@ -394,7 +394,9 @@ fn gpu_effects_match_cpu_one_by_one() {
     let (base, _) = render(std::slice::from_ref(&plain), &mut Checker, 64, 36);
     for (name, layer) in cases {
         let (cpu, _) = render(std::slice::from_ref(&layer), &mut Checker, 64, 36);
-        let (gpu_px, errors) = gpu.render(std::slice::from_ref(&layer), &mut Checker, 64, 36).unwrap();
+        let (gpu_px, errors) = gpu
+            .render(std::slice::from_ref(&layer), &mut Checker, 64, 36, false)
+            .unwrap();
         assert!(errors.is_empty(), "{name}: {errors:?}");
         let mean =
             |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64;
@@ -515,7 +517,7 @@ fn gpu_blend_modes_and_adjustments_match_cpu() {
     cases.push(("matted in a nest".into(), vec![base.clone(), nest(vec![matted])]));
     for (name, layers) in cases {
         let (cpu, e1) = render(&layers, &mut Checker, 64, 36);
-        let (gpu_px, e2) = gpu.render(&layers, &mut Checker, 64, 36).unwrap();
+        let (gpu_px, e2) = gpu.render(&layers, &mut Checker, 64, 36, false).unwrap();
         assert!(e1.is_empty() && e2.is_empty(), "{name}: {e1:?} {e2:?}");
         let worst = cpu.iter().zip(&gpu_px).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         eprintln!("{name}: worst {worst}");
@@ -553,7 +555,7 @@ fn gpu_patterns_match_cpu() {
                 ..Layer::matte([0; 4])
             }];
             let (cpu, _) = render(&layers, &mut Gradient, 160, 90);
-            let (got, errors) = gpu.render(&layers, &mut Gradient, 160, 90).unwrap();
+            let (got, errors) = gpu.render(&layers, &mut Gradient, 160, 90, false).unwrap();
             assert!(errors.is_empty(), "{errors:?}");
             // Rounding may put single pixels on the other side of a hard edge.
             let off = cpu.iter().zip(&got).filter(|(a, b)| a.abs_diff(**b) > 3).count();
@@ -587,7 +589,7 @@ fn gpu_runs_custom_shaders() {
         Ok(g) => g,
         Err(e) => return eprintln!("SKIPPED: {e}"),
     };
-    let mut draw = |layers: &[Layer]| gpu.render(layers, &mut Gradient, 64, 36).unwrap();
+    let mut draw = |layers: &[Layer]| gpu.render(layers, &mut Gradient, 64, 36, false).unwrap();
     let (plain, _) = draw(&[Layer::media("g", Rational::ZERO)]);
     let head = "// @name T\n// @param a 0 1 0.25 A\n// @param b 0 1 0.5 B\n\
                 fn effect(uv: vec2f, colour: vec4f) -> vec4f {";
@@ -646,13 +648,13 @@ fn shipped_shaders_work() {
     };
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shaders");
     let (plain, _) = gpu
-        .render(&[Layer::media("g", Rational::ZERO)], &mut Checker, 320, 180)
+        .render(&[Layer::media("g", Rational::ZERO)], &mut Checker, 320, 180, false)
         .unwrap();
     let mut n = 0;
     for f in std::fs::read_dir(dir).unwrap() {
         let path = f.unwrap().path();
         let layer = with_shader(&std::fs::read_to_string(&path).unwrap());
-        let (px, errors) = gpu.render(&[layer], &mut Checker, 320, 180).unwrap();
+        let (px, errors) = gpu.render(&[layer], &mut Checker, 320, 180, false).unwrap();
         assert!(errors.is_empty(), "{path:?}: {errors:?}");
         let change = px.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / px.len() as f64;
         assert!(change > 1.0, "{path:?} changes the picture by {change}");
@@ -680,7 +682,7 @@ fn gpu_devices_at_work_together_lose_nothing() {
                 }];
                 let mut pool = yarumi_compositor::DecoderPool::new(1);
                 for frame in 0..600 {
-                    let (px, _) = gpu.render(&layers, &mut pool, 160, 90).unwrap();
+                    let (px, _) = gpu.render(&layers, &mut pool, 160, 90, false).unwrap();
                     assert!(px[0] > 150, "frame {frame} is blank: {:?}", &px[..4]);
                 }
             })
@@ -755,7 +757,7 @@ fn gpu_particles_match_cpu() {
         let layers = yarumi_compositor::plan(&project, &seq, 45);
         let (cpu, errors) = render(&layers, &mut Gradient, 320, 180);
         assert!(errors.is_empty(), "{errors:?}");
-        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180).unwrap();
+        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180, false).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let lit = cpu.as_chunks::<4>().0.iter().filter(|p| p[0] > 20).count();
         assert!(lit > 200, "{look:?} shows only {lit} pixels");
@@ -818,7 +820,7 @@ fn gpu_puppets_match_cpu() {
         let layers = yarumi_compositor::plan(&project, &seq, 0);
         let (cpu, errors) = render(&layers, &mut Gradient, 320, 180);
         assert!(errors.is_empty(), "{errors:?}");
-        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180).unwrap();
+        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180, false).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let lit = cpu.as_chunks::<4>().0.iter().filter(|p| p[0] > 20).count();
         assert!(lit > 5000, "only {lit} pixels are drawn");
@@ -890,7 +892,7 @@ fn gpu_moments_match_cpu() {
         let layers = yarumi_compositor::plan(&project, &seq, 9);
         let (cpu, errors) = render(&layers, &mut Gradient, 320, 180);
         assert!(errors.is_empty(), "{errors:?}");
-        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180).unwrap();
+        let (got, errors) = gpu.render(&layers, &mut Gradient, 320, 180, false).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let lit = cpu.as_chunks::<4>().0.iter().filter(|p| p[0] > 20).count();
         assert!(lit > 3000, "only {lit} pixels are drawn");
@@ -901,4 +903,24 @@ fn gpu_moments_match_cpu() {
         );
         assert!(off * 200 < cpu.len(), "{off} of {} values differ", cpu.len());
     }
+}
+
+#[test]
+fn gpu_keeps_transparency_like_the_cpu() {
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let mut low = Layer::matte([220, 40, 10, 255]);
+    (low.xform.scale, low.xform.opacity, low.xform.rotation) = (0.6, 0.5, 20.0);
+    let mut high = Layer::matte([20, 200, 90, 160]);
+    (high.xform.scale, high.xform.x, high.blend) = (0.4, 200.0, yarumi_timeline::BlendMode::Screen);
+    let layers = [low, high];
+    let (cpu, _) = yarumi_compositor::render_clear(&layers, &mut Checker, 320, 180);
+    let (got, errors) = gpu.render(&layers, &mut Checker, 320, 180, true).unwrap();
+    assert!(errors.is_empty());
+    let alphas: std::collections::BTreeSet<u8> = cpu.iter().skip(3).step_by(4).copied().collect();
+    assert!(alphas.contains(&0) && alphas.contains(&128), "{alphas:?}");
+    let off = cpu.iter().zip(&got).filter(|(a, b)| a.abs_diff(**b) > 4).count();
+    assert!(off * 200 < cpu.len(), "{off} of {} values differ", cpu.len());
 }

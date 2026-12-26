@@ -47,6 +47,9 @@ export global ExportUi {
     // HDR output: 0 off, 1 PQ (HDR10), 2 HLG; offered only for encoders with 10-bit input.
     in-out property <int> hdr-index;
     in property <bool> hdr-ok;
+    in-out property <bool> alpha;
+    // The encoder and file type can keep transparency.
+    in property <bool> alpha-ok;
     callback apply-preset(int);
     callback enqueue();
     callback run-queue();
@@ -259,6 +262,16 @@ export component ExportWorkspace inherits HorizontalLayout {
                         enabled: ExportUi.hdr-ok && !ExportUi.running;
                         tip: ExportUi.hdr-ok ? "10-bit BT.2020 output, PQ or HLG. The edit is still an 8-bit SDR picture: it is placed at 203 nits reference white, so HDR sources lose their highlights" : "HDR needs an encoder with 10-bit input (x265, x264 High 10, SVT-AV1, or a GPU HEVC/AV1 encoder that takes P010)";
                         clicked => { ExportUi.hdr-index = Math.mod(ExportUi.hdr-index + 1, 3); ExportUi.changed(); }
+                    }
+                }
+                if !root.converter: HorizontalLayout {
+                    alignment: start;
+                    TextButton {
+                        text: ExportUi.alpha && ExportUi.alpha-ok ? "Behind the picture: transparent" : "Behind the picture: black";
+                        primary: ExportUi.alpha && ExportUi.alpha-ok;
+                        enabled: ExportUi.alpha-ok && !ExportUi.running;
+                        tip: ExportUi.alpha-ok ? "Keep the places no clip covers transparent. A composition's own background still counts as picture" : "Transparency needs ProRes in .mov, FFV1 in .mkv, VP9 in .webm, or .png, .tif or .webp pictures";
+                        clicked => { ExportUi.alpha = !ExportUi.alpha; ExportUi.changed(); }
                     }
                 }
                 if !root.converter: Label { text: "PRESET — sets the encoders (H.264+AAC, ProRes+PCM 24, FFV1+FLAC, VP9+Opus) and the file extension"; wrap: word-wrap; }

@@ -786,7 +786,9 @@ impl GpuCompositor {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             })
             .create_view(&Default::default());
@@ -973,29 +975,33 @@ impl GpuCompositor {
         Ok(cur)
     }
 
-    /// Same contract as [`crate::render`].
+    /// Same contract as [`crate::render`], or [`crate::render_clear`] when `clear`.
     pub fn render(
         &mut self,
         layers: &[Layer],
         source: &mut dyn FrameSource,
         w: u32,
         h: u32,
+        clear: bool,
     ) -> Result<(Vec<u8>, Vec<String>), String> {
         self.target(w, h);
         let t = self.target.as_ref().expect("created");
+        let own = clear.then(|| self.clear_texture(w, h));
+        let own_view = own.as_ref().map(|t| t.create_view(&Default::default()));
         let canvas = Canvas {
             w,
             h,
-            texture: &t.texture,
-            view: &t.view,
-            transparent: false,
+            texture: own.as_ref().unwrap_or(&t.texture),
+            view: own_view.as_ref().unwrap_or(&t.view),
+            transparent: clear,
         };
         let mut errors = Vec::new();
         // One submission a frame: with nested pictures split over several, Vulkan now and then drew one blank.
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.compose(&mut enc, layers, source, canvas, &mut errors);
+        let flat = clear.then(|| self.flatten(&mut enc, canvas, None));
         enc.copy_texture_to_buffer(
-            t.texture.as_image_copy(),
+            flat.as_ref().map_or(&t.texture, |f| f.texture()).as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &t.buffer,
                 layout: wgpu::TexelCopyBufferLayout {

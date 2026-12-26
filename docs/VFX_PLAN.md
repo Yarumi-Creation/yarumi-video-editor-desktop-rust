@@ -142,6 +142,12 @@ and what comes next. Nothing listed under "Next" exists yet.
   layer is used as it looks halfway through its length. Lights do not reach them, and as a whole they are in front of or
   behind another 3D layer, not around it.
 
+## Phase 7: plugins, interchange, optimization — in progress
+
+- Transparent export (`export/src/alpha.rs`, `Compositor::render_clear`): the frame is drawn on a transparent canvas and
+  written as straight colour. For lossy codecs, pixels nobody sees take the mean colour of their block, so edges do not
+  darken. Colours are 8 bits per channel, also in ProRes 4444.
+
 ## Next
 
 | Phase | Content |

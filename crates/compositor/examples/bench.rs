@@ -175,7 +175,7 @@ fn main() {
         let gpu_ms = gpu.as_mut().map_or("n/a".to_string(), |g| {
             format!(
                 "{:.1}",
-                time(|| drop(g.render(layers, &mut src, W, H).expect("GPU render")))
+                time(|| drop(g.render(layers, &mut src, W, H, false).expect("GPU render")))
             )
         });
         println!("| {name} | {cpu:.1} | {gpu_ms} |");

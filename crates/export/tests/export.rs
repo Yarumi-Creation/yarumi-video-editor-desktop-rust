@@ -603,3 +603,82 @@ fn loudness_reaches_the_target_or_reports_the_peak_limit() {
         }
     }
 }
+
+#[test]
+fn transparent_exports_keep_alpha_and_clean_edges() {
+    let asset = |colour| Asset {
+        id: AssetId::new(),
+        name: "m".into(),
+        source: AssetSource::ColorMatte { rgba: colour },
+    };
+    let mut seq = Sequence::new("s", FrameRate::fps(25), 320, 240);
+    let mut p = Project::new("t");
+    // Half-clear orange in the middle of nothing.
+    let orange = asset([255, 128, 0, 128]);
+    let mut c = Clip::new(orange.id, "m", 0, 4, None);
+    c.params.get_mut(yarumi_timeline::Prop::Scale).value = 50.0;
+    seq.tracks[0].clips.push(c);
+    p.assets.push(orange);
+    let usable: Vec<&str> = encoders().iter().filter(|e| e.usable).map(|e| e.name).collect();
+    for (name, encoder, decoder, off) in [
+        ("a.mov", "prores_ks", "prores", 4),
+        ("a.mkv", "ffv1", "ffv1", 0),
+        ("a.webm", "libvpx-vp9", "libvpx-vp9", 6),
+        ("a.png", "", "png", 0),
+        ("a_%03d.png", "", "png", 0),
+    ] {
+        if !encoder.is_empty() && !usable.contains(&encoder) {
+            eprintln!("SKIPPED: {encoder} is not usable");
+            continue;
+        }
+        let out = dir().join(name);
+        assert!(yarumi_export::supports_alpha(encoder, &out), "{name}");
+        for gpu in [false, true] {
+            let s = Settings {
+                video_encoder: encoder.into(),
+                audio_encoder: None,
+                alpha: true,
+                gpu,
+                ..Settings::for_sequence(&seq, out.clone())
+            };
+            let report = export(&p, &seq, &s, |_| true).unwrap();
+            assert!(report.media_errors.is_empty());
+            let raw = Command::new("ffmpeg")
+                .args(["-v", "error", "-c:v", decoder, "-i"])
+                .arg(&out)
+                .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+                .output()
+                .unwrap();
+            assert_eq!(
+                raw.stdout.len(),
+                320 * 240 * 4,
+                "{}",
+                String::from_utf8_lossy(&raw.stderr)
+            );
+            let at = |x: usize, y: usize| &raw.stdout[(y * 320 + x) * 4..][..4];
+            // The middle, a pixel inside the edge, and outside.
+            for (x, y) in [(160, 120), (82, 120), (160, 62)] {
+                let near = at(x, y)
+                    .iter()
+                    .zip([255u8, 128, 0, 128])
+                    .all(|(a, b)| a.abs_diff(b) <= off);
+                assert!(near, "{name}, gpu {gpu}: {:?} at {x},{y}", at(x, y));
+            }
+            assert!(at(20, 20)[3] <= off, "{name}: {:?}", at(20, 20));
+        }
+    }
+    for (name, encoder) in [("a.mp4", "libx264"), ("a.mp4", "libvpx-vp9"), ("a.jpg", "")] {
+        assert!(!yarumi_export::supports_alpha(encoder, &dir().join(name)), "{name}");
+        let s = Settings {
+            video_encoder: encoder.into(),
+            audio_encoder: None,
+            alpha: true,
+            ..Settings::for_sequence(&seq, dir().join(name))
+        };
+        let refused = export(&p, &seq, &s, |_| true);
+        assert!(
+            matches!(refused, Err(ExportError::NoAlpha(_) | ExportError::NoEncoder(_))),
+            "{name}"
+        );
+    }
+}

@@ -19,12 +19,15 @@ const LOUDNESS_LUFS: [f64; 3] = [-14.0, -16.0, -23.0];
 
 const BITRATES_MBPS: [usize; 5] = [4, 8, 16, 32, 64];
 
+const TRANSPARENT: &str = "Transparent: ProRes 4444 .mov";
+
 /// Export presets: (label, video encoder, audio encoder, container extension).
-const PRESETS: [(&str, &str, &str, &str); 4] = [
+const PRESETS: [(&str, &str, &str, &str); 5] = [
     ("Web: H.264 .mp4", "libx264", "aac", "mp4"),
     ("Master: ProRes .mov", "prores_ks", "pcm_s24le", "mov"),
     ("Archive: FFV1 .mkv", "ffv1", "flac", "mkv"),
     ("WebM: VP9", "libvpx-vp9", "libopus", "webm"),
+    (TRANSPARENT, "prores_ks", "pcm_s24le", "mov"),
 ];
 
 #[derive(Default)]
@@ -324,6 +327,10 @@ impl App {
             _ => None,
         }
         .filter(|_| !self.export.converter && yarumi_export::supports_hdr(&s.video_encoder));
+        s.alpha = !self.export.converter && g.get_alpha() && yarumi_export::supports_alpha(&s.video_encoder, &s.path);
+        if s.alpha {
+            s.hdr = None;
+        }
         if g.get_range_index() == 0 {
             s.range = (0, seq.duration());
         }
@@ -360,12 +367,9 @@ impl App {
                 .unwrap_or_default()
                 .into(),
         );
-        let path = self
-            .out_path()
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        g.set_path(path.into());
+        let path = self.out_path().clone();
+        let shown = path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        g.set_path(shown.into());
         let Some(seq) = self.job_seq() else {
             g.set_sizes(strings(Vec::new()));
             g.set_bitrates(strings(Vec::new()));
@@ -406,6 +410,11 @@ impl App {
             .and_then(|i| self.export.video.get(i));
         g.set_two_pass_ok(video.is_some_and(|v| yarumi_export::supports_two_pass(v.name)));
         g.set_hdr_ok(video.is_some_and(|v| yarumi_export::supports_hdr(v.name)));
+        g.set_alpha_ok(
+            video
+                .zip(path)
+                .is_some_and(|(v, p)| yarumi_export::supports_alpha(v.name, &p)),
+        );
         match self.export_settings(&g) {
             Ok(s) => {
                 let frames = s.range.1 - s.range.0;
@@ -483,6 +492,7 @@ impl App {
                             + &if s.subtitles.is_empty() { String::new() } else { format!(" + {} subtitle cue(s)", s.subtitles.len()) },
                         mb
                     ) + if s.two_pass { " · two-pass (renders the sequence twice)" } else { "" }
+                        + if s.alpha { " · transparent" } else { "" }
                         + &s.hdr.map_or(String::new(), |h| {
                             format!(" · {}, 10-bit BT.2020 (the SDR picture at 203 nits reference white)", h.label())
                         }))
@@ -516,6 +526,7 @@ impl App {
         g.set_audio_index(a as i32 + 1);
         g.set_size_index(0);
         g.set_bitrate_index(0);
+        g.set_alpha(label == TRANSPARENT);
         if let Some(p) = self.export.path.as_mut() {
             p.set_extension(ext);
         }
