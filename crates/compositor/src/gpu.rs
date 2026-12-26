@@ -4,16 +4,16 @@
 // shortcut: frames are decoded to RGBA on the CPU, uploaded and read back every frame; move YUV→RGB
 // conversion to the GPU and display the texture in Slint directly once preview uses a shared device.
 
-use crate::{FrameSource, Layer, OFFLINE, Source, colour_tables, decoded, fit, radii};
-use yarumi_timeline::BlendMode;
+use crate::{FrameSource, Layer, OFFLINE, Source, colour_tables, decode_box, decoded, fit, nested_size, radii};
+use yarumi_timeline::{BlendMode, MatteMode};
 
 pub struct GpuCompositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// LUTs uploaded last, newest at the end.
     luts: std::cell::RefCell<Vec<(std::sync::Arc<crate::lut::Lut3d>, wgpu::TextureView)>>,
-    /// One per blend mode, in `BlendMode::ALL` order.
-    pipelines: Vec<wgpu::RenderPipeline>,
+    opaque: Pipes,
+    transparent: Pipes,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     target: Option<Target>,
@@ -34,12 +34,34 @@ type Pass<'a> = dyn FnMut(
     ) -> wgpu::TextureView
     + 'a;
 
+/// How layers are drawn on one kind of canvas; the pipelines of a list run one after the other.
+struct Pipes {
+    /// One list per blend mode, in `BlendMode::ALL` order.
+    modes: Vec<Vec<wgpu::RenderPipeline>>,
+    adjustment: Vec<wgpu::RenderPipeline>,
+}
+
+/// A layer ready to draw.
+type Draw<'a> = (&'a [wgpu::RenderPipeline], wgpu::BindGroup);
+
+/// What layers are drawn on: the opaque main picture, or a transparent, premultiplied one for a nested sequence
+/// or a matte.
+#[derive(Clone, Copy)]
+struct Canvas<'a> {
+    w: u32,
+    h: u32,
+    texture: &'a wgpu::Texture,
+    view: &'a wgpu::TextureView,
+    transparent: bool,
+}
+
 /// Compute pipelines for per-layer effects (effects.wgsl) and stand-ins for unused bindings.
 struct Fx {
     layout: wgpu::BindGroupLayout,
     colour: wgpu::ComputePipeline,
     blur: wgpu::ComputePipeline,
     sharpen: wgpu::ComputePipeline,
+    flatten: wgpu::ComputePipeline,
     no_lut: wgpu::TextureView,
     no_image: wgpu::TextureView,
 }
@@ -54,6 +76,8 @@ struct Target {
 }
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Transparent canvases hold premultiplied colour, which 8 bits would coarsen where they are nearly clear.
+const CLEAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 impl GpuCompositor {
     pub fn new() -> Result<Self, String> {
@@ -112,22 +136,13 @@ impl GpuCompositor {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        // The canvas is opaque, so fixed-function blending covers every mode (same maths as `blend_over`).
-        let blend = |src_factor, dst_factor| wgpu::BlendState {
-            color: wgpu::BlendComponent {
+        use wgpu::BlendFactor as F;
+        let pipeline = |entry, format, (src, dst), (src_alpha, dst_alpha)| {
+            let part = |src_factor, dst_factor| wgpu::BlendComponent {
                 src_factor,
                 dst_factor,
                 operation: wgpu::BlendOperation::Add,
-            },
-            // Canvas stays opaque, like the CPU "over".
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Zero,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-        };
-        use wgpu::BlendFactor as F;
-        let pipeline = |entry, state| {
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("layer"),
                 layout: Some(&pipeline_layout),
@@ -142,8 +157,11 @@ impl GpuCompositor {
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: FORMAT,
-                        blend: Some(state),
+                        format,
+                        blend: Some(wgpu::BlendState {
+                            color: part(src, dst),
+                            alpha: part(src_alpha, dst_alpha),
+                        }),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -154,15 +172,50 @@ impl GpuCompositor {
                 cache: None,
             })
         };
-        let pipelines = BlendMode::ALL
-            .iter()
-            .map(|m| match m {
-                BlendMode::Normal => pipeline("fs", blend(F::SrcAlpha, F::OneMinusSrcAlpha)),
-                BlendMode::Multiply => pipeline("fs_multiply", blend(F::Dst, F::Zero)),
-                BlendMode::Screen => pipeline("fs_light", blend(F::OneMinusDst, F::One)),
-                BlendMode::Add => pipeline("fs_light", blend(F::One, F::One)),
-            })
-            .collect();
+        // On the opaque main canvas fixed-function blending covers every mode (same maths as `blend_over`), and
+        // the canvas stays opaque, like the CPU "over".
+        let on_opaque = |entry, colour| vec![pipeline(entry, FORMAT, colour, (F::Zero, F::One))];
+        let normal = || on_opaque("fs", (F::SrcAlpha, F::OneMinusSrcAlpha));
+        let opaque = Pipes {
+            modes: BlendMode::ALL
+                .iter()
+                .map(|m| match m {
+                    BlendMode::Normal => normal(),
+                    BlendMode::Multiply => on_opaque("fs_multiply", (F::Dst, F::Zero)),
+                    BlendMode::Screen => on_opaque("fs_light", (F::OneMinusDst, F::One)),
+                    BlendMode::Add => on_opaque("fs_light", (F::One, F::One)),
+                })
+                .collect(),
+            adjustment: normal(),
+        };
+        // The same maths with a transparent, premultiplied canvas. Multiply and adjustments need two steps.
+        // shortcut: Add is limited to white instead of the canvas's own coverage until the canvas is read, so
+        // layers over an overexposed, half-transparent Add can come out lighter than on the CPU.
+        let on_clear = |entry, colour, alpha| pipeline(entry, CLEAR_FORMAT, colour, alpha);
+        let join = (F::OneMinusDstAlpha, F::One);
+        let over = (F::One, F::OneMinusSrcAlpha);
+        let transparent = Pipes {
+            modes: BlendMode::ALL
+                .iter()
+                .map(|m| match m {
+                    BlendMode::Normal => vec![on_clear("fs_light", over, over)],
+                    BlendMode::Multiply => vec![
+                        on_clear("fs_multiply", (F::Dst, F::Zero), (F::Zero, F::One)),
+                        on_clear("fs_light", join, join),
+                    ],
+                    BlendMode::Screen => vec![on_clear("fs_light", (F::OneMinusDst, F::One), join)],
+                    BlendMode::Add => vec![on_clear("fs_light", (F::One, F::One), join)],
+                })
+                .collect(),
+            adjustment: vec![
+                on_clear(
+                    "fs_fade",
+                    (F::Zero, F::OneMinusSrcAlpha),
+                    (F::Zero, F::OneMinusSrcAlpha),
+                ),
+                on_clear("fs_light", (F::One, F::One), (F::One, F::One)),
+            ],
+        };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("layer"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -174,7 +227,8 @@ impl GpuCompositor {
             device,
             queue,
             luts: Default::default(),
-            pipelines,
+            opaque,
+            transparent,
             layout,
             sampler,
             target: None,
@@ -183,7 +237,7 @@ impl GpuCompositor {
         })
     }
 
-    fn target(&mut self, w: u32, h: u32) -> &Target {
+    fn target(&mut self, w: u32, h: u32) {
         if !self.target.as_ref().is_some_and(|t| t.w == w && t.h == h) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("canvas"),
@@ -216,7 +270,6 @@ impl GpuCompositor {
                 padded_row,
             });
         }
-        self.target.as_ref().expect("created above")
     }
 
     fn upload(&self, w: u32, h: u32, rgba: &[u8]) -> wgpu::TextureView {
@@ -286,17 +339,21 @@ impl GpuCompositor {
     }
 
     /// Draws the queued layers onto the canvas, clearing it first when `clear`.
-    fn draw(&self, enc: &mut wgpu::CommandEncoder, groups: &[(BlendMode, wgpu::BindGroup)], clear: bool) {
-        let t = self.target.as_ref().expect("created before drawing");
+    fn draw(&self, enc: &mut wgpu::CommandEncoder, canvas: Canvas<'_>, queue: &[Draw<'_>], clear: bool) {
+        let empty = if canvas.transparent {
+            wgpu::Color::TRANSPARENT
+        } else {
+            wgpu::Color::BLACK
+        };
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("composite"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &t.view,
+                view: canvas.view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: if clear {
-                        wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                        wgpu::LoadOp::Clear(empty)
                     } else {
                         wgpu::LoadOp::Load
                     },
@@ -305,19 +362,27 @@ impl GpuCompositor {
             })],
             ..Default::default()
         });
-        for (mode, g) in groups {
-            pass.set_pipeline(&self.pipelines[*mode as usize]);
-            pass.set_bind_group(0, g, &[]);
-            pass.draw(0..3, 0..1);
+        for (pipelines, group) in queue {
+            pass.set_bind_group(0, group, &[]);
+            for p in *pipelines {
+                pass.set_pipeline(p);
+                pass.draw(0..3, 0..1);
+            }
         }
     }
 
     /// Draws what is queued, then returns a copy of the canvas for an adjustment layer to work on.
-    fn canvas_copy(&self, groups: &[(BlendMode, wgpu::BindGroup)], clear: bool) -> wgpu::TextureView {
-        let t = self.target.as_ref().expect("created before drawing");
+    fn canvas_copy(&self, canvas: Canvas<'_>, queue: &[Draw<'_>], clear: bool) -> wgpu::TextureView {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.draw(&mut enc, canvas, queue, clear);
+        if canvas.transparent {
+            self.queue.submit([enc.finish()]);
+            return self.flatten(canvas, None);
+        }
+        let size = canvas.texture.size();
         let copy = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("canvas copy"),
-            size: t.texture.size(),
+            size,
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -325,11 +390,156 @@ impl GpuCompositor {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        self.draw(&mut enc, groups, clear);
-        enc.copy_texture_to_texture(t.texture.as_image_copy(), copy.as_image_copy(), t.texture.size());
+        enc.copy_texture_to_texture(canvas.texture.as_image_copy(), copy.as_image_copy(), size);
         self.queue.submit([enc.finish()]);
         copy.create_view(&Default::default())
+    }
+
+    /// The transparent canvas as an ordinary picture, cut out by a matte's canvas (`None` in the pair: the matte
+    /// shows nothing).
+    fn flatten(&self, canvas: Canvas<'_>, matte: Option<(Option<&wgpu::TextureView>, MatteMode)>) -> wgpu::TextureView {
+        let mut u = [0.0f32; 24];
+        u[11] = match matte {
+            None => 0.0,
+            Some((_, MatteMode::Alpha)) => 1.0,
+            Some((_, MatteMode::AlphaInverted)) => 2.0,
+            Some((_, MatteMode::Luma)) => 3.0,
+            Some((_, MatteMode::LumaInverted)) => 4.0,
+        };
+        let (none3, none2) = (&self.fx.no_lut, &self.fx.no_image);
+        let matte = matte.and_then(|m| m.0).unwrap_or(none2);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let views = [canvas.view, none3, none2, matte];
+        let out = self.compute(&mut enc, &self.fx.flatten, u, (canvas.w, canvas.h), views);
+        self.queue.submit([enc.finish()]);
+        out
+    }
+
+    /// Draws `layers` on a new transparent canvas and hands it to `then`.
+    fn on_transparent<T>(
+        &self,
+        layers: &[Layer],
+        source: &mut dyn FrameSource,
+        (w, h): (u32, u32),
+        then: impl FnOnce(&Self, Canvas<'_>, &mut dyn FrameSource) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nested canvas"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: CLEAR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let canvas = Canvas {
+            w,
+            h,
+            texture: &texture,
+            view: &texture.create_view(&Default::default()),
+            transparent: true,
+        };
+        let mut errors = Vec::new();
+        let enc = self.compose(layers, source, canvas, &mut errors);
+        self.queue.submit([enc.finish()]);
+        if !errors.is_empty() {
+            return Err(errors.join("; "));
+        }
+        then(self, canvas, source)
+    }
+
+    /// A layer's picture before its effects, and the picture's size. The GPU version of `crate::decoded`.
+    fn input(
+        &self,
+        layer: &Layer,
+        source: &mut dyn FrameSource,
+        w: u32,
+        h: u32,
+    ) -> Result<(wgpu::TextureView, (u32, u32)), String> {
+        match &layer.source {
+            // Filter plugins need the pixels on the CPU.
+            _ if !layer.filters.is_empty() => {}
+            Source::Nested { layers, width, height } => {
+                let size = nested_size(layer, *width, *height, w, h);
+                let view = self.on_transparent(layers, source, size, |g, c, _| Ok(g.flatten(c, None)))?;
+                return Ok((view, size));
+            }
+            Source::Matted { fill, matte, mode } => {
+                let size = decode_box(&layer.xform, w, h);
+                let fill = std::slice::from_ref(&**fill);
+                let view = self.on_transparent(fill, source, size, |g, fill, source| match matte {
+                    None => Ok(g.flatten(fill, Some((None, *mode)))),
+                    Some(m) => g.on_transparent(std::slice::from_ref(&**m), source, size, |g, m, _| {
+                        Ok(g.flatten(fill, Some((Some(m.view), *mode))))
+                    }),
+                })?;
+                return Ok((view, size));
+            }
+            _ => {}
+        }
+        let f = decoded(layer, source, w, h)?;
+        Ok((self.upload(f.width, f.height, &f.rgba), (f.width, f.height)))
+    }
+
+    /// One compute pass of effects.wgsl over a `w`×`h` picture. `views`: source, LUT, tables, second image.
+    fn compute(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::ComputePipeline,
+        u: [f32; 24],
+        (w, h): (u32, u32),
+        [src, lut, tables, second]: [&wgpu::TextureView; 4],
+    ) -> wgpu::TextureView {
+        let out = self
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("effect"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let bytes: Vec<u8> = u.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("effect"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&buffer, 0, &bytes);
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }];
+        let views = [src, &out, lut, tables, second];
+        entries.extend(views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry {
+            binding: i as u32 + 1,
+            resource: wgpu::BindingResource::TextureView(v),
+        }));
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("effect"),
+            layout: &self.fx.layout,
+            entries: &entries,
+        });
+        let mut cp = enc.begin_compute_pass(&Default::default());
+        cp.set_pipeline(pipeline);
+        cp.set_bind_group(0, &group, &[]);
+        cp.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+        drop(cp);
+        out
     }
 
     /// `input` (`fw`×`fh`) after the layer's key, LUT, colour tables, blur and sharpen, run as compute passes
@@ -349,24 +559,6 @@ impl GpuCompositor {
         if layer.key.is_none() && lut.is_none() && tables.is_none() && blur_sigma.is_none() && layer.sharpen <= 0.0 {
             return Ok(input);
         }
-        let storage = || {
-            self.device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("effect"),
-                    size: wgpu::Extent3d {
-                        width: fw,
-                        height: fh,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: FORMAT,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
         let mut enc = self.device.create_command_encoder(&Default::default());
         let mut pass = |pipeline: &wgpu::ComputePipeline,
                         u: [f32; 24],
@@ -374,35 +566,7 @@ impl GpuCompositor {
                         lut: &wgpu::TextureView,
                         tables: &wgpu::TextureView,
                         blurred: &wgpu::TextureView| {
-            let out = storage();
-            let bytes: Vec<u8> = u.iter().flat_map(|v| v.to_ne_bytes()).collect();
-            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("effect"),
-                size: bytes.len() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.queue.write_buffer(&buffer, 0, &bytes);
-            let views = [src, &out, lut, tables, blurred];
-            let mut entries = vec![wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }];
-            entries.extend(views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry {
-                binding: i as u32 + 1,
-                resource: wgpu::BindingResource::TextureView(v),
-            }));
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("effect"),
-                layout: &self.fx.layout,
-                entries: &entries,
-            });
-            let mut cp = enc.begin_compute_pass(&Default::default());
-            cp.set_pipeline(pipeline);
-            cp.set_bind_group(0, &group, &[]);
-            cp.dispatch_workgroups(fw.div_ceil(8), fh.div_ceil(8), 1);
-            drop(cp);
-            out
+            self.compute(&mut enc, pipeline, u, (fw, fh), [src, lut, tables, blurred])
         };
         let (none3, none2) = (&self.fx.no_lut, &self.fx.no_image);
         let mut cur = input;
@@ -465,10 +629,75 @@ impl GpuCompositor {
         w: u32,
         h: u32,
     ) -> Result<(Vec<u8>, Vec<String>), String> {
-        let mut errors = Vec::new();
-        let first = layers.iter().rposition(Layer::is_opaque_full).unwrap_or(0);
         self.target(w, h);
-        let mut groups = Vec::new();
+        let t = self.target.as_ref().expect("created");
+        let canvas = Canvas {
+            w,
+            h,
+            texture: &t.texture,
+            view: &t.view,
+            transparent: false,
+        };
+        let mut errors = Vec::new();
+        let mut enc = self.compose(layers, source, canvas, &mut errors);
+        enc.copy_texture_to_buffer(
+            t.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &t.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(t.padded_row),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit([enc.finish()]);
+
+        let slice = t.buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("GPU wait failed: {e}"))?;
+        rx.recv()
+            .map_err(|_| "GPU readback was dropped".to_string())?
+            .map_err(|e| format!("GPU readback failed: {e}"))?;
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        {
+            let data = slice
+                .get_mapped_range()
+                .map_err(|e| format!("GPU readback failed: {e}"))?;
+            for row in data.chunks_exact(t.padded_row as usize) {
+                out.extend_from_slice(&row[..(w * 4) as usize]);
+            }
+        }
+        t.buffer.unmap();
+        Ok((out, errors))
+    }
+
+    /// Queues the drawing of `layers` onto `canvas`; the returned commands finish it.
+    fn compose(
+        &self,
+        layers: &[Layer],
+        source: &mut dyn FrameSource,
+        canvas: Canvas<'_>,
+        errors: &mut Vec<String>,
+    ) -> wgpu::CommandEncoder {
+        let (w, h) = (canvas.w, canvas.h);
+        let pipes = if canvas.transparent {
+            &self.transparent
+        } else {
+            &self.opaque
+        };
+        let first = layers.iter().rposition(Layer::is_opaque_full).unwrap_or(0);
+        let mut groups: Vec<Draw<'_>> = Vec::new();
         let mut clear = true;
         for layer in &layers[first..] {
             let x = &layer.xform;
@@ -476,7 +705,7 @@ impl GpuCompositor {
                 Source::Matte(c) => (self.upload(1, 1, c), (w as f32, h as f32)),
                 Source::Missing => (self.upload(1, 1, &OFFLINE), (w as f32, h as f32)),
                 Source::Adjustment => {
-                    let below = self.canvas_copy(&groups, clear);
+                    let below = self.canvas_copy(canvas, &groups, clear);
                     groups.clear();
                     clear = false;
                     match self.effects(below, (w, h), layer, w, h) {
@@ -492,10 +721,9 @@ impl GpuCompositor {
                 | Source::Text { .. }
                 | Source::Nested { .. }
                 | Source::Matted { .. } => {
-                    match decoded(layer, source, w, h).and_then(|f| {
-                        let input = self.upload(f.width, f.height, &f.rgba);
-                        let view = self.effects(input, (f.width, f.height), layer, w, h)?;
-                        Ok((view, fit(f.width, f.height, w, h)))
+                    match self.input(layer, source, w, h).and_then(|(input, size)| {
+                        let view = self.effects(input, size, layer, w, h)?;
+                        Ok((view, fit(size.0, size.1, w, h)))
                     }) {
                         Ok(v) => v,
                         Err(e) => {
@@ -587,52 +815,16 @@ impl GpuCompositor {
                     },
                 ],
             });
-            groups.push((layer.blend, group));
+            let pipelines = match layer.source {
+                Source::Adjustment => &pipes.adjustment,
+                _ => &pipes.modes[layer.blend as usize],
+            };
+            groups.push((pipelines, group));
         }
 
-        let t = self.target.as_ref().expect("created");
         let mut enc = self.device.create_command_encoder(&Default::default());
-        self.draw(&mut enc, &groups, clear);
-        enc.copy_texture_to_buffer(
-            t.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &t.buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(t.padded_row),
-                    rows_per_image: None,
-                },
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.queue.submit([enc.finish()]);
-
-        let slice = t.buffer.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        rx.recv()
-            .map_err(|_| "GPU readback was dropped".to_string())?
-            .map_err(|e| format!("GPU readback failed: {e}"))?;
-        let mut out = Vec::with_capacity((w * h * 4) as usize);
-        {
-            let data = slice
-                .get_mapped_range()
-                .map_err(|e| format!("GPU readback failed: {e}"))?;
-            for row in data.chunks_exact(t.padded_row as usize) {
-                out.extend_from_slice(&row[..(w * 4) as usize]);
-            }
-        }
-        t.buffer.unmap();
-        Ok((out, errors))
+        self.draw(&mut enc, canvas, &groups, clear);
+        enc
     }
 }
 
@@ -715,6 +907,7 @@ impl Fx {
             colour: pipeline("colour"),
             blur: pipeline("blur"),
             sharpen: pipeline("sharpen"),
+            flatten: pipeline("flatten"),
             no_lut: blank(wgpu::TextureDimension::D3, wgpu::TextureFormat::Rgba32Float),
             no_image: blank(wgpu::TextureDimension::D2, FORMAT),
             layout,

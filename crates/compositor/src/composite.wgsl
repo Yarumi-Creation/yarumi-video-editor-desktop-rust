@@ -50,6 +50,16 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     return shade(pos);
 }
 
+// First half of an adjustment on a transparent canvas: fades the canvas by the layer's coverage.
+@fragment
+fn fs_fade(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    shade(pos);
+    return vec4f(0.0, 0.0, 0.0, covered);
+}
+
+// Opacity x wipe x mask of the last `shade`, without the picture's own alpha.
+var<private> covered: f32;
+
 fn shade(pos: vec4f) -> vec4f {
     // pos.xy is the pixel centre in framebuffer space (origin top-left, y down).
     let d = pos.xy - layer.center;
@@ -113,5 +123,6 @@ fn shade(pos: vec4f) -> vec4f {
             mc = 1.0 - mc;
         }
     }
-    return vec4f(rgb, c.a * layer.opacity * cov * mc);
+    covered = layer.opacity * cov * mc;
+    return vec4f(rgb, c.a * covered);
 }

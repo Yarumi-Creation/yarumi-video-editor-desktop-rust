@@ -16,7 +16,8 @@ struct Fx {
     lut_on: f32,
     lut_size: f32,
     tables_on: f32,
-    _pad: f32,
+    // Track matte: 0 none, 1 alpha, 2 alpha inverted, 3 luma, 4 luma inverted.
+    matte: f32,
     lut_min: vec4f,
     lut_max: vec4f,
     // Blur: Gaussian sigma in pixels, direction (1,0) or (0,1); sharpen amount.
@@ -31,7 +32,7 @@ struct Fx {
 @group(0) @binding(2) var dst: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(3) var lut: texture_3d<f32>;
 @group(0) @binding(4) var tables: texture_2d<f32>;
-// Sharpen: the blurred copy of `src`.
+// Sharpen: the blurred copy of `src`. Flatten: the matte's canvas.
 @group(0) @binding(5) var blurred: texture_2d<f32>;
 
 fn byte(v: f32) -> f32 {
@@ -125,4 +126,26 @@ fn sharpen(@builtin(global_invocation_id) id: vec3u) {
     let b = round(textureLoad(blurred, vec2i(id.xy), 0) * 255.0);
     let rgb = clamp(round(px.rgb + fx.amount * (px.rgb - b.rgb)), vec3f(0.0), vec3f(255.0));
     textureStore(dst, vec2i(id.xy), vec4f(rgb, px.a) / 255.0);
+}
+
+// A transparent canvas (premultiplied) as the straight 8-bit picture the CPU path makes, cut out by a matte
+// canvas of the same size (same maths as lib.rs::matte_coverage). A 1x1 matte stands for one showing nothing.
+@compute @workgroup_size(8, 8)
+fn flatten(@builtin(global_invocation_id) id: vec3u) {
+    let size = textureDimensions(src);
+    if id.x >= size.x || id.y >= size.y {
+        return;
+    }
+    let c = textureLoad(src, vec2i(id.xy), 0);
+    var a = clamp(c.a, 0.0, 1.0);
+    let rgb = select(vec3f(0.0), clamp(c.rgb / max(a, 1e-6), vec3f(0.0), vec3f(1.0)), a > 0.0);
+    if fx.matte > 0.5 {
+        let m = textureLoad(blurred, vec2i(min(id.xy, textureDimensions(blurred) - 1u)), 0);
+        var k = select(m.a, dot(m.rgb, vec3f(0.2126, 0.7152, 0.0722)), fx.matte > 2.5);
+        if fx.matte == 2.0 || fx.matte == 4.0 {
+            k = 1.0 - k;
+        }
+        a *= clamp(k, 0.0, 1.0);
+    }
+    textureStore(dst, vec2i(id.xy), vec4f(rgb, a));
 }

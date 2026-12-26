@@ -2,7 +2,7 @@
 //! Run with `cargo run --release -p yarumi-compositor --example bench`; numbers go to docs/BENCHMARKS.md.
 
 use std::time::Instant;
-use yarumi_compositor::{FrameSource, GpuCompositor, Layer, Xform, render};
+use yarumi_compositor::{FrameSource, GpuCompositor, Layer, Source, Xform, render};
 use yarumi_core::Rational;
 use yarumi_media::VideoFrame;
 
@@ -100,7 +100,29 @@ fn main() {
         ),
         (
             "4 layers, scaled + rotated + 50 % opacity",
-            vec![plain.clone(), half.clone(), half.clone(), half],
+            vec![plain.clone(), half.clone(), half.clone(), half.clone()],
+        ),
+        (
+            "track matte",
+            vec![Layer {
+                source: Source::Matted {
+                    fill: Box::new(plain.clone()),
+                    matte: Some(Box::new(half.clone())),
+                    mode: yarumi_timeline::MatteMode::Luma,
+                },
+                ..Layer::matte([0; 4])
+            }],
+        ),
+        (
+            "nested composition of 2 layers",
+            vec![Layer {
+                source: Source::Nested {
+                    layers: vec![plain.clone(), half],
+                    width: W,
+                    height: H,
+                },
+                ..Layer::matte([0; 4])
+            }],
         ),
     ];
 

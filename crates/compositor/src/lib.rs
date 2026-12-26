@@ -42,8 +42,7 @@ pub enum Source {
         style: TextStyle,
     },
     /// A nested sequence: its own layers at the nested frame, drawn into a `width`×`height`-shaped image.
-    // shortcut: nested layers are composited on the CPU (also under the GPU compositor) and do not use
-    // proxies; move them onto the GPU path if deep or busy nests limit playback.
+    // shortcut: media in nested layers does not use proxies; pass them down if busy nests limit playback.
     Nested {
         layers: Vec<Layer>,
         width: u32,
@@ -51,7 +50,6 @@ pub enum Source {
     },
     /// A layer cut out by a track matte, drawn on a transparent canvas. No `matte`: the matte layer shows
     /// nothing at this frame.
-    // shortcut: composited on the CPU like nested sequences; move it onto the GPU path together with them.
     Matted {
         fill: Box<Layer>,
         matte: Option<Box<Layer>>,
@@ -673,6 +671,13 @@ fn radii((fw, fh): (u32, u32), layer: &Layer, w: u32, h: u32) -> (f32, f32) {
     (to_px(layer.blur), to_px(SHARPEN_RADIUS))
 }
 
+/// The size a nested sequence of `width`×`height` is drawn at.
+fn nested_size(layer: &Layer, width: u32, height: u32, w: u32, h: u32) -> (u32, u32) {
+    let (bw, bh) = decode_box(&layer.xform, w, h);
+    let (fw, fh) = fit(width, height, bw, bh);
+    ((fw.round() as u32).max(1), (fh.round() as u32).max(1))
+}
+
 /// The layer's pixels after decoding and filter plugins, before key, LUT, colour, blur and sharpen
 /// (which the GPU compositor runs in WGSL).
 fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Result<VideoFrame, String> {
@@ -692,8 +697,7 @@ fn decoded(layer: &Layer, source: &mut dyn FrameSource, w: u32, h: u32) -> Resul
         }
         Source::Text { text, style } => text::rasterize(text, style, bw, bh)?,
         Source::Nested { layers, width, height } => {
-            let (fw, fh) = fit(*width, *height, bw, bh);
-            let (nw, nh) = ((fw.round() as u32).max(1), (fh.round() as u32).max(1));
+            let (nw, nh) = nested_size(layer, *width, *height, w, h);
             let (rgba, errors) = render_over(layers, source, nw, nh, [0; 4]);
             if !errors.is_empty() {
                 return Err(errors.join("; "));

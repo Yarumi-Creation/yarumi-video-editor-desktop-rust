@@ -33,6 +33,17 @@ What the numbers say:
 Not measured here: decoding (depends on codec and file; the preview overlay shows live decode and render
 times), export encoding speed, and audio mixing.
 
+## Mattes and nested compositions: 2026-12-26, Windows 11, NVIDIA GTX 1080 Ti (Vulkan), release build
+
+Same example as above.
+
+| 1080p frame | CPU ms | GPU ms |
+|---|---:|---:|
+| track matte (one layer cut out by another) | 147.0 | 17.2 |
+| nested composition of 2 layers | 129.7 | 18.3 |
+
+Before they were drawn on the GPU, both took the CPU time even with a GPU present.
+
 ## Playback with decoding: 2026-12-23, Windows 11, NVIDIA GTX 1080 Ti (Vulkan), release build
 
 ```

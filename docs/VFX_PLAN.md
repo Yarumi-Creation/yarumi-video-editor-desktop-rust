@@ -24,8 +24,8 @@ and what comes next. Nothing listed under "Next" exists yet.
 
 ### Known limits
 
-- Mattes and nested compositions are drawn on the CPU: about 0.1 s per 1920×1080 frame on the development
-  computer. Playback drops frames or lowers its quality; export is unaffected except for time.
+- Without a usable GPU, a matte or nested composition takes over 0.1 s per 1920×1080 frame, so playback drops
+  frames or lowers its quality. Filter plugins on a nested composition also run on the CPU.
 - A nested composition must have the frame rate of the sequence it is placed in.
 - Export draws over black; there is no output with transparency.
 - Parenting a layer that already has position, scale or rotation keyframes keeps their values, so it may jump. The
@@ -37,7 +37,7 @@ and what comes next. Nothing listed under "Next" exists yet.
 
 | Phase | Content |
 |---|---|
-| 2 | Mattes and nested compositions on the GPU; graph editor; node graph compiled to layers |
+| 2 | Mattes and nested compositions on the GPU *(done)*; graph editor; node graph compiled to layers |
 | 3 | Expressions, shape and gradient generators, templates, custom WGSL effects |
 | 4 | Point tracking, stabilization, animated roto masks, better keying |
 | 5 | 3D layers, cameras, lights, particles |

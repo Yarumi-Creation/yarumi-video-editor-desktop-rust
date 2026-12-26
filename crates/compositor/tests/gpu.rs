@@ -379,7 +379,7 @@ fn gpu_blend_modes_and_adjustments_match_cpu() {
     ));
     cases.push((
         "inside a nest".into(),
-        vec![nest(vec![base.clone(), adjust, over(BlendMode::Multiply, 0.5)])],
+        vec![nest(vec![base.clone(), adjust.clone(), over(BlendMode::Multiply, 0.5)])],
     ));
     // A picture seen through a turned, half-transparent matte, blended over another; also inside a nest.
     let matted = Layer {
@@ -399,6 +399,26 @@ fn gpu_blend_modes_and_adjustments_match_cpu() {
         blend: BlendMode::Screen,
         ..Layer::matte([0; 4])
     };
+    // On a transparent canvas: nothing opaque below, so every mode meets clear and half-clear pixels.
+    for m in BlendMode::ALL {
+        let small = |x: f32, layer: Layer| Layer {
+            xform: Xform {
+                x,
+                scale: 0.6,
+                ..layer.xform
+            },
+            ..layer
+        };
+        let layers = vec![small(-0.15, over(BlendMode::Normal, 0.6)), small(0.15, over(m, 0.7))];
+        cases.push((
+            format!("{m:?} in a clear nest"),
+            vec![base.clone(), nest(layers.clone())],
+        ));
+        if m == BlendMode::Normal {
+            let layers = [layers, vec![adjust.clone()]].concat();
+            cases.push(("adjustment in a clear nest".into(), vec![base.clone(), nest(layers)]));
+        }
+    }
     cases.push(("matted".into(), vec![base.clone(), matted.clone()]));
     cases.push(("matted in a nest".into(), vec![base.clone(), nest(vec![matted])]));
     for (name, layers) in cases {
