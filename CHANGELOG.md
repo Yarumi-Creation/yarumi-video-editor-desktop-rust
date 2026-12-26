@@ -42,6 +42,9 @@
   come from a point, a line, a box, a sphere or another layer's picture such as a title, look like shapes or like
   another layer, and fly through gravity, wind, drag and turbulence, flat or in depth past the camera. Every number takes
   keyframes and formulas, and the same seed always gives the same picture. Up to 20,000 at once.
+- Motion that follows sound: Measure sound on an audio clip finds its loudness, frequencies and hits. Formulas can then
+  use `loudness`, `bass`, `mids`, `treble`, `beat` and `band(1)` to `band(16)`, for any parameter, also while the track is
+  muted. A new Spectrum pattern draws the bands as bars.
 - Solids have their colour in the Inspector.
 - Fixed: template settings for a mask's place, size or feather had no effect.
 - Keys can also take out the dark or the bright parts, grow, shrink and soften the edge, and show the matte.

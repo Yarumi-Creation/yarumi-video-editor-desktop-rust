@@ -16,7 +16,7 @@ const MAX_DEPTH: usize = 48;
 const MAX_STEPS: u32 = 20_000;
 
 /// Name, fewest and most arguments, and usage of every function.
-pub const FUNCTIONS: [(&str, usize, usize, &str); 32] = [
+pub const FUNCTIONS: [(&str, usize, usize, &str); 33] = [
     (
         "wiggle",
         2,
@@ -71,6 +71,12 @@ pub const FUNCTIONS: [(&str, usize, usize, &str); 32] = [
         1,
         "bounce(t): 0 to 1 while t goes from 0 to 1, bouncing at the end",
     ),
+    (
+        "band",
+        1,
+        1,
+        "band(number): strength of one frequency band of the measured sound, 1 (lowest) to 16",
+    ),
     ("noise", 1, 2, "noise(t, seed): smooth random values from -1 to 1"),
     ("random", 1, 1, "random(seed): a fixed random value from 0 to 1"),
     ("if", 3, 3, "if(condition, then, else)"),
@@ -102,7 +108,7 @@ pub const FUNCTIONS: [(&str, usize, usize, &str); 32] = [
 ];
 
 /// Name and meaning of every variable.
-pub const VARIABLES: [(&str, &str); 9] = [
+pub const VARIABLES: [(&str, &str); 14] = [
     ("value", "what the parameter would be without the formula"),
     ("time", "seconds from the start of the composition"),
     ("frame", "frames from the start of the composition"),
@@ -112,6 +118,17 @@ pub const VARIABLES: [(&str, &str); 9] = [
     ("width", "width of the composition"),
     ("height", "height of the composition"),
     ("pi", "3.14159…"),
+    (
+        "loudness",
+        "how loud the measured sound is now, 0 to 1 (select an audio clip and press Measure sound)",
+    ),
+    ("bass", "strength of its low frequencies, 0 to 1"),
+    ("mids", "strength of its middle frequencies, 0 to 1"),
+    ("treble", "strength of its high frequencies, 0 to 1"),
+    (
+        "beat",
+        "1 at a hit in the sound, then fading within a quarter of a second",
+    ),
 ];
 
 /// Names of the parameters after `this.`, `parent.` and `layer("name").`.
@@ -413,6 +430,10 @@ impl Eval<'_> {
         (time * self.fps()).round().clamp(-1e12, 1e12) as i64
     }
 
+    fn sound(&self, time: f64) -> crate::Levels {
+        self.seq.sound_at(self.frame(time))
+    }
+
     /// `prop` of `clip` at `time` seconds, its formula applied.
     fn param(&mut self, clip: &Clip, prop: Prop, time: f64) -> Result<f64, String> {
         let base = clip.param(prop, self.frame(time));
@@ -464,6 +485,11 @@ impl Eval<'_> {
                 "fps" => self.fps(),
                 "width" => self.seq.width as f64,
                 "height" => self.seq.height as f64,
+                "loudness" => self.sound(time).loudness as f64,
+                "bass" => self.sound(time).bass() as f64,
+                "mids" => self.sound(time).mids() as f64,
+                "treble" => self.sound(time).treble() as f64,
+                "beat" => self.sound(time).beat as f64,
                 _ => std::f64::consts::PI,
             },
             Node::Prop(of, p) => {
@@ -559,6 +585,10 @@ impl Eval<'_> {
             "spring" if a <= 0.0 => 0.0,
             "spring" => 1.0 - (-or(2, 4.0) * a).exp() * (a * or(1, 2.0) * tau).cos(),
             "bounce" => bounce(a),
+            "band" => match self.sound(time).bands.get((a.round() - 1.0).max(-1.0) as usize) {
+                Some(v) if a >= 0.5 => *v as f64,
+                _ => return Err("the bands are 1 to 16".into()),
+            },
             "noise" => noise(a, b),
             "random" => random(a.to_bits()),
             "lerp" => a + (b - a) * c,

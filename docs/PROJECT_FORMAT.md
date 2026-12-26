@@ -39,6 +39,9 @@ UTF-8 JSON. Current `format_version`: **3**. Version 1 (0.1.x) had no adjustment
 - Optional clip field `masks`, for a clip with several: `{ at, op, others: [{ mask, op, params, shape }] }`. The mask in
   `mask` (keyframes in `params`) is number `at` in the order they are applied; `others` are the rest, each with its five
   parameters (x, y, width, height, feather) and shape keys. `op` is `"Add"`, `"Subtract"` or `"Intersect"`.
+- Optional clip field `sound` (measured audio clips): hexadecimal digits, 36 for every 1/30 second of the media from its
+  start: one byte each for loudness, beat and 16 bands from 40 Hz to 14 kHz, 255 being the loudest moment. At most 30
+  minutes.
 - Optional clip field `trackers`: `[{ name, region, pattern, search, start, samples: [{ points: [[x, y], …], score }] }]`.
   `start` is the source frame of the first sample, the rest follow frame by frame; points are fractions of the clip's
   picture; a `region` has its four corners. Optional `params.pin`: `[{ frame, corners }]`, where the picture's corners

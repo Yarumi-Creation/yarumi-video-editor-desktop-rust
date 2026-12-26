@@ -546,6 +546,7 @@ fn gpu_patterns_match_cpu() {
                 angle,
                 shift,
                 soft,
+                bands: std::array::from_fn(|i| ((i * 7) % 16) as f32 / 15.0),
             };
             let layers = [Layer {
                 source: Source::Pattern(look),

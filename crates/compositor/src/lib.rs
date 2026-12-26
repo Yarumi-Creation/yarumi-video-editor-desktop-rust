@@ -642,6 +642,7 @@ fn clip_layer(
                 angle: p(Prop::PatternAngle),
                 shift: p(Prop::PatternShift),
                 soft: p(Prop::PatternSoft) / 100.0,
+                bands: seq.sound_at(frame).bands,
             })
         }
         Some(AssetSource::Particles {}) => {

@@ -71,6 +71,14 @@ export global ParamsUi {
     // "preset", "emitter", "look", "colours", "from" or "sprite" with a number; "start", "end", "burst" or "seed" with
     // what was typed; "add" or "running" to switch it.
     callback set-particles(string, string);
+    // The selection has the sound of a media file; percent done while measuring it, or -1.
+    in property <bool> can-measure;
+    in property <bool> measured;
+    in property <int> measuring: -1;
+    // Starts measuring, or stops it.
+    callback measure-sound();
+    callback forget-sound();
+    callback add-spectrum();
     // The selection is a solid or a light; its colour as #RRGGBB, and which light (-1 for a solid).
     in property <bool> has-fill;
     in property <string> fill;
@@ -635,6 +643,27 @@ export component ParamsPanel inherits VerticalLayout {
         }
         Text { text: ParamsUi.particle-note; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
     }
+    if ParamsUi.can-measure || ParamsUi.measuring >= 0: VerticalLayout {
+        spacing: 4px;
+        padding-bottom: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            Chip {
+                horizontal-stretch: 1;
+                height: 20px;
+                text: ParamsUi.measuring >= 0 ? "Stop (" + ParamsUi.measuring + "%)" : (ParamsUi.measured ? "Measure again" : "Measure sound");
+                clicked => { ParamsUi.measure-sound(); root.done(); }
+            }
+            if ParamsUi.measured: Chip { horizontal-stretch: 1; height: 20px; text: "Add spectrum"; clicked => { ParamsUi.add-spectrum(); root.done(); } }
+            if ParamsUi.measured: Chip { horizontal-stretch: 1; height: 20px; text: "Forget"; clicked => { ParamsUi.forget-sound(); root.done(); } }
+        }
+        Text {
+            text: ParamsUi.measured ? "Measured. Formulas can use loudness, bass, mids, treble and beat, also while this track is muted." : "Finds loudness, frequencies and beats, so that other layers can move with this sound.";
+            color: Theme.text-faint;
+            font-size: Theme.fs-small;
+            wrap: word-wrap;
+        }
+    }
     if ParamsUi.has-fill: VerticalLayout {
         spacing: 4px;
         padding-bottom: 4px;
@@ -657,9 +686,9 @@ export component ParamsPanel inherits VerticalLayout {
     if ParamsUi.has-pattern: VerticalLayout {
         spacing: 4px;
         padding-bottom: 4px;
-        for line in [0, 1, 2]: HorizontalLayout {
+        for line in ceil(ParamsUi.pattern-kinds.length / 4): HorizontalLayout {
             spacing: 4px;
-            for n in [0, 1, 2, 3]: Chip {
+            for n in min(4, ParamsUi.pattern-kinds.length - line * 4): Chip {
                 horizontal-stretch: 1;
                 height: 20px;
                 text: ParamsUi.pattern-kinds[line * 4 + n];

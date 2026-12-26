@@ -366,6 +366,7 @@ impl App {
         }
         self.refresh_fill(&g);
         self.refresh_particles(&g);
+        self.refresh_hearing(&g);
         let modes: Vec<_> = self
             .blendable()
             .iter()

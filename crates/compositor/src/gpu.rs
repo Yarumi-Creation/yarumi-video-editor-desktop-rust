@@ -592,7 +592,7 @@ impl GpuCompositor {
         &self,
         enc: &mut wgpu::CommandEncoder,
         pipeline: &wgpu::ComputePipeline,
-        u: [f32; 24],
+        u: impl AsRef<[f32]>,
         (w, h): (u32, u32),
         [src, lut, tables, second]: [&wgpu::TextureView; 4],
     ) -> wgpu::TextureView {
@@ -613,7 +613,7 @@ impl GpuCompositor {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        let bytes: Vec<u8> = u.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        let bytes: Vec<u8> = u.as_ref().iter().flat_map(|v| v.to_ne_bytes()).collect();
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("effect"),
             size: bytes.len() as u64,

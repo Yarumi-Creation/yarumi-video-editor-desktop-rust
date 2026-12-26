@@ -2,7 +2,7 @@
 
 use yarumi_core::Rational;
 use yarumi_media::VideoFrame;
-use yarumi_timeline::{Pattern, PatternKind};
+use yarumi_timeline::{BANDS, Pattern, PatternKind};
 
 /// A pattern at one moment, for any picture size.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,16 +16,18 @@ pub struct PatternLook {
     pub shift: f32,
     /// 0 = two flat colours, 1 = the full transition between them.
     pub soft: f32,
+    /// Height of each bar of a spectrum, 0..1.
+    pub bands: [f32; BANDS],
 }
 
 impl PatternLook {
     /// The values pattern.wgsl gets, for a picture `h` pixels high.
-    pub(crate) fn uniforms(&self, w: u32, h: u32) -> [f32; 24] {
+    pub(crate) fn uniforms(&self, w: u32, h: u32) -> [f32; 36] {
         let p = &self.pattern;
         let px = (self.size * h as f32).max(1.0);
         let (sin, cos) = self.angle.to_radians().sin_cos();
         let kind = PatternKind::ALL.iter().position(|k| *k == p.kind).unwrap_or(0);
-        let mut u = [0.0; 24];
+        let mut u = [0.0; 36];
         u[..4].copy_from_slice(&p.from.map(f32::from));
         u[4..8].copy_from_slice(&p.to.map(f32::from));
         // Never sharper than about a pixel, so hard edges stay smooth.
@@ -43,6 +45,7 @@ impl PatternLook {
             detail,
             p.seed as f32,
         ]);
+        u[20..].copy_from_slice(&self.bands);
         u
     }
 }
@@ -127,8 +130,24 @@ fn cells(x: f32, y: f32, shift: f32, seed: u32) -> f32 {
     best
 }
 
+/// Height of the tallest bar of a spectrum, in bar widths.
+const BAR: f32 = 8.0;
+
+/// Below 0.5 inside the bars, which stand side by side around the middle; above it outside.
+fn bars(x: f32, y: f32, bands: &[f32]) -> f32 {
+    let x = x + bands.len() as f32 / 2.0;
+    let b = x.floor();
+    if b < 0.0 || b >= bands.len() as f32 {
+        return 1.0;
+    }
+    // A quiet band is still a line.
+    let half = (bands[b as usize] * BAR / 2.0).max(0.05);
+    let side = (x - b - 0.5).abs() - 0.4;
+    0.5 + side.max((y - BAR / 2.0 + half).abs() - half)
+}
+
 /// Place between the two colours, 0..1, at (x, y) in repeats from the middle.
-fn field(kind: PatternKind, x: f32, y: f32, shift: f32, detail: u32, seed: u32) -> f32 {
+fn field(kind: PatternKind, x: f32, y: f32, shift: f32, detail: u32, seed: u32, bands: &[f32]) -> f32 {
     match kind {
         PatternKind::Linear => x + 0.5 + shift,
         PatternKind::Radial => x.hypot(y) * 2.0 + shift,
@@ -148,6 +167,7 @@ fn field(kind: PatternKind, x: f32, y: f32, shift: f32, detail: u32, seed: u32) 
         PatternKind::Noise => 0.5 + 0.8 * fractal(x, y, shift, detail, seed, false),
         PatternKind::Turbulence => 1.8 * fractal(x, y, shift, detail, seed, true),
         PatternKind::Cells => cells(x, y, shift, seed),
+        PatternKind::Spectrum => bars(x + shift, y, bands),
     }
 }
 
@@ -160,7 +180,7 @@ pub(crate) fn draw(look: &PatternLook, w: u32, h: u32) -> VideoFrame {
         for col in 0..w {
             let (dx, dy) = (col as f32 + 0.5 - cx, row as f32 + 0.5 - cy);
             let (x, y) = ((dx * cos + dy * sin) / px, (dy * cos - dx * sin) / px);
-            let v = field(look.pattern.kind, x, y, shift, detail, seed).clamp(0.0, 1.0);
+            let v = field(look.pattern.kind, x, y, shift, detail, seed, &u[20..]).clamp(0.0, 1.0);
             let t = ((v - 0.5) / soft + 0.5).clamp(0.0, 1.0);
             rgba.extend((0..4).map(|c| (u[c] + (u[c + 4] - u[c]) * t).round() as u8));
         }
@@ -189,6 +209,7 @@ mod tests {
             angle: 0.0,
             shift: 0.0,
             soft: 1.0,
+            bands: std::array::from_fn(|i| i as f32 / 15.0),
         }
     }
 
@@ -210,6 +231,19 @@ mod tests {
         };
         let (a, b, c) = (at(l, 32, 32), at(l, 48, 32), at(l, 0, 0));
         assert!(a.abs_diff(b) == 255 && a == c, "{a} {b} {c}");
+    }
+
+    #[test]
+    fn bars_are_as_high_as_their_bands() {
+        let mut l = look(PatternKind::Spectrum);
+        (l.size, l.soft) = (1.0 / 16.0, 0.0);
+        l.bands = [0.5; BANDS];
+        l.bands[3] = 1.0;
+        // 160 wide, 160 high: bars 10 px wide and at most 80 px high, standing on y = 120.
+        let px = draw(&l, 160, 160);
+        let black = |x: usize| (0..160).filter(|y| px.rgba[(y * 160 + x) * 4] < 128).count() as i32;
+        assert!((black(35) - 80).abs() <= 1 && (black(75) - 40).abs() <= 1);
+        assert_eq!(black(40), 0);
     }
 
     #[test]

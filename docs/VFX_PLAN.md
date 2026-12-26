@@ -74,6 +74,16 @@ and what comes next. Nothing listed under "Next" exists yet.
 - Still to do: open-ended Bézier masks, variable feather, difference
   keys, light wrap, true camera solving, optional AI selection.
 
+## Phase 6: rigging, deformation, time, sound, Manim — in progress
+
+- Sound (`audio/src/analyse.rs`, `timeline/src/sound.rs`): an audio clip is measured once, in the background and with a
+  Stop button: loudness, 16 frequency bands (Fourier transform, 40 Hz to 14 kHz) and sudden rises. The numbers are kept
+  in the project by time in the media, so trims, speed and reversing stay in step, and preview and export read the same
+  ones. Smoothing and sensitivity are formulas (`average(0.2, bass) * 50`).
+- Limits of sound: `beat` marks hits, it does not work out a tempo. The file is measured as it is, before volume, EQ and
+  compressor. Only media files, not nested sequences, and their first 30 minutes. Text letters and Manim scenes cannot
+  read it yet, and there is no waveform graphic.
+
 ## Phase 5: 3D layers, cameras, lights, particles — done, with limits
 
 - `timeline/src/space.rs` places clips in space (a 3×4 matrix per clip, parents included). `compositor/src/space.rs` turns
@@ -101,5 +111,5 @@ and what comes next. Nothing listed under "Next" exists yet.
 | 3 | Expressions *(done)*, patterns *(done)*, templates *(done)*, custom WGSL effects *(done)* |
 | 4 | Point and planar tracking *(done)*, stabilization *(done)*, tracked and combined masks *(done)*, better keying *(partly)*, roto masks |
 | 5 | 3D layers, cameras, lights, particles *(done)* |
-| 6 | Rigging, deformation, time effects, audio-driven parameters, Manim as layers |
+| 6 | Rigging, deformation, time effects, audio-driven parameters *(done)*, Manim as layers |
 | 7 | Plugin nodes, interchange, optimization, documentation |

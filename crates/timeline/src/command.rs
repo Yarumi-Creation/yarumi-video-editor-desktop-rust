@@ -19,6 +19,11 @@ pub const EQ_RANGE_DB: f64 = 18.0;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)] // one command per user action; boxing the clip would only add noise
 pub enum EditCommand {
+    /// What was measured in a clip's sound; `None` forgets it.
+    SetSound {
+        clip: ClipId,
+        sound: Option<crate::Sound>,
+    },
     /// A clip's motion tracks.
     SetTrackers {
         clip: ClipId,
@@ -381,6 +386,7 @@ impl EditCommand {
             SetGraph { .. } => "Node Graph",
             SetParticles { .. } => "Particles",
             SetPattern { .. } => "Pattern",
+            SetSound { .. } => "Sound Measurement",
             SetTrackers { .. } => "Motion Track",
             SetControls { .. } => "Template Controls",
             SetSetting { .. } => "Template Setting",
@@ -585,6 +591,13 @@ impl EditCommand {
                     return Err(EditError::NoOp);
                 }
                 c.pattern = *pattern;
+            }
+            SetSound { clip, sound } => {
+                let c = clip_mut(seq, *clip)?;
+                if c.sound == *sound {
+                    return Err(EditError::NoOp);
+                }
+                c.sound = sound.clone();
             }
             SetTrackers { clip, trackers } => {
                 trackers

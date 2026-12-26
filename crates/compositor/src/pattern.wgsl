@@ -13,6 +13,8 @@ struct Look {
     kind: f32,
     detail: f32,
     seed: f32,
+    // Sixteen bars of a spectrum.
+    bands: array<vec4f, 4>,
 }
 
 @group(0) @binding(0) var<uniform> look: Look;
@@ -90,6 +92,19 @@ fn cells(q: vec2f) -> f32 {
     return best;
 }
 
+const BAR: f32 = 8.0;
+
+fn bars(q: vec2f) -> f32 {
+    let x = q.x + 8.0;
+    let b = floor(x);
+    if b < 0.0 || b >= 16.0 {
+        return 1.0;
+    }
+    let i = u32(b);
+    let tall = max(look.bands[i / 4u][i % 4u] * BAR / 2.0, 0.05);
+    return 0.5 + max(abs(x - b - 0.5) - 0.4, abs(q.y - BAR / 2.0 + tall) - tall);
+}
+
 fn field(q: vec2f) -> f32 {
     let x = q.x + look.shift;
     switch u32(look.kind) {
@@ -114,7 +129,8 @@ fn field(q: vec2f) -> f32 {
         }
         case 9u: { return 0.5 + 0.8 * fractal(q, false); }
         case 10u: { return 1.8 * fractal(q, true); }
-        default: { return cells(q); }
+        case 11u: { return cells(q); }
+        default: { return bars(vec2f(x, q.y)); }
     }
 }
 

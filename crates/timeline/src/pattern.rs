@@ -24,10 +24,12 @@ pub enum PatternKind {
     Turbulence,
     /// Distance to scattered points (Voronoi / cellular noise).
     Cells,
+    /// A bar for every frequency band of the measured sound.
+    Spectrum,
 }
 
 impl PatternKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Linear,
         Self::Radial,
         Self::Conical,
@@ -40,6 +42,7 @@ impl PatternKind {
         Self::Noise,
         Self::Turbulence,
         Self::Cells,
+        Self::Spectrum,
     ];
 
     pub fn name(self) -> &'static str {
@@ -56,6 +59,7 @@ impl PatternKind {
             Self::Noise => "Noise",
             Self::Turbulence => "Turbulence",
             Self::Cells => "Cells",
+            Self::Spectrum => "Spectrum",
         }
     }
 

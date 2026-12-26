@@ -280,6 +280,9 @@ pub struct Clip {
     /// Motion tracks of its picture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trackers: Vec<crate::MotionTrack>,
+    /// What was measured in its sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<crate::Sound>,
 }
 
 /// Master and per-channel tone curves. Each curve is a list of `[input, output]` points in 0..1, sorted by
@@ -881,6 +884,7 @@ impl Clip {
             fill: None,
             settings: Default::default(),
             trackers: Vec::new(),
+            sound: None,
             particles: Default::default(),
             pattern: Default::default(),
         }

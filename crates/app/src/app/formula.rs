@@ -9,7 +9,7 @@ use yarumi_timeline::{EditCommand, Prop};
 use yarumi_ui::{MainWindow, ParamsUi};
 
 /// Formulas to start from.
-const PRESETS: [(&str, &str); 8] = [
+const PRESETS: [(&str, &str); 10] = [
     ("Wiggle", "wiggle(2, 40)"),
     ("Swing", "osc(0.5, 40)"),
     ("Steady change", "value + time * 90"),
@@ -18,6 +18,8 @@ const PRESETS: [(&str, &str); 8] = [
     ("Spring in", "value * spring(local)"),
     ("Bounce in", "value * bounce(local)"),
     ("Smooth keyframes", "average(0.5, value)"),
+    ("Follow the sound", "value * (1 + average(0.15, loudness))"),
+    ("Jump on the beat", "value * (1 + 0.3 * beat)"),
 ];
 
 fn help() -> Vec<String> {

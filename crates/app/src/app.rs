@@ -22,6 +22,7 @@ mod effects;
 mod export;
 mod formula;
 mod graph;
+mod hearing;
 mod keymap;
 mod layout;
 mod manim_studio;
@@ -194,6 +195,7 @@ pub struct App {
     /// Installed font families, once read in the background.
     motion_fonts: Option<Vec<String>>,
     mask_drag: Option<mask_tool::Drag>,
+    hearing: Option<hearing::Hearing>,
     /// A running transcription: its cancel flag and progress in percent.
     transcribing: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, i32)>,
     /// Parameter shown in the Inspector's keyframe graph.
@@ -428,6 +430,7 @@ impl App {
             motion_fonts: None,
             mask_drag: None,
             transcribing: None,
+            hearing: None,
             graph: None,
             formula: None,
             shader: shader::Draft::default(),
@@ -2428,6 +2431,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     track::wire(ui, app);
     scene::wire(ui, app);
     particles::wire(ui, app);
+    hearing::wire(ui, app);
     update::wire(ui, app);
     let a = app.clone();
     ui.on_command(move |c| file_command(&a, &c));
