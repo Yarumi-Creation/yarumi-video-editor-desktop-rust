@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-27
+
 - Right-click menu on the timeline: cut, copy, split, delete, reverse, green screen and more on a clip; paste, title,
   marker and tracks on empty space.
 - The green screen key is easier to find: its settings are in the Inspector, and Effects has a button for it. It was only
