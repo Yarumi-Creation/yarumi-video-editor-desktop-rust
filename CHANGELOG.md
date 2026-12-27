@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.5.0 — not published yet
+## 0.5.0 — 2026-12-27
 
 - "From the web…" in Media downloads videos with yt-dlp, which comes with Yarumi: paste a link, choose a quality up to
   2160p, the best there is, or the sound only, and the file lands in the bin. Playlists with a choice of videos, a part of a
