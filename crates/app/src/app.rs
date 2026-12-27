@@ -46,6 +46,7 @@ mod time_fx;
 mod track;
 mod update;
 mod vfx;
+mod web;
 
 const WORKSPACES: [(&str, Option<&str>); 13] = [
     ("Home", None),
@@ -228,6 +229,7 @@ pub struct App {
     use_proxies: bool,
     /// Tells a downloaded update to go ahead; dropping it cancels the update.
     updater: Option<std::process::ChildStdin>,
+    web: web::State,
 }
 
 thread_local! {
@@ -429,6 +431,7 @@ impl App {
             proxies: HashMap::new(),
             use_proxies: true,
             updater: None,
+            web: web::State::default(),
             export: export::ExportState::default(),
             meter: [-60.0; 2],
             track_meter: Default::default(),
@@ -2454,6 +2457,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     effects::wire(ui, app);
     manim_studio::wire(ui, app);
     media::wire(ui, app);
+    web::wire(ui, app);
     mixer::wire(ui, app);
     sequences::wire(ui, app);
     keymap::wire(ui, app);

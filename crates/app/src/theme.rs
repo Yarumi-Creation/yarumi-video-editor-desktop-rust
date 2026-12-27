@@ -113,6 +113,11 @@ pub struct Settings {
     /// Python interpreter picked for Manim Studio (or the environment it set up).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manim_python: Option<std::path::PathBuf>,
+    /// Where videos from the web are saved, and the quality last chosen for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_folder: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_quality: Option<usize>,
     /// Projects opened or saved last, newest first.
     #[serde(default)]
     pub recent: Vec<PathBuf>,

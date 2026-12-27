@@ -9,7 +9,7 @@
 # Code signing is optional: give the SHA-1 thumbprint of a code-signing certificate in your certificate
 # store (-SignCert or YARUMI_SIGN_CERT_THUMBPRINT) and, ideally, your CA's RFC 3161 timestamp URL
 # (-TimestampUrl or YARUMI_SIGN_TIMESTAMP_URL). Yarumi's own files are signed (yarumi.exe and the
-# scripts); the FFmpeg DLLs are left as their builders shipped them. Without a certificate the build is
+# scripts); the FFmpeg DLLs and the web tools are left as their builders shipped them. Without a certificate the build is
 # unsigned and Windows SmartScreen will warn about it.
 param(
     [string]$FfmpegDir = $env:FFMPEG_DIR,
@@ -41,6 +41,27 @@ $dlls = Get-ChildItem (Join-Path $FfmpegDir 'bin') -Filter '*.dll'
 if (-not $dlls) { throw "No DLLs in $FfmpegDir\bin" }
 $dlls | Copy-Item -Destination $out
 Copy-Item (Join-Path $FfmpegDir 'LICENSE') (Join-Path $out 'licenses\FFmpeg-LICENSE.txt')
+
+# yt-dlp and Deno for "From the web...", at the versions and checksums in packaging\web-tools.txt, and the
+# ffmpeg programs yt-dlp calls. They sit beside yarumi.exe because ffmpeg.exe needs the DLLs there.
+foreach ($p in 'ffmpeg.exe', 'ffprobe.exe') { Copy-Item (Join-Path $FfmpegDir "bin\$p") $out }
+$cache = Join-Path $root 'target\web-tools'
+New-Item -ItemType Directory -Force $cache | Out-Null
+foreach ($line in Get-Content (Join-Path $root 'packaging\web-tools.txt')) {
+    $tool, $toolVersion, $system, $sum, $url = $line -split ' '
+    if ($line.StartsWith('#') -or $system -ne 'windows') { continue }
+    $file = Join-Path $cache "$toolVersion-$($url.Split('/')[-1])"
+    if (-not (Test-Path $file)) {
+        curl.exe -fsSL -o $file $url
+        if ($LASTEXITCODE -ne 0) { throw "could not download $url" }
+    }
+    if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $sum) {
+        Remove-Item $file
+        throw "$url does not match its checksum in packaging\web-tools.txt"
+    }
+    if ($file.EndsWith('.zip')) { Expand-Archive -Force $file $out } else { Copy-Item $file (Join-Path $out "$tool.exe") }
+}
+Copy-Item (Join-Path $root 'packaging\licenses\*') (Join-Path $out 'licenses')
 foreach ($f in 'LICENSE', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md') { Copy-Item (Join-Path $root $f) $out }
 $version | Set-Content -Encoding ascii (Join-Path $out 'version.txt')
 
@@ -87,6 +108,7 @@ try {
 if ($check.ExitCode -ne 0) {
     throw "yarumi.exe --version failed with only the bundled DLLs (exit code $($check.ExitCode))"
 }
+& (Join-Path $PSScriptRoot 'test-web-tools.ps1') -Dir $out
 
 if (-not $NoZip) {
     $zip = "$out.zip"

@@ -193,6 +193,8 @@ export component Field inherits Rectangle {
     in property <string> value;
     in property <string> label;
     callback accepted(string);
+    // Every change while typing.
+    callback edited(string);
     callback done;
     height: 24px;
     border-radius: 2px;
@@ -226,6 +228,7 @@ export component Field inherits Rectangle {
             }
         }
         accepted => { root.accepted(self.text); root.done(); }
+        edited => { root.edited(self.text); }
         key-pressed(e) => {
             if e.text == Key.Escape { root.done(); return accept; }
             reject

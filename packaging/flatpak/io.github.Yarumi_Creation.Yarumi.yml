@@ -14,8 +14,12 @@ finish-args:
   - --device=dri
   # Media, projects and renders live anywhere in the home folder.
   - --filesystem=home
-  # Manim Studio's own Python environment needs the network to install Manim.
+  # Videos from the web, and Manim Studio's own Python environment.
   - --share=network
+# yt-dlp and Deno carry data after the program, which stripping would cut off.
+build-options:
+  strip: false
+  no-debuginfo: true
 modules:
   - name: yarumi
     buildsystem: simple

@@ -34,11 +34,14 @@ fn is_newer(version: &str) -> bool {
     parse(version) > parse(env!("CARGO_PKG_VERSION"))
 }
 
+/// Windows 10 and later bring curl; the full path keeps another curl on PATH out of it.
+pub(super) fn curl() -> String {
+    std::env::var("SystemRoot").map_or_else(|_| "curl".into(), |r| format!(r"{r}\System32\curl.exe"))
+}
+
 /// The latest release's version: /releases/latest redirects to /releases/tag/v<version>.
 fn latest() -> Option<String> {
-    // Windows 10 and later bring curl; the full path keeps another curl on PATH out of it.
-    let curl = std::env::var("SystemRoot").map_or_else(|_| "curl".into(), |r| format!(r"{r}\System32\curl.exe"));
-    let out = crate::manim::command(&curl)
+    let out = crate::manim::command(&curl())
         .args(["-fsSL", "--max-time", "20", "-o"])
         .arg(if cfg!(windows) { "NUL" } else { "/dev/null" })
         .args(["-w", "%{url_effective}"])

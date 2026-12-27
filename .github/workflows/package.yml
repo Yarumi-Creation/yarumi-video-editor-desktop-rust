@@ -63,6 +63,7 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $v = Start-Process (Join-Path $dir 'yarumi.exe') -ArgumentList '--version' -Wait -PassThru -NoNewWindow
           if ($v.ExitCode -ne 0) { throw "installed yarumi.exe --version failed ($($v.ExitCode))" }
+          ./scripts/test-web-tools.ps1 -Dir $dir
           $u = Start-Process (Join-Path $dir 'yarumi-uninstall.exe') -ArgumentList '--silent' -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw "uninstall failed ($($u.ExitCode))" }
           # The real removal runs from a %TEMP% copy once the installed uninstaller has exited.
@@ -148,6 +149,7 @@ jobs:
           test -f "$data/applications/io.github.Yarumi_Creation.Yarumi.desktop"
           test -f "$data/icons/hicolor/256x256/apps/io.github.Yarumi_Creation.Yarumi.png"
           "$HOME/.local/bin/yarumi" --version
+          sh scripts/test-web-tools.sh "$dir/lib/tools"
           "$cli" --uninstall -y
           test ! -e "$dir" && test ! -e "$HOME/.local/bin/yarumi"
           test ! -e "$data/applications/io.github.Yarumi_Creation.Yarumi.desktop"
@@ -175,6 +177,9 @@ jobs:
           ./dist/*.AppImage --version
           sudo apt-get install -y ./dist/*.deb
           yarumi --version
+          sh scripts/test-web-tools.sh /opt/yarumi/lib/tools
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/dist/*.AppImage --appimage-extract > /dev/null)
+          sh scripts/test-web-tools.sh "$RUNNER_TEMP/squashfs-root/usr/lib/tools"
           sudo apt-get remove -y yarumi
           test ! -e /opt/yarumi
 
@@ -226,6 +231,7 @@ jobs:
         run: |
           dnf install -y ./*.rpm
           yarumi --version
+          for t in "yt-dlp --version" "deno --version" "ffmpeg -version" "ffprobe -version"; do /opt/yarumi/lib/tools/$t; done
           dnf remove -y yarumi
           test ! -e /opt/yarumi
 
@@ -252,6 +258,7 @@ jobs:
           su builder -c "cd /build && makepkg --noconfirm"
           pacman -U --noconfirm /build/*.pkg.tar.zst
           yarumi --version
+          sh scripts/test-web-tools.sh /opt/yarumi/lib/tools
           pacman -R --noconfirm yarumi-bin
           test ! -e /opt/yarumi
           mkdir -p out && cp /build/*.pkg.tar.zst /build/PKGBUILD out/
@@ -284,6 +291,9 @@ jobs:
         run: |
           flatpak install --user -y --noninteractive yarumi-x86_64.flatpak
           flatpak run io.github.Yarumi_Creation.Yarumi --version
+          for t in "yt-dlp --version" "deno --version" "ffmpeg -version" "ffprobe -version"; do
+            flatpak run --command=/app/lib/tools/${t%% *} io.github.Yarumi_Creation.Yarumi ${t#* }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: yarumi-flatpak

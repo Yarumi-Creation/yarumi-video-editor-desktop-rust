@@ -1,0 +1,142 @@
+import { Theme } from "theme.slint";
+import { TextButton, Chip, Field, ChoiceField, Line } from "widgets.slint";
+
+export struct WebRow { text: string, on: bool }
+
+// Videos from the web; driven from Rust (crates/app/src/app/web.rs).
+export global WebUi {
+    in-out property <bool> open;
+    in-out property <string> link;
+    // 0 idle, 1 looking up, 2 downloading, 3 updating yt-dlp.
+    in property <int> busy;
+    in property <string> message;
+    in property <bool> failed;
+    // Percent done; negative = not known.
+    in property <float> progress: -1;
+    // What the link leads to; "" until it was looked up.
+    in property <string> found;
+    in property <bool> playlist;
+    in property <[WebRow]> videos;
+    in property <[string]> qualities;
+    in property <int> quality;
+    in-out property <bool> subtitles;
+    in-out property <bool> automatic;
+    in-out property <string> language: "en";
+    in property <string> languages;
+    in-out property <bool> part;
+    in-out property <string> from;
+    in-out property <string> to;
+    in property <string> folder;
+    in property <string> version;
+    callback look-up();
+    callback toggle(int);
+    callback all(bool);
+    callback set-quality(int);
+    callback choose-folder();
+    callback download();
+    callback cancel();
+    callback update();
+}
+
+component Label inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.fs;
+    vertical-alignment: center;
+}
+
+export component WebPanel inherits Rectangle {
+    callback done;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: 3px;
+    background: Theme.panel-alt;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 6px;
+            Field {
+                horizontal-stretch: 1;
+                label: "Link of a video or playlist";
+                value: WebUi.link;
+                edited(t) => { WebUi.link = t; }
+                accepted => { if WebUi.busy == 0 { WebUi.look-up(); } }
+                done => { root.done(); }
+            }
+            TextButton { text: "Look up"; tip: "Ask the site what is at this link"; primary: WebUi.found == ""; enabled: WebUi.busy == 0; clicked => { WebUi.look-up(); } }
+        }
+        if WebUi.found == "" && WebUi.message == "": Label { text: "Paste the link of a video or a playlist and look it up."; color: Theme.text-faint; }
+        if WebUi.found != "": HorizontalLayout {
+            spacing: 6px;
+            Text { horizontal-stretch: 1; text: WebUi.found; color: Theme.text; font-size: Theme.fs; font-weight: 600; overflow: elide; vertical-alignment: center; }
+            if WebUi.playlist: TextButton { text: "All"; clicked => { WebUi.all(true); } }
+            if WebUi.playlist: TextButton { text: "None"; clicked => { WebUi.all(false); } }
+        }
+        if WebUi.playlist && WebUi.found != "": Rectangle {
+            height: min(WebUi.videos.length, 8) * 20px + 2px;
+            border-width: 1px;
+            border-color: Theme.border;
+            Flickable {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                content-width: self.width;
+                content-height: WebUi.videos.length * 20px;
+                VerticalLayout {
+                    for v[i] in WebUi.videos: Line { text: (v.on ? "✓  " : "–  ") + v.text; on: v.on; clicked => { WebUi.toggle(i); } }
+                }
+            }
+        }
+        if WebUi.found != "": HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            ChoiceField {
+                width: 190px;
+                title: "Quality";
+                value: WebUi.qualities[WebUi.quality];
+                choices: WebUi.qualities;
+                picked(i) => { WebUi.set-quality(i); }
+            }
+            if !WebUi.playlist: Chip { text: "Only a part"; on: WebUi.part; clicked => { WebUi.part = !WebUi.part; } }
+            if !WebUi.playlist && WebUi.part: HorizontalLayout {
+                spacing: 6px;
+                Label { text: "from"; }
+                Field { width: 70px; label: "Start of the part"; value: WebUi.from; edited(t) => { WebUi.from = t; } done => { root.done(); } }
+                Label { text: "to"; }
+                Field { width: 70px; label: "End of the part"; value: WebUi.to; edited(t) => { WebUi.to = t; } done => { root.done(); } }
+                Label { text: "such as 1:30; may start a little early"; color: Theme.text-faint; }
+            }
+            // The times of a site's subtitles are those of the whole video.
+            if WebUi.playlist || !WebUi.part: Chip { text: "Subtitles"; on: WebUi.subtitles; clicked => { WebUi.subtitles = !WebUi.subtitles; } }
+            if WebUi.subtitles && (WebUi.playlist || !WebUi.part): HorizontalLayout {
+                spacing: 6px;
+                Label { text: "language"; }
+                Field { width: 60px; label: "Subtitle language code"; value: WebUi.language; edited(t) => { WebUi.language = t; } done => { root.done(); } }
+                Chip { text: "Automatic ones too"; on: WebUi.automatic; clicked => { WebUi.automatic = !WebUi.automatic; } }
+            }
+        }
+        if WebUi.found != "" && WebUi.subtitles && WebUi.languages != "" && !WebUi.part: Label { text: WebUi.languages; color: Theme.text-faint; wrap: word-wrap; }
+        if WebUi.found != "": HorizontalLayout {
+            spacing: 6px;
+            Text { horizontal-stretch: 1; text: "Save in " + WebUi.folder; color: Theme.text-dim; font-size: Theme.fs; overflow: elide; vertical-alignment: center; }
+            TextButton { text: "Folder…"; tip: "Choose where downloaded videos are saved"; enabled: WebUi.busy == 0; clicked => { WebUi.choose-folder(); } }
+            TextButton { text: "Download"; primary: true; enabled: WebUi.busy == 0; clicked => { WebUi.download(); } }
+        }
+        if WebUi.busy != 0: HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                horizontal-stretch: 1;
+                Rectangle { height: 4px; width: parent.width; background: Theme.border; border-radius: 2px; }
+                Rectangle { x: 0; height: 4px; width: parent.width * clamp(WebUi.progress, 0, 100) / 100; background: Theme.accent; border-radius: 2px; }
+            }
+            TextButton { text: "Cancel"; clicked => { WebUi.cancel(); } }
+        }
+        if WebUi.message != "": Text { text: WebUi.message; color: WebUi.failed ? Theme.danger : Theme.text; font-size: Theme.fs; wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+        HorizontalLayout {
+            spacing: 6px;
+            Text { horizontal-stretch: 1; text: "Download only what you have the right to use. " + WebUi.version; color: Theme.text-faint; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
+            TextButton { text: "Update yt-dlp"; tip: "Download the latest yt-dlp from its GitHub page; sites change often, and a new version usually follows"; enabled: WebUi.busy == 0; clicked => { WebUi.update(); } }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+# Programs shipped for "From the web…": name, version, system, SHA-256, address. The package scripts check the sums.
+# When raising a version, take the sums from SHA2-256SUMS (yt-dlp) and the release page (Deno).
+yt-dlp 2026.12.12 windows 4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6 https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe
+yt-dlp 2026.12.12 linux 57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux
+deno 2.9.10 windows a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip
+deno 2.9.10 linux 8ce63c0f2940d01c56d01c24669876398f2308ace98791f0648e882e09cb2b63 https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-unknown-linux-gnu.zip

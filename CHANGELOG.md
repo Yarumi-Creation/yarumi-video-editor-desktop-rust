@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.5.0 — not published yet
+
+- "From the web…" in Media downloads videos with yt-dlp, which comes with Yarumi: paste a link, choose a quality up to
+  2160p, the best there is, or the sound only, and the file lands in the bin. Playlists with a choice of videos, a part of a
+  video by its times, and subtitles as SRT beside the video.
+- "Update yt-dlp" fetches its latest version from its GitHub page and checks it before using it, so a site's change
+  does not need a new Yarumi.
+- The packages now contain yt-dlp, Deno, ffmpeg and ffprobe, and are larger for it.
+
 ## 0.4.0 — 2026-12-26
 
 - Fixed: colours of imported videos. Yarumi ignored whether a file uses the full range of values and which colour matrix

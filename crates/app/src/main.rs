@@ -10,6 +10,7 @@ mod scopes;
 mod theme;
 mod transport;
 mod view;
+mod web;
 
 use slint::ComponentHandle;
 use std::cell::RefCell;
@@ -51,6 +52,8 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    ui.run()?;
+    let ran = ui.run();
+    app.borrow_mut().web_quit();
+    ran?;
     Ok(())
 }

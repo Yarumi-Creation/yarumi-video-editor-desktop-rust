@@ -44,6 +44,26 @@ for l in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
     install -m644 "$src" "$out/lib/$l"
     patchelf --set-rpath '$ORIGIN' "$out/lib/$l"
 done
+# yt-dlp and Deno for "From the web...", at the versions and checksums in packaging/web-tools.txt, and the
+# ffmpeg programs yt-dlp calls. Stripping would destroy yt-dlp and Deno, which carry data after the program.
+cache="$root/target/web-tools"
+mkdir -p "$out/lib/tools" "$cache"
+for p in ffmpeg ffprobe; do
+    install -m755 "$FFMPEG_DIR/bin/$p" "$out/lib/tools/$p"
+    patchelf --set-rpath '$ORIGIN/..' "$out/lib/tools/$p"
+done
+while read -r tool toolversion system sum url; do
+    [ "$system" = linux ] && [ "$tool" != "#" ] || continue
+    file="$cache/$toolversion-${url##*/}"
+    [ -f "$file" ] || curl -fsSL -o "$file" "$url"
+    echo "$sum  $file" | sha256sum -c - || { rm "$file"; exit 1; }
+    case "$file" in
+        *.zip) unzip -qo "$file" -d "$out/lib/tools" ;;
+        *) install -m755 "$file" "$out/lib/tools/$tool" ;;
+    esac
+done < "$root/packaging/web-tools.txt"
+chmod 755 "$out"/lib/tools/*
+cp "$root"/packaging/licenses/* "$out/share/doc/yarumi/licenses/"
 for f in LICENSE LICENSE.txt COPYING.GPLv3; do
     [ -f "$FFMPEG_DIR/$f" ] && cp "$FFMPEG_DIR/$f" "$out/share/doc/yarumi/licenses/FFmpeg-$f"
 done
@@ -68,6 +88,7 @@ EOF
 # The bundle must start with its own libraries.
 env -u LD_LIBRARY_PATH "$out/bin/yarumi" --version
 "$out/bin/yarumi-install" --version
+sh "$root/scripts/test-web-tools.sh" "$out/lib/tools"
 
 tar -C "$dist" -czf "$out.tar.gz" "$name"
 echo "Wrote $out.tar.gz"

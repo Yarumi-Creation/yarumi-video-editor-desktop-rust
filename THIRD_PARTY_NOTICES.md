@@ -29,5 +29,16 @@ shared libraries found on the machine (the Gyan "full" build used during develop
 includes x264/x265). This repository holds no FFmpeg binaries. The packages contain unmodified third-party GPL builds
 with their licence text; the release notes link to the builds and their source.
 
+For downloads from the web the packages contain these unmodified programs, at the versions in
+`packaging/web-tools.txt`; their licence texts are in the package's `licenses` folder:
+
+- yt-dlp (https://github.com/yt-dlp/yt-dlp), the release's own executable. yt-dlp is under the Unlicense; the
+  executable includes GPL-3.0-or-later code and is under that licence as a whole. Its source is at the same address,
+  under the tag of its version.
+- Deno (https://github.com/denoland/deno), MIT, which yt-dlp needs for some sites.
+- ffmpeg and ffprobe, from the FFmpeg builds above.
+
+"Update yt-dlp" downloads a newer yt-dlp from the same address into the user's data folder.
+
 The Linux packages also contain libxkbcommon, libxkbcommon-x11 and libxcb-xkb from Ubuntu, unmodified except for
 their library search path (MIT-style licences; https://xkbcommon.org, https://xcb.freedesktop.org).

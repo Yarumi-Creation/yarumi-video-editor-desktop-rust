@@ -8,6 +8,7 @@ import { MixerWorkspace, MixerUi, MixRow } from "mixer.slint";
 import { EffectsBrowser, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin } from "effects.slint";
 import { CueList, SubtitlesUi, CueRow } from "subtitles.slint";
 import { MediaWorkspace, MediaUi, MediaRow } from "media.slint";
+import { WebUi, WebRow } from "web.slint";
 import { CodeToken } from "widgets.slint";
 import { ShaderUi } from "shader.slint";
 import { TemplateUi, ControlRow, SettingRow } from "template.slint";
@@ -20,7 +21,7 @@ import { TrackUi, TrackBar, TrackOverlay } from "track.slint";
 import { SpaceUi, SpaceItem, SpaceOverlay } from "space.slint";
 import { PuppetUi, PuppetOverlay } from "puppet.slint";
 
-export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, ManimUi, SceneSetting, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar, SpaceUi, SpaceItem, PuppetUi }
+export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, WebUi, WebRow, ManimUi, SceneSetting, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar, SpaceUi, SpaceItem, PuppetUi }
 
 // Color workspace scopes, computed in Rust (crates/app/src/scopes.rs) from the preview frame.
 export struct WheelVal {
@@ -1384,7 +1385,7 @@ export component MainWindow inherits Window {
                     recent: root.recent;
                     open-recent(i) => { root.open-recent(i); }
                 }
-                if root.workspace == 1: MediaWorkspace { import => { root.import(); keys.focus(); } }
+                if root.workspace == 1: MediaWorkspace { import => { root.import(); keys.focus(); } done => { keys.focus(); } }
                 if root.workspace == 2: VerticalLayout {
                     padding: 3px;
                     spacing: 1px;

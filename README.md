@@ -48,6 +48,7 @@ updates it too. To remove Yarumi: Settings → Apps on Windows,
 - Audio mixer: track volume, balance, mute/solo, 3-band EQ, compressor, submix buses with routing and aux sends, master limiter, per-track, bus and master peak meters
 - Motion Graphics: styled titles (font, weight, size, colour, alignment) with keyframable transform; one-click animation presets (fade, slide, rise, pop, slow zoom) for any video clip
 - Manim Studio: edit a scene script (or start from a template), render it with Manim at the sequence size and rate (or draft), with or without a background; settings of a scene are editable in the Inspector
+- Videos from the web with the built-in yt-dlp: quality or sound only, playlists, a part of a video, subtitles (no sign-in, no copy-protected videos, no live streams)
 - Media workspace: asset details, offline detection and relinking of moved files; preview proxies (540p copies in the app data folder, never used by export)
 - Subtitles workspace: cue list with jump, text editing, SRT / WebVTT / ASS import and export (ASS keeps the title look); soft subtitle tracks in exported MP4 / MOV / MKV / WebM (styled ASS in MKV)
 - Color workspace: luma waveform, RGB histogram and vectorscope beside brightness, contrast and saturation
