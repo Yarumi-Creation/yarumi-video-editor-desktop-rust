@@ -8,7 +8,7 @@ use yarumi_timeline::{EditCommand, Transition};
 use yarumi_ui::{AppliedPlugin, EffectItem, EffectsUi, MainWindow, PluginParamRow, PluginRow};
 
 /// Built-in effects every clip carries: (heading, name, detail).
-const BUILT_IN: [(&str, &str, &str); 14] = [
+const BUILT_IN: [(&str, &str, &str); 13] = [
     (
         "VIDEO — on every clip, keyframable in the Inspector",
         "Transform",
@@ -36,11 +36,6 @@ const BUILT_IN: [(&str, &str, &str); 14] = [
         "",
         "3D LUT (.cube)",
         "Load or remove in the Color workspace; applied before the grade",
-    ),
-    (
-        "",
-        "Chroma key",
-        "Green / blue screen or any colour, in the Color workspace",
     ),
     (
         "",
@@ -127,6 +122,8 @@ impl App {
         });
         items.extend(BUILT_IN.iter().map(|(h, n, d)| item(h, n, d)));
         let g = ui.global::<EffectsUi>();
+        g.set_keyed(self.key_on());
+        g.set_can_key(!self.lut_targets().is_empty());
         g.set_items(ModelRc::from(Rc::new(VecModel::from(items))));
         self.refresh_plugins(ui);
     }
@@ -400,6 +397,12 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     let g = ui.global::<EffectsUi>();
     let a = app.clone();
     g.on_apply(move |i| a.borrow_mut().apply_effect(i));
+    let a = app.clone();
+    g.on_toggle_key(move || {
+        let mut a = a.borrow_mut();
+        let hex = if a.key_on() { "" } else { "#00B140" };
+        a.set_key(hex);
+    });
     let a = app.clone();
     g.on_add_plugin(move |i| a.borrow_mut().add_plugin(i));
     let a = app.clone();

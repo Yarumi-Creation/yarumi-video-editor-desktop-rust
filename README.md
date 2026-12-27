@@ -109,7 +109,7 @@ once in the Subtitles workspace. Building it needs CMake and a C++ compiler (see
 | 1–9 | Cut to multicam angle | Shift+M | Mask tool |
 | Tab / Shift+Tab | Move between buttons | Space / Enter | Press the focused button |
 
-Mouse: wheel scrolls horizontally, Shift+wheel vertically, Ctrl+wheel zooms at the cursor. Hold the middle button and drag to move the timeline. Drag in empty lane space to box-select clips (Shift adds to the selection).
+Mouse: wheel scrolls horizontally, Shift+wheel vertically, Ctrl+wheel zooms at the cursor. Hold the middle button and drag to move the timeline. Right-click a clip or empty space for a menu. Drag in empty lane space to box-select clips (Shift adds to the selection).
 
 ## Documentation
 

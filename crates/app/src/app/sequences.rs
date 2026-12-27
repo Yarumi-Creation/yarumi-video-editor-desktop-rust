@@ -2,10 +2,11 @@
 //! its own undo history) while another one is being edited.
 
 use super::App;
-use yarumi_core::{AssetId, ClipId};
+use slint::ComponentHandle as _;
+use yarumi_core::{AssetId, ClipId, FrameRate};
 use yarumi_project::{Asset, AssetSource, Project};
-use yarumi_timeline::{EditCommand, Editor, Sequence, TrackKind};
-use yarumi_ui::MainWindow;
+use yarumi_timeline::{EditCommand, EditError, Editor, Sequence, TrackKind};
+use yarumi_ui::{MainWindow, NewUi};
 
 /// "<prefix> NN" with the lowest number not already used by `taken`.
 fn next_name(prefix: &str, taken: &[String]) -> String {
@@ -367,7 +368,51 @@ fn parse_size(text: &str) -> Option<(u32, u32)> {
     it.next().is_none().then_some((w, h))
 }
 
+/// "25" or "29.97"; a broken number means the NTSC rate next to it (30000/1001).
+fn parse_rate(text: &str) -> Option<FrameRate> {
+    let r: f64 = text.trim().parse().ok().filter(|r| (1.0..=240.0).contains(r))?;
+    let whole = r.round();
+    Some(if r == whole {
+        FrameRate::fps(whole as i64)
+    } else {
+        FrameRate::ntsc(whole as i64)
+    })
+}
+
+fn new_project(size: &str, rate: &str) -> Result<Project, String> {
+    let (width, height) =
+        parse_size(size).ok_or_else(|| format!("\"{}\" is not a size; type it as 1920x1080", size.trim()))?;
+    let mut project = Project::new("Untitled");
+    let seq = &mut project.sequences[0];
+    seq.rate = parse_rate(rate).ok_or_else(|| format!("\"{rate}\" is not a frame rate"))?;
+    let mut editor = Editor::new(seq.clone());
+    match editor.execute(EditCommand::SetSequenceSize { width, height }) {
+        Ok(()) | Err(EditError::NoOp) => *seq = editor.sequence().clone(),
+        Err(e) => return Err(e.to_string()),
+    }
+    Ok(project)
+}
+
 pub(super) fn wire(ui: &MainWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) {
+    let (a, weak) = (app.clone(), ui.as_weak());
+    ui.global::<NewUi>().on_create(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let g = ui.global::<NewUi>();
+        match new_project(&g.get_size(), &g.get_rate()) {
+            Ok(project) => {
+                if !super::confirm_discard(&a) {
+                    return;
+                }
+                let seq = &project.sequences[0];
+                let text = format!("New project: {}×{}, {} fps", seq.width, seq.height, g.get_rate());
+                g.set_open(false);
+                a.borrow_mut().load(project, None);
+                a.borrow().status(text, false);
+                ui.set_workspace(2);
+            }
+            Err(e) => g.set_error(e.into()),
+        }
+    });
     let a = app.clone();
     ui.on_set_sequence_size(move |t| a.borrow_mut().set_sequence_size(&t));
     let a = app.clone();
@@ -386,7 +431,7 @@ pub(super) fn wire(ui: &MainWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) 
     ui.on_nest_selection(move || a.borrow_mut().nest_selection(false));
     let a = app.clone();
     ui.on_multicam_selection(move || a.borrow_mut().multicam_selection());
-    let g = slint::ComponentHandle::global::<yarumi_ui::MulticamUi>(ui);
+    let g = ui.global::<yarumi_ui::MulticamUi>();
     let a = app.clone();
     g.on_cut(move |n| {
         if let Ok(n) = u8::try_from(n) {
@@ -491,6 +536,29 @@ fn copy_of(s: &Sequence) -> Sequence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_project_has_the_chosen_size_and_rate() {
+        for (text, rate) in [
+            ("23.976", FrameRate::ntsc(24)),
+            ("25", FrameRate::fps(25)),
+            ("29.97", FrameRate::ntsc(30)),
+            ("59.94", FrameRate::ntsc(60)),
+            ("60", FrameRate::fps(60)),
+        ] {
+            let s = &new_project("1080x1920", text).unwrap().sequences[0];
+            assert_eq!((s.width, s.height, s.rate), (1080, 1920, rate));
+        }
+        assert_eq!(new_project("1920×1080", "30").unwrap().sequences[0].width, 1920);
+        for (size, rate) in [
+            ("1081x720", "30"),
+            ("wide", "30"),
+            ("1920x1080", "0"),
+            ("1920x1080", "x"),
+        ] {
+            assert!(new_project(size, rate).is_err(), "{size} {rate}");
+        }
+    }
 
     #[test]
     fn sizes_parse_in_common_spellings() {

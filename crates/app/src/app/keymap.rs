@@ -77,6 +77,15 @@ fn key_of<'a>(map: &'a BTreeMap<String, String>, id: &str, default: &'a str) -> 
     map.get(id).map_or(default, String::as_str)
 }
 
+/// The key of action `id` as a menu shows it.
+pub(super) fn shown(map: &BTreeMap<String, String>, id: &str) -> String {
+    let default = ACTIONS.iter().find(|a| a.0 == id).map_or("", |a| a.2);
+    match key_of(map, id, default).split_once("shift+") {
+        Some((_, k)) => format!("Shift+{}", k.to_uppercase()),
+        None => key_of(map, id, default).to_uppercase(),
+    }
+}
+
 /// The action bound to `chord`.
 pub(super) fn action_for(map: &BTreeMap<String, String>, chord: &str) -> Option<&'static str> {
     ACTIONS
@@ -164,7 +173,7 @@ impl App {
             "mark.in" => self.set_in_out(Some(Some(self.playhead)), None),
             "mark.out" => self.set_in_out(None, Some(Some(self.playhead))),
             "mark.clear" => self.set_in_out(Some(None), Some(None)),
-            "marker.add" => self.add_marker(),
+            "marker.add" => self.add_marker(self.playhead),
             "snap.toggle" => {
                 self.snapping = !self.snapping;
                 self.status(if self.snapping { "Snapping on" } else { "Snapping off" }, false);

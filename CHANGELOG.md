@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Right-click menu on the timeline: cut, copy, split, delete, reverse, green screen and more on a clip; paste, title,
+  marker and tracks on empty space.
+- The green screen key is easier to find: its settings are in the Inspector, and Effects has a button for it. It was only
+  in the Color workspace before.
+- "New project" asks for the resolution (720p to 4K, vertical, square or your own) and the frame rate (23.976 to 60).
 - Hold the middle mouse button on the timeline and drag to move through it, with any tool, also over clips and the ruler.
 
 ## 0.5.0 — 2026-12-27

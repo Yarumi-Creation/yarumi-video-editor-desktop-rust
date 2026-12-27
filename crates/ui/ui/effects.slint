@@ -42,6 +42,10 @@ export struct AppliedPlugin {
 export global EffectsUi {
     in property <[EffectItem]> items;
     callback apply(int);
+    // Green screen of the selected video clips.
+    in property <bool> keyed;
+    in property <bool> can-key;
+    callback toggle-key();
     // Filter plugins: installed ones, those on the selected clip, and a note (folder, refused manifests).
     in property <[PluginRow]> plugins;
     in property <[AppliedPlugin]> applied;
@@ -84,6 +88,24 @@ export component EffectsBrowser inherits Panel {
                         KeyButton { glyph: prm.has-key ? "◆" : "◇"; on: prm.animated; tip: prm.has-key ? "Remove the keyframe at the playhead" : "Add a keyframe at the playhead"; clicked => { EffectsUi.key-plugin-param(ei, pi, "key"); } }
                         KeyButton { glyph: "▶"; enabled: prm.has-next; tip: "Go to next keyframe"; clicked => { EffectsUi.key-plugin-param(ei, pi, "next"); } }
                         Text { text: prm.range; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+                    }
+                }
+                Text { text: "GREEN SCREEN"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text { text: (EffectsUi.keyed ? "● " : "") + "Green screen (chroma key)"; color: EffectsUi.keyed ? Theme.accent : Theme.text; font-size: Theme.fs; }
+                        Text { text: "Makes green see-through; blue, other colours and the edge are in the Inspector"; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        TextButton {
+                            text: EffectsUi.keyed ? "Remove" : "Add";
+                            enabled: EffectsUi.can-key;
+                            tip: EffectsUi.can-key ? "On the selected video clips" : "Select a video clip first";
+                            clicked => { EffectsUi.toggle-key(); }
+                        }
                     }
                 }
                 Text { text: "EFFECTS — shaders and FFmpeg filters; edit shader code in the VFX Studio"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }

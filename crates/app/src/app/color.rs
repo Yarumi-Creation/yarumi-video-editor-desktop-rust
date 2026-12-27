@@ -11,7 +11,7 @@ use yarumi_ui::{ColorUi, CurvePt, MainWindow, WheelVal};
 
 impl App {
     /// Selected clips on video tracks.
-    fn lut_targets(&self) -> Vec<ClipId> {
+    pub(super) fn lut_targets(&self) -> Vec<ClipId> {
         let seq = self.seq();
         self.selection
             .iter()
@@ -427,7 +427,13 @@ impl App {
             .then_some(first)
     }
 
-    fn set_key(&mut self, hex: &str) {
+    /// Whether every selected video clip has a key.
+    pub(super) fn key_on(&self) -> bool {
+        let targets = self.lut_targets();
+        !targets.is_empty() && targets.iter().all(|id| self.clip(*id).is_some_and(|c| c.key.is_some()))
+    }
+
+    pub(super) fn set_key(&mut self, hex: &str) {
         let clips = self.lut_targets();
         if clips.is_empty() {
             return;

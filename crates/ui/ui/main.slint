@@ -1,7 +1,7 @@
 import { Theme, Hint } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, TextButton, PanelHeader, Panel, NotImplemented, Chip, KeyActivation, ChoiceField } from "widgets.slint";
-import { Timeline, TrackRow, ClipView, KeyMark, Tick, Tools } from "timeline.slint";
+import { Timeline, TrackRow, ClipView, KeyMark, Tick, Tools, MenuRow } from "timeline.slint";
 import { ExportWorkspace, ExportUi, OptionRow } from "export.slint";
 import { ParamsPanel, ParamsUi, ParamRow, GraphKey, GraphLever } from "params.slint";
 import { MixerWorkspace, MixerUi, MixRow } from "mixer.slint";
@@ -9,6 +9,7 @@ import { EffectsBrowser, EffectsUi, EffectItem, PluginRow, PluginParamRow, Appli
 import { CueList, SubtitlesUi, CueRow } from "subtitles.slint";
 import { MediaWorkspace, MediaUi, MediaRow } from "media.slint";
 import { WebUi, WebRow } from "web.slint";
+import { NewUi, NewProject } from "new.slint";
 import { CodeToken } from "widgets.slint";
 import { ShaderUi } from "shader.slint";
 import { TemplateUi, ControlRow, SettingRow } from "template.slint";
@@ -21,7 +22,7 @@ import { TrackUi, TrackBar, TrackOverlay } from "track.slint";
 import { SpaceUi, SpaceItem, SpaceOverlay } from "space.slint";
 import { PuppetUi, PuppetOverlay } from "puppet.slint";
 
-export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, WebUi, WebRow, ManimUi, SceneSetting, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar, SpaceUi, SpaceItem, PuppetUi }
+export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, WebUi, WebRow, NewUi, MenuRow, ManimUi, SceneSetting, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar, SpaceUi, SpaceItem, PuppetUi }
 
 // Color workspace scopes, computed in Rust (crates/app/src/scopes.rs) from the preview frame.
 export struct WheelVal {
@@ -294,57 +295,68 @@ component WheelsPanel inherits Panel {
     }
 }
 
+// The key of the selected clips, in the Color workspace and the Inspector; narrow rows, for the Inspector.
+component KeyControls inherits VerticalLayout {
+    callback done;
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Chip { text: "Off"; on: !ColorUi.key-on && !ColorUi.key-mixed; clicked => { ColorUi.set-key(""); root.done(); } }
+        Chip { text: "Green screen"; on: ColorUi.key-on && ColorUi.key-hex == "#00B140"; clicked => { ColorUi.set-key("#00B140"); root.done(); } }
+        Chip { text: "Blue screen"; on: ColorUi.key-on && ColorUi.key-hex == "#0047BB"; clicked => { ColorUi.set-key("#0047BB"); root.done(); } }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text { text: "Colour"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; width: 56px; }
+        Rectangle { width: 20px; height: 20px; y: 2px; border-radius: 3px; border-width: 1px; border-color: Theme.border; background: ColorUi.key-on ? ColorUi.key-color : transparent; }
+        Field { width: 72px; value: ColorUi.key-mixed ? "mixed" : ColorUi.key-hex; label: "Key colour as #RRGGBB"; accepted(t) => { ColorUi.set-key(t); } done => { root.done(); } }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text { text: "Brightness"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; width: 56px; }
+        Chip { text: "Dark"; on: ColorUi.key-hex == "dark"; clicked => { ColorUi.set-key("dark"); root.done(); } }
+        Chip { text: "Bright"; on: ColorUi.key-hex == "bright"; clicked => { ColorUi.set-key("bright"); root.done(); } }
+    }
+    if ColorUi.key-on: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text { text: "Tolerance"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; width: 56px; }
+        Field { width: 44px; value: ColorUi.key-tolerance.to-fixed(0); label: "Key tolerance in percent"; accepted(t) => { ColorUi.set-key-param(0, t.to-float()); } done => { root.done(); } }
+        Text { text: "%"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+        Text { text: "Softness"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; width: 56px; }
+        Field { width: 44px; value: ColorUi.key-softness.to-fixed(0); label: "Key edge softness in percent"; accepted(t) => { ColorUi.set-key-param(1, t.to-float()); } done => { root.done(); } }
+    }
+    if ColorUi.key-on: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text { text: "Spill"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; width: 56px; }
+        Field { width: 44px; value: ColorUi.key-spill.to-fixed(0); label: "Spill suppression in percent"; accepted(t) => { ColorUi.set-key-param(2, t.to-float()); } done => { root.done(); } }
+        Text { text: "%"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+        Chip { text: "Show matte"; on: ColorUi.key-matte; clicked => { ColorUi.set-key-param(5, ColorUi.key-matte ? 0 : 1); root.done(); } }
+    }
+    if ColorUi.key-on: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text { text: "Grow edge"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; width: 56px; }
+        Field { width: 44px; value: ColorUi.key-grow.to-fixed(1); label: "Grow what remains, below zero shrink it, in pixels at 1080 lines"; accepted(t) => { ColorUi.set-key-param(3, t.to-float()); } done => { root.done(); } }
+        Text { text: "px"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+        Text { text: "Soften"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; width: 56px; }
+        Field { width: 44px; value: ColorUi.key-feather.to-fixed(1); label: "Soften the edge, in pixels at 1080 lines"; accepted(t) => { ColorUi.set-key-param(4, t.to-float()); } done => { root.done(); } }
+    }
+    if ColorUi.key-on && ColorUi.key-matte: Text { text: "White stays, black goes. Exports show the matte too until this is off."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+}
+
 component KeyPanel inherits Panel {
     callback done;
     VerticalLayout {
-        PanelHeader { title: "KEY (applied first; media clips)"; }
+        PanelHeader { title: "GREEN SCREEN / KEY (applied first; media clips)"; }
         VerticalLayout {
             padding: 8px;
-            spacing: 6px;
             if !ColorUi.lut-target: Text { text: "Select a video clip to key it."; color: Theme.text-faint; font-size: Theme.fs; }
-            if ColorUi.lut-target: HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                Chip { text: "Off"; on: !ColorUi.key-on && !ColorUi.key-mixed; clicked => { ColorUi.set-key(""); } }
-                Chip { text: "Green screen"; on: ColorUi.key-on && ColorUi.key-hex == "#00B140"; clicked => { ColorUi.set-key("#00B140"); } }
-                Chip { text: "Blue screen"; on: ColorUi.key-on && ColorUi.key-hex == "#0047BB"; clicked => { ColorUi.set-key("#0047BB"); } }
-                Chip { text: "Dark"; on: ColorUi.key-hex == "dark"; clicked => { ColorUi.set-key("dark"); } }
-                Chip { text: "Bright"; on: ColorUi.key-hex == "bright"; clicked => { ColorUi.set-key("bright"); } }
-            }
-            if ColorUi.lut-target: HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                Text { text: "Colour"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
-                Rectangle { width: 20px; height: 20px; y: 2px; border-radius: 3px; border-width: 1px; border-color: Theme.border; background: ColorUi.key-on ? ColorUi.key-color : transparent; }
-                Field {
-                    width: 80px;
-                    value: ColorUi.key-mixed ? "mixed" : ColorUi.key-hex;
-                    label: "Key colour as #RRGGBB";
-                    accepted(t) => { ColorUi.set-key(t); }
-                    done => { root.done(); }
-                }
-            }
-            if ColorUi.lut-target && ColorUi.key-on: HorizontalLayout {
-                spacing: 6px;
-                Text { text: "Tolerance"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
-                Field { width: 44px; value: ColorUi.key-tolerance.to-fixed(0); label: "Key tolerance in percent"; accepted(t) => { ColorUi.set-key-param(0, t.to-float()); } done => { root.done(); } }
-                Text { text: "Softness"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
-                Field { width: 44px; value: ColorUi.key-softness.to-fixed(0); label: "Key edge softness in percent"; accepted(t) => { ColorUi.set-key-param(1, t.to-float()); } done => { root.done(); } }
-                Text { text: "Spill"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
-                Field { width: 44px; value: ColorUi.key-spill.to-fixed(0); label: "Spill suppression in percent"; accepted(t) => { ColorUi.set-key-param(2, t.to-float()); } done => { root.done(); } }
-                Text { text: "%"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
-            }
-            if ColorUi.lut-target && ColorUi.key-on: HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                Text { text: "Grow edge"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
-                Field { width: 44px; value: ColorUi.key-grow.to-fixed(1); label: "Grow what remains, below zero shrink it, in pixels at 1080 lines"; accepted(t) => { ColorUi.set-key-param(3, t.to-float()); } done => { root.done(); } }
-                Text { text: "Soften"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
-                Field { width: 44px; value: ColorUi.key-feather.to-fixed(1); label: "Soften the edge, in pixels at 1080 lines"; accepted(t) => { ColorUi.set-key-param(4, t.to-float()); } done => { root.done(); } }
-                Text { text: "px"; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
-                Chip { text: "Show matte"; on: ColorUi.key-matte; clicked => { ColorUi.set-key-param(5, ColorUi.key-matte ? 0 : 1); } }
-            }
-            if ColorUi.lut-target && ColorUi.key-on && ColorUi.key-matte: Text { text: "White stays, black goes. Exports show the matte too until this is off."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+            if ColorUi.lut-target: KeyControls { done => { root.done(); } }
         }
     }
 }
@@ -921,6 +933,8 @@ component Monitor inherits Panel {
 
 component Inspector inherits Panel {
     in property <[InfoRow]> rows;
+    // Off where the key has a panel of its own.
+    in property <bool> show-key: true;
     in property <bool> has-selection;
     callback toggle-enabled;
     callback toggle-reversed;
@@ -976,6 +990,8 @@ component Inspector inherits Panel {
                 TextButton { text: "Paste attributes"; tip: "Give the selected clips the look and sound of the copied clip, not its timing (Ctrl+Alt+V)"; clicked => { ParamsUi.paste-attributes(); root.params-done(); } }
             }
             if ManimUi.has-clip: ClipScene { done => { root.params-done(); } }
+            if root.show-key && ColorUi.lut-target: Text { text: "GREEN SCREEN"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+            if root.show-key && ColorUi.lut-target: KeyControls { done => { root.params-done(); } }
             ParamsPanel { done => { root.params-done(); } }
             }
         }
@@ -1322,6 +1338,9 @@ export component MainWindow inherits Window {
     callback clip-pressed(int, length, bool, bool);
     callback clip-dragged(int, string, length, length);
     callback lane-pressed(length, length, bool);
+    in property <[MenuRow]> menu-rows;
+    callback open-menu(length, length);
+    callback menu-picked(int);
     callback lane-dragged(length, length);
     callback box-select(length, length, length, length, bool);
     callback wheel(length, length, bool, bool, length) -> bool;
@@ -1380,7 +1399,7 @@ export component MainWindow inherits Window {
             Rectangle {
                 if root.workspace == 0: Home {
                     system: root.system-info;
-                    new-project => { root.command("new"); root.workspace = 2; }
+                    new-project => { root.command("new"); }
                     open-project => { root.command("open"); }
                     recent: root.recent;
                     open-recent(i) => { root.open-recent(i); }
@@ -1525,6 +1544,9 @@ export component MainWindow inherits Window {
                             timecode: root.timecode;
                             snapping: root.snapping;
                             tool <=> root.tool;
+                            menu-rows: root.menu-rows;
+                            open-menu(x, y) => { root.open-menu(x, y); }
+                            menu-picked(i) => { root.menu-picked(i); keys.focus(); }
                             can-drop(d, x, y) => { return root.can-drop(d, x, y); }
                             dropped(d, x, y) => { root.dropped(d, x, y); keys.focus(); }
                             scrub(x) => { root.scrub(x); keys.focus(); }
@@ -1604,6 +1626,7 @@ export component MainWindow inherits Window {
                         MaskPanel { vertical-stretch: 0; done => { keys.focus(); } }
                         Inspector {
                             vertical-stretch: 1;
+                            show-key: false;
                             rows: root.inspector;
                             has-selection: root.has-selection;
                             toggle-enabled => { root.command("toggle-enabled"); keys.focus(); }
@@ -1723,4 +1746,6 @@ export component MainWindow inherits Window {
             }
         }
     }
+
+    if NewUi.open: NewProject { done => { keys.focus(); } }
 }

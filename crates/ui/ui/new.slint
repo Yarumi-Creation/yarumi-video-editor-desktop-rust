@@ -1,0 +1,97 @@
+import { Theme } from "theme.slint";
+import { TextButton, Chip, Field } from "widgets.slint";
+
+// The "New project" dialog; the project is made in Rust (crates/app/src/app/sequences.rs).
+export global NewUi {
+    in-out property <bool> open;
+    // As typed or picked, e.g. "1920×1080" and "29.97".
+    in-out property <string> size: "1920×1080";
+    in-out property <string> rate: "30";
+    in-out property <string> error;
+    // Closes the dialog when it worked, else sets `error`.
+    callback create();
+}
+
+component Label inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.fs;
+    vertical-alignment: center;
+}
+
+export component NewProject inherits Rectangle {
+    // The dialog closed.
+    callback done;
+    background: #000000a0;
+    function finish() {
+        NewUi.create();
+        if !NewUi.open { root.done(); }
+    }
+    function cancel() {
+        NewUi.open = false;
+        root.done();
+    }
+    // Keeps the mouse from the window behind.
+    TouchArea { scroll-event(e) => { accept } }
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancel(); return accept; }
+            if e.text == Key.Return { root.finish(); return accept; }
+            reject
+        }
+        Rectangle {
+            width: 520px;
+            height: box.preferred-height;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.accent;
+            border-radius: 4px;
+            box := VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text { text: "New project"; color: Theme.text; font-size: 16px; font-weight: 600; }
+                Label { text: "Resolution"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for s in [
+                        { text: "720p", size: "1280×720" },
+                        { text: "1080p", size: "1920×1080" },
+                        { text: "1440p", size: "2560×1440" },
+                        { text: "4K", size: "3840×2160" },
+                        { text: "Vertical", size: "1080×1920" },
+                        { text: "Square", size: "1080×1080" },
+                    ]: Chip { text: s.text; on: NewUi.size == s.size; clicked => { NewUi.size = s.size; keys.focus(); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Field {
+                        width: 110px;
+                        value: NewUi.size;
+                        label: "Resolution: type WIDTHxHEIGHT";
+                        edited(t) => { NewUi.size = t; }
+                        accepted => { root.finish(); }
+                        done => { if NewUi.open { keys.focus(); } }
+                    }
+                    Label { text: "or type your own, such as 2560x1080"; }
+                }
+                Label { text: "Frames per second"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for r in ["23.976", "24", "25", "29.97", "30", "50", "59.94", "60"]:
+                        Chip { text: r; on: NewUi.rate == r; clicked => { NewUi.rate = r; keys.focus(); } }
+                }
+                Label { text: "The resolution can be changed later, the frame rate cannot."; font-size: Theme.fs-small; }
+                if NewUi.error != "": Text { text: NewUi.error; color: Theme.danger; font-size: Theme.fs; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    TextButton { text: "Cancel"; clicked => { root.cancel(); } }
+                    TextButton { text: "Create"; primary: true; clicked => { root.finish(); } }
+                }
+            }
+        }
+    }
+}

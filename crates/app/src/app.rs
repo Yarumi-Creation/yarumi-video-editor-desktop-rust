@@ -28,6 +28,7 @@ mod layout;
 mod manim_studio;
 mod mask_tool;
 mod media;
+mod menu;
 mod mixer;
 mod motion;
 mod multicam;
@@ -165,6 +166,8 @@ pub struct App {
     selection: HashSet<ClipId>,
     view: View,
     snapping: bool,
+    /// Where the timeline menu was opened, until something is picked.
+    menu: Option<menu::At>,
     visible: Vec<ClipId>,
     rows: Vec<RowGeom>,
     transport: Transport,
@@ -403,6 +406,7 @@ impl App {
             saved_rev: 0,
             parked: HashMap::new(),
             positions: HashMap::new(),
+            menu: None,
             assets_dirty: false,
             playhead: 0,
             selection: HashSet::new(),
@@ -2088,10 +2092,7 @@ impl App {
                 "x" => self.cut_selection(),
                 "v" if alt => self.paste_attributes(),
                 "v" => self.paste(),
-                "a" => {
-                    self.selection = self.seq().tracks.iter().flat_map(|t| &t.clips).map(|c| c.id).collect();
-                    self.refresh();
-                }
+                "a" => self.select_all(),
                 _ => return false, // file commands are handled by the caller (they need dialogs)
             }
             return true;
@@ -2128,10 +2129,15 @@ impl App {
         true
     }
 
-    fn add_marker(&mut self) {
+    fn select_all(&mut self) {
+        self.selection = self.seq().tracks.iter().flat_map(|t| &t.clips).map(|c| c.id).collect();
+        self.refresh();
+    }
+
+    fn add_marker(&mut self, frame: i64) {
         let n = self.seq().markers.len() + 1;
         self.exec(EditCommand::AddMarker {
-            frame: self.playhead,
+            frame,
             name: format!("Marker {n}"),
         });
         self.refresh();
@@ -2363,9 +2369,10 @@ fn save(app: &Rc<RefCell<App>>, save_as: bool) -> bool {
 fn file_command(app: &Rc<RefCell<App>>, cmd: &str) {
     match cmd {
         "new" => {
-            if confirm_discard(app) {
-                app.borrow_mut().load(Project::new("Untitled"), None);
-                app.borrow().status("New project", false);
+            if let Some(ui) = app.borrow().ui.upgrade() {
+                let g = ui.global::<yarumi_ui::NewUi>();
+                g.set_error("".into());
+                g.set_open(true);
             }
         }
         "open" => {
@@ -2457,6 +2464,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     effects::wire(ui, app);
     manim_studio::wire(ui, app);
     media::wire(ui, app);
+    menu::wire(ui, app);
     web::wire(ui, app);
     mixer::wire(ui, app);
     sequences::wire(ui, app);

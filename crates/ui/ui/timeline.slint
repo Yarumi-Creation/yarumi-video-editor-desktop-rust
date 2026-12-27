@@ -1,6 +1,6 @@
 import { Theme, Hint } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Toggle, KeyActivation } from "widgets.slint";
+import { IconButton, Toggle, KeyActivation, MenuItem } from "widgets.slint";
 
 export struct TrackRow {
     name: string,
@@ -145,7 +145,18 @@ component TrackHeader inherits Rectangle {
     }
 }
 
+export struct MenuRow {
+    text: string,
+    key: string,
+    // Only a line between groups.
+    line: bool,
+}
+
 export component Timeline inherits Rectangle {
+    in property <[MenuRow]> menu-rows;
+    // Right click at x, y within the lanes: fills `menu-rows`.
+    callback open-menu(length, length);
+    callback menu-picked(int);
     in property <[TrackRow]> tracks;
     in property <[ClipView]> clips;
     in property <[Tick]> ticks;
@@ -176,9 +187,40 @@ export component Timeline inherits Rectangle {
     callback toggle-snapping;
     callback viewport-changed(length, length);
 
-    // Middle-button drag. It disables the clips' touch areas, so the press falls through to the lanes, which keep the
-    // grab while clips scroll out of view and are removed.
+    // A middle or right press disables the clips' touch areas, so it falls through to the lanes, which keep the grab
+    // while clips scroll out of view and are removed.
+    property <bool> pass;
+    // Middle-button drag.
     property <bool> panning;
+    property <length> menu-x;
+    property <length> menu-y;
+    menu := PopupWindow {
+        property <length> tall: 2px + rows.preferred-height;
+        x: root.menu-x;
+        // Upwards when there is no room below.
+        y: root.menu-y + self.tall > root.height ? root.menu-y - self.tall : root.menu-y;
+        width: 270px;
+        height: self.tall;
+        Rectangle {
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.accent;
+            rows := VerticalLayout {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: self.preferred-height;
+                for r[i] in root.menu-rows: VerticalLayout {
+                    if r.line: Rectangle { height: 7px; Rectangle { height: 1px; background: Theme.border; } }
+                    if !r.line: MenuItem {
+                        text: r.text;
+                        key: r.key;
+                        clicked => { root.menu-picked(i); menu.close(); }
+                    }
+                }
+            }
+        }
+    }
     property <length> header-w: 128px;
     property <length> ruler-h: 26px;
     background: Theme.bg;
@@ -347,13 +389,24 @@ export component Timeline inherits Rectangle {
                         property <length> box-x;
                         property <length> box-y;
                         pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !self.pressed { root.pass = true; }
+                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && root.pass && !root.panning {
+                                root.open-menu(self.mouse-x, self.mouse-y);
+                                root.menu-x = self.absolute-position.x - root.absolute-position.x + self.mouse-x;
+                                root.menu-y = self.absolute-position.y - root.absolute-position.y + self.mouse-y;
+                                menu.show();
+                            }
                             if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed {
+                                root.pass = true;
                                 root.panning = true;
                                 self.last-x = self.mouse-x;
                                 self.last-y = self.mouse-y;
                             }
-                            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { root.panning = false; }
-                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && !root.panning {
+                            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                root.pass = false;
+                                root.panning = false;
+                            }
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && !root.pass {
                                 self.last-x = self.mouse-x;
                                 self.last-y = self.mouse-y;
                                 self.boxing = root.tool == Tools.select || root.tool == Tools.range;
@@ -437,9 +490,9 @@ export component Timeline inherits Rectangle {
                             }
                             body := TouchArea {
                                 mouse-cursor: root.tool == Tools.razor ? MouseCursor.crosshair : (root.tool == Tools.hand ? MouseCursor.grab : (self.pressed ? MouseCursor.move : MouseCursor.default));
-                                enabled: root.tool != Tools.hand && root.tool != Tools.zoom && !root.panning;
+                                enabled: root.tool != Tools.hand && root.tool != Tools.zoom && !root.pass;
                                 pointer-event(e) => {
-                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed { root.panning = true; }
+                                    if e.kind == PointerEventKind.down && e.button != PointerEventButton.left && !self.pressed { root.pass = true; }
                                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                         root.clip-pressed(i, c.x + self.mouse-x, e.modifiers.shift, e.modifiers.control);
                                     }
@@ -454,10 +507,10 @@ export component Timeline inherits Rectangle {
                             head := TouchArea {
                                 x: 0px;
                                 width: min(6px, parent.width / 3);
-                                enabled: edge-tool && root.tool != Tools.rate && !c.locked && !root.panning;
+                                enabled: edge-tool && root.tool != Tools.rate && !c.locked && !root.pass;
                                 mouse-cursor: MouseCursor.ew-resize;
                                 pointer-event(e) => {
-                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed { root.panning = true; }
+                                    if e.kind == PointerEventKind.down && e.button != PointerEventButton.left && !self.pressed { root.pass = true; }
                                     if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.mouse-x != self.pressed-x {
                                         root.clip-dragged(i, "head", self.mouse-x - self.pressed-x, 0px);
                                     }
@@ -466,10 +519,10 @@ export component Timeline inherits Rectangle {
                             tail := TouchArea {
                                 x: parent.width - self.width;
                                 width: min(6px, parent.width / 3);
-                                enabled: edge-tool && !c.locked && !root.panning;
+                                enabled: edge-tool && !c.locked && !root.pass;
                                 mouse-cursor: MouseCursor.ew-resize;
                                 pointer-event(e) => {
-                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed { root.panning = true; }
+                                    if e.kind == PointerEventKind.down && e.button != PointerEventButton.left && !self.pressed { root.pass = true; }
                                     if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.mouse-x != self.pressed-x {
                                         root.clip-dragged(i, "tail", self.mouse-x - self.pressed-x, 0px);
                                     }
