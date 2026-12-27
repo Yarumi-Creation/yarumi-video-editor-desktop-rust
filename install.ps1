@@ -24,7 +24,7 @@
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "yarumi-$([guid]::NewGuid())"
     New-Item -ItemType Directory $tmp | Out-Null
     try {
-        Write-Host "Downloading Yarumi $version (about 110 MB)..."
+        Write-Host "Downloading Yarumi $version (about 180 MB)..."
         foreach ($f in 'SHA256SUMS', $zip) {
             $url = "$repo/releases/download/v$version/$f"
             try { Invoke-WebRequest $url -OutFile (Join-Path $tmp $f) -UseBasicParsing }
