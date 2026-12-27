@@ -5,7 +5,8 @@ $savedPath = $env:PATH
 try {
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
     foreach ($t in @('yt-dlp', '--version'), @('deno', '--version'), @('ffmpeg', '-version'), @('ffprobe', '-version')) {
-        $says = & (Join-Path $Dir "$($t[0]).exe") $t[1] | Select-Object -First 1
+        # All of the output: with Select-Object -First the program may still be running afterwards.
+        $says = @(& (Join-Path $Dir "$($t[0]).exe") $t[1])[0]
         if (-not $says) { throw "$($t[0]) does not start" }
         Write-Host "$($t[0]): $says"
     }

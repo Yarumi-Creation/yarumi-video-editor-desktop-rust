@@ -64,7 +64,7 @@ jobs:
           $v = Start-Process (Join-Path $dir 'yarumi.exe') -ArgumentList '--version' -Wait -PassThru -NoNewWindow
           if ($v.ExitCode -ne 0) { throw "installed yarumi.exe --version failed ($($v.ExitCode))" }
           ./scripts/test-web-tools.ps1 -Dir $dir
-          $u = Start-Process (Join-Path $dir 'yarumi-uninstall.exe') -ArgumentList '--silent' -Wait -PassThru
+          $u = Start-Process (Join-Path $dir 'yarumi-uninstall.exe') -ArgumentList '--silent' -Wait -PassThru -NoNewWindow
           if ($u.ExitCode -ne 0) { throw "uninstall failed ($($u.ExitCode))" }
           # The real removal runs from a %TEMP% copy once the installed uninstaller has exited.
           $deadline = (Get-Date).AddSeconds(60)
