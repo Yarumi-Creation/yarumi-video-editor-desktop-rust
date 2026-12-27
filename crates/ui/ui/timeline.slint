@@ -176,6 +176,9 @@ export component Timeline inherits Rectangle {
     callback toggle-snapping;
     callback viewport-changed(length, length);
 
+    // Middle-button drag. It disables the clips' touch areas, so the press falls through to the lanes, which keep the
+    // grab while clips scroll out of view and are removed.
+    property <bool> panning;
     property <length> header-w: 128px;
     property <length> ruler-h: 26px;
     background: Theme.bg;
@@ -250,11 +253,25 @@ export component Timeline inherits Rectangle {
                         fill: #3ccf91;
                     }
                     TouchArea {
-                        mouse-cursor: col-resize;
+                        mouse-cursor: self.panning ? MouseCursor.grabbing : MouseCursor.col-resize;
+                        property <bool> panning;
+                        property <length> last-x;
                         pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed {
+                                self.panning = true;
+                                self.last-x = self.mouse-x;
+                            }
+                            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { self.panning = false; }
                             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.scrub(self.mouse-x); }
                         }
-                        moved => { if self.pressed { root.scrub(self.mouse-x); } }
+                        moved => {
+                            if self.panning {
+                                root.lane-dragged(self.mouse-x - self.last-x, 0px);
+                                self.last-x = self.mouse-x;
+                            } else if self.pressed {
+                                root.scrub(self.mouse-x);
+                            }
+                        }
                     }
                     Rectangle {
                         x: root.playhead-x - 5px;
@@ -321,7 +338,7 @@ export component Timeline inherits Rectangle {
                     background: Theme.bg;
                     // Lane backgrounds + empty-area interaction (also receives wheel events bubbling from clips).
                     lane-ta := TouchArea {
-                        mouse-cursor: root.tool == Tools.hand ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : (root.tool == Tools.zoom ? MouseCursor.crosshair : MouseCursor.default);
+                        mouse-cursor: root.panning ? MouseCursor.grabbing : root.tool == Tools.hand ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : (root.tool == Tools.zoom ? MouseCursor.crosshair : MouseCursor.default);
                         property <length> last-x;
                         property <length> last-y;
                         // Box selection with the selection tool: start corner and whether Shift adds.
@@ -330,7 +347,13 @@ export component Timeline inherits Rectangle {
                         property <length> box-x;
                         property <length> box-y;
                         pointer-event(e) => {
-                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed {
+                                root.panning = true;
+                                self.last-x = self.mouse-x;
+                                self.last-y = self.mouse-y;
+                            }
+                            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { root.panning = false; }
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && !root.panning {
                                 self.last-x = self.mouse-x;
                                 self.last-y = self.mouse-y;
                                 self.boxing = root.tool == Tools.select || root.tool == Tools.range;
@@ -347,7 +370,7 @@ export component Timeline inherits Rectangle {
                             }
                         }
                         moved => {
-                            if self.pressed && root.tool == Tools.hand {
+                            if root.panning || (self.pressed && root.tool == Tools.hand) {
                                 root.lane-dragged(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
                                 self.last-x = self.mouse-x;
                                 self.last-y = self.mouse-y;
@@ -414,8 +437,9 @@ export component Timeline inherits Rectangle {
                             }
                             body := TouchArea {
                                 mouse-cursor: root.tool == Tools.razor ? MouseCursor.crosshair : (root.tool == Tools.hand ? MouseCursor.grab : (self.pressed ? MouseCursor.move : MouseCursor.default));
-                                enabled: root.tool != Tools.hand && root.tool != Tools.zoom;
+                                enabled: root.tool != Tools.hand && root.tool != Tools.zoom && !root.panning;
                                 pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed { root.panning = true; }
                                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                         root.clip-pressed(i, c.x + self.mouse-x, e.modifiers.shift, e.modifiers.control);
                                     }
@@ -430,9 +454,10 @@ export component Timeline inherits Rectangle {
                             head := TouchArea {
                                 x: 0px;
                                 width: min(6px, parent.width / 3);
-                                enabled: edge-tool && root.tool != Tools.rate && !c.locked;
+                                enabled: edge-tool && root.tool != Tools.rate && !c.locked && !root.panning;
                                 mouse-cursor: MouseCursor.ew-resize;
                                 pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed { root.panning = true; }
                                     if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.mouse-x != self.pressed-x {
                                         root.clip-dragged(i, "head", self.mouse-x - self.pressed-x, 0px);
                                     }
@@ -441,9 +466,10 @@ export component Timeline inherits Rectangle {
                             tail := TouchArea {
                                 x: parent.width - self.width;
                                 width: min(6px, parent.width / 3);
-                                enabled: edge-tool && !c.locked;
+                                enabled: edge-tool && !c.locked && !root.panning;
                                 mouse-cursor: MouseCursor.ew-resize;
                                 pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed { root.panning = true; }
                                     if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.mouse-x != self.pressed-x {
                                         root.clip-dragged(i, "tail", self.mouse-x - self.pressed-x, 0px);
                                     }

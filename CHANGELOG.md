@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hold the middle mouse button on the timeline and drag to move through it, with any tool, also over clips and the ruler.
+
 ## 0.5.0 — 2026-12-27
 
 - "From the web…" in Media downloads videos with yt-dlp, which comes with Yarumi: paste a link, choose a quality up to
