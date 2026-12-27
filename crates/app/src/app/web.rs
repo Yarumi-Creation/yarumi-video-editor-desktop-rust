@@ -276,7 +276,7 @@ impl App {
     }
 
     fn web_update(&mut self) {
-        self.web_start(3, "Asking for the latest yt-dlp…", |job| {
+        self.web_start(3, "Getting the latest yt-dlp…", |job| {
             let (text, failed) = match web::update(job, &super::update::curl()) {
                 Ok(Some(v)) => (format!("yt-dlp {v} is ready"), false),
                 Ok(None) => ("yt-dlp is up to date".into(), false),
