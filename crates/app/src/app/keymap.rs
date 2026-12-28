@@ -8,7 +8,7 @@ use std::rc::Rc;
 use yarumi_ui::{MainWindow, ShortcutRow};
 
 /// (id, label, default key). Keys are one lowercase character, optionally prefixed with `shift+`.
-pub(super) const ACTIONS: [(&str, &str, &str); 31] = [
+pub(super) const ACTIONS: [(&str, &str, &str); 38] = [
     ("tool.select", "Selection tool", "v"),
     ("tool.track-forward", "Track select forward", "a"),
     ("tool.track-backward", "Track select backward", "shift+a"),
@@ -33,6 +33,13 @@ pub(super) const ACTIONS: [(&str, &str, &str); 31] = [
     ("marker.add", "Add marker", "m"),
     ("snap.toggle", "Snapping on / off", "s"),
     ("clip.enable", "Enable / disable clip", "shift+e"),
+    ("clip.duplicate", "Duplicate clips", "shift+d"),
+    ("clip.link", "Link / unlink clips", "shift+l"),
+    ("clip.group", "Group / ungroup clips", "shift+g"),
+    ("clip.mute", "Mute / unmute clip", "shift+s"),
+    ("clip.replace", "Replace with bin item", "shift+r"),
+    ("play.loop", "Loop playback on / off", "shift+k"),
+    ("view.match-frame", "Match frame (show the source)", "f"),
     ("bin.insert", "Insert bin item", ","),
     ("bin.overwrite", "Overwrite with bin item", "."),
     ("edit.lift", "Lift In/Out range", ";"),
@@ -170,6 +177,15 @@ impl App {
             "play.shuttle-back" => self.transport("back-shuttle"),
             "play.stop" => self.transport("stop"),
             "play.shuttle-forward" => self.transport("fwd-shuttle"),
+            "mark.in" | "mark.out" | "mark.clear" | "marker.add" if self.source.focused => {
+                self.source_mark(match id {
+                    "mark.in" => "in",
+                    "mark.out" => "out",
+                    "marker.add" => "marker",
+                    _ => "clear",
+                });
+            }
+            "view.match-frame" => self.match_frame(),
             "mark.in" => self.set_in_out(Some(Some(self.playhead)), None),
             "mark.out" => self.set_in_out(None, Some(Some(self.playhead))),
             "mark.clear" => self.set_in_out(Some(None), Some(None)),
@@ -180,6 +196,23 @@ impl App {
                 self.refresh();
             }
             "clip.enable" => self.toggle_enabled(),
+            "clip.duplicate" => self.duplicate_selection(),
+            "clip.link" => self.toggle_link(),
+            "clip.group" => self.toggle_group(),
+            "clip.mute" => self.toggle_clip_mute(),
+            "clip.replace" => self.replace_selection(),
+            "play.loop" => {
+                self.looping = !self.looping;
+                let on = "Loop on: playing repeats from In to Out, or the whole sequence";
+                self.status(if self.looping { on } else { "Loop off" }, false);
+            }
+            "bin.insert" | "bin.overwrite" if self.source.focused => {
+                self.place_source(if id == "bin.insert" {
+                    yarumi_timeline::PlaceMode::Insert
+                } else {
+                    yarumi_timeline::PlaceMode::Overwrite
+                });
+            }
             "bin.insert" | "bin.overwrite" => {
                 let i = self.ui.upgrade().map_or(-1, |ui| ui.get_selected_asset());
                 if let Ok(i) = usize::try_from(i) {

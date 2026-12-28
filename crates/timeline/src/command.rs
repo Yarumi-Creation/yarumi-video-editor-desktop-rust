@@ -1,6 +1,6 @@
 use crate::anim::{Interp, Prop};
 use crate::edit::{self, Edge, EditError};
-use crate::model::{Clip, Marker, Sequence, TextStyle, TrackKind, Transition};
+use crate::model::{Clip, LinkId, Marker, Sequence, TextStyle, TrackKind, Transition};
 use serde::{Deserialize, Serialize};
 use yarumi_core::{ClipId, TrackId};
 
@@ -14,6 +14,19 @@ pub enum PlaceMode {
 
 /// Largest boost or cut of a track EQ band, in dB.
 pub const EQ_RANGE_DB: f64 = 18.0;
+
+/// See `EditCommand::SetClipSound`. Fades are in frames.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SoundChange {
+    pub gain: Option<f64>,
+    pub muted: Option<bool>,
+    pub fade_in: Option<i64>,
+    pub fade_out: Option<i64>,
+    pub shape: Option<crate::FadeShape>,
+}
+
+/// Lowest and highest clip gain, in dB.
+pub const GAIN_RANGE_DB: (f64, f64) = (-60.0, 36.0);
 
 /// Typed, serializable edit command. Every change to a sequence goes through one of these.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -121,7 +134,7 @@ pub enum EditCommand {
         kind: crate::LightKind,
     },
     SetLabel {
-        clip: ClipId,
+        clips: Vec<ClipId>,
         label: u8,
     },
     /// Changes the frame size (even, 16–8192 per side). Clips keep their pixel offsets and are refitted.
@@ -209,6 +222,40 @@ pub enum EditCommand {
         clip: ClipId,
         track: TrackId,
         start: i64,
+    },
+    /// Several clips at once, each to a track of its kind and a frame.
+    MoveMany {
+        to: Vec<(ClipId, TrackId, i64)>,
+        mode: PlaceMode,
+    },
+    /// Links clips, so that they are edited together, or with `None` takes them and their partners apart.
+    SetLink {
+        clips: Vec<ClipId>,
+        link: Option<LinkId>,
+    },
+    /// Makes clips one group (see `Clip::group`), or with `None` dissolves the groups they are in.
+    SetGroup {
+        clips: Vec<ClipId>,
+        group: Option<LinkId>,
+    },
+    /// Sound of clips; `None` leaves a value as it is.
+    SetClipSound {
+        clips: Vec<ClipId>,
+        change: SoundChange,
+    },
+    /// Master fader (dB) and mute.
+    SetMaster {
+        volume: f64,
+        muted: bool,
+    },
+    /// A copy of a track with its clips, over a picture track or below a sound track.
+    DuplicateTrack {
+        track: TrackId,
+    },
+    /// Height of a track on the timeline, in pixels.
+    SetTrackHeight {
+        track: TrackId,
+        height: u32,
     },
     Trim {
         clip: ClipId,
@@ -464,7 +511,20 @@ impl EditCommand {
             Razor { .. } | RazorAll { .. } | RazorTracks { .. } => "Razor",
             Delete { ripple: true, .. } => "Ripple Delete",
             Delete { .. } => "Delete",
-            Move { .. } => "Move",
+            Move { .. } | MoveMany { .. } => "Move",
+            SetLink { link: None, .. } => "Unlink",
+            SetLink { .. } => "Link",
+            SetGroup { group: None, .. } => "Ungroup",
+            SetGroup { .. } => "Group",
+            SetClipSound { change, .. } => match change {
+                SoundChange { gain: Some(_), .. } => "Clip Gain",
+                SoundChange { muted: Some(true), .. } => "Mute Clip",
+                SoundChange { muted: Some(false), .. } => "Unmute Clip",
+                _ => "Fade",
+            },
+            SetMaster { .. } => "Master Volume",
+            DuplicateTrack { .. } => "Duplicate Track",
+            SetTrackHeight { .. } => "Track Height",
             Trim { ripple: true, .. } => "Ripple Trim",
             Trim { .. } => "Trim",
             Roll { .. } => "Rolling Edit",
@@ -524,7 +584,12 @@ impl EditCommand {
                 if seq.tracks[ti].locked {
                     return Err(EditError::TrackLocked(seq.tracks[ti].name.clone()));
                 }
-                seq.tracks.remove(ti);
+                let gone = seq.tracks.remove(ti);
+                if gone.targeted
+                    && let Some(t) = seq.tracks.iter_mut().find(|t| t.kind == gone.kind)
+                {
+                    t.targeted = true;
+                }
             }
             SetSequenceSize { width, height } => {
                 let ok = |v: u32| (16..=8192).contains(&v) && v.is_multiple_of(2);
@@ -580,7 +645,7 @@ impl EditCommand {
                     } else {
                         seq.tracks.push(t);
                     }
-                    edit::place(seq, id, clip.clone(), false)?;
+                    edit::place(seq, vec![(id, clip.clone())], false)?;
                 }
             }
             SetComposition { comp } => {
@@ -749,8 +814,10 @@ impl EditCommand {
                 }
                 c.layer.light = *kind;
             }
-            SetLabel { clip, label } => {
-                clip_mut(seq, *clip)?.layer.label = label % crate::LayerProps::LABELS;
+            SetLabel { clips, label } => {
+                for id in clips {
+                    clip_mut(seq, *id)?.layer.label = label % crate::LayerProps::LABELS;
+                }
             }
             SetTrackFlags {
                 track,
@@ -892,14 +959,72 @@ impl EditCommand {
                 }
                 t.send = send;
             }
-            Place { track, clip, mode } => edit::place(seq, *track, clip.clone(), *mode == PlaceMode::Insert)?,
-            PlaceMany { items, mode } => {
-                if items.is_empty() {
+            Place { track, clip, mode } => edit::place(seq, vec![(*track, clip.clone())], *mode == PlaceMode::Insert)?,
+            PlaceMany { items, mode } => edit::place(seq, items.clone(), *mode == PlaceMode::Insert)?,
+            MoveMany { to, mode } => edit::move_many(seq, to, *mode == PlaceMode::Insert)?,
+            SetLink { clips, link } => {
+                let all: Vec<ClipId> = match link {
+                    Some(_) => clips.clone(),
+                    None => clips.iter().flat_map(|id| seq.link_group(*id)).collect(),
+                };
+                set_all(seq, &all, |c| &mut c.link, *link)?;
+            }
+            SetGroup { clips, group } => {
+                let all: Vec<ClipId> = match group {
+                    Some(_) => clips.clone(),
+                    None => clips.iter().flat_map(|id| seq.together(*id)).collect(),
+                };
+                set_all(seq, &all, |c| &mut c.group, *group)?;
+            }
+            SetClipSound { clips, change } => {
+                let mut changed = false;
+                for id in clips {
+                    let c = unlocked_clip(seq, *id)?;
+                    let before = (c.gain, c.muted, c.fade_in, c.fade_out, c.fade_shape);
+                    if let Some(g) = change.gain.filter(|g| g.is_finite()) {
+                        c.gain = g.clamp(GAIN_RANGE_DB.0, GAIN_RANGE_DB.1);
+                    }
+                    c.muted = change.muted.unwrap_or(c.muted);
+                    c.fade_shape = change.shape.unwrap_or(c.fade_shape);
+                    // The fade being changed stops where the other one begins.
+                    if let Some(f) = change.fade_in {
+                        c.fade_in = f.clamp(0, (c.duration - c.fade_out).max(0));
+                    }
+                    if let Some(f) = change.fade_out {
+                        c.fade_out = f.clamp(0, (c.duration - c.fade_in).max(0));
+                    }
+                    changed |= before != (c.gain, c.muted, c.fade_in, c.fade_out, c.fade_shape);
+                }
+                if !changed {
                     return Err(EditError::NoOp);
                 }
-                for (track, clip) in items {
-                    edit::place(seq, *track, clip.clone(), *mode == PlaceMode::Insert)?;
+            }
+            SetMaster { volume, muted } => {
+                let volume = volume.clamp(-96.0, 12.0);
+                if (seq.master, seq.master_muted) == (volume, *muted) {
+                    return Err(EditError::NoOp);
                 }
+                (seq.master, seq.master_muted) = (volume, *muted);
+            }
+            DuplicateTrack { track } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let mut t = seq.tracks[ti].clone();
+                t.id = TrackId::new();
+                t.name = format!("{} copy", t.name);
+                t.targeted = false;
+                for c in &mut t.clips {
+                    c.id = ClipId::new();
+                    (c.link, c.group) = (None, None);
+                }
+                seq.tracks.insert(ti + 1, t);
+            }
+            SetTrackHeight { track, height } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let height = (*height).clamp(24, 240);
+                if seq.tracks[ti].height == height {
+                    return Err(EditError::NoOp);
+                }
+                seq.tracks[ti].height = height;
             }
             Razor { clip, at } => edit::razor(seq, *clip, *at)?,
             RazorAll { at } => edit::razor_tracks(seq, *at, None)?,
@@ -1339,6 +1464,13 @@ impl Editor {
         Ok(())
     }
 
+    /// What the sequence would be after `cmd`, which is not carried out.
+    pub fn preview(&self, cmd: &EditCommand) -> Result<Sequence, EditError> {
+        let mut work = self.sequence.clone();
+        cmd.apply(&mut work)?;
+        Ok(work)
+    }
+
     pub fn undo_label(&self) -> Option<&'static str> {
         self.undo.last().map(|e| e.label)
     }
@@ -1367,6 +1499,30 @@ impl Editor {
         self.revision += 1;
         Some(e.label)
     }
+}
+
+fn unlocked_clip(seq: &mut Sequence, id: ClipId) -> Result<&mut Clip, EditError> {
+    let (t, c) = seq.find_clip(id).ok_or(EditError::ClipNotFound)?;
+    let t = &mut seq.tracks[t];
+    if t.locked {
+        return Err(EditError::TrackLocked(t.name.clone()));
+    }
+    Ok(&mut t.clips[c])
+}
+
+fn set_all(
+    seq: &mut Sequence,
+    clips: &[ClipId],
+    field: impl Fn(&mut Clip) -> &mut Option<LinkId>,
+    to: Option<LinkId>,
+) -> Result<(), EditError> {
+    let mut changed = false;
+    for id in clips {
+        let f = field(unlocked_clip(seq, *id)?);
+        changed |= *f != to;
+        *f = to;
+    }
+    if changed { Ok(()) } else { Err(EditError::NoOp) }
 }
 
 fn clip_mut(seq: &mut Sequence, id: ClipId) -> Result<&mut crate::Clip, EditError> {

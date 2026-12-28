@@ -27,11 +27,28 @@ impl App {
         usize::try_from(i).ok().and_then(|i| self.seq().buses.get(i).cloned())
     }
 
-    fn set_bus(&mut self, i: i32, f: impl FnOnce(&mut Bus)) {
+    fn set_bus(&mut self, i: i32, done: bool, f: impl FnOnce(&mut Bus)) {
         let Some(mut bus) = self.bus_at(i) else { return };
         f(&mut bus);
-        self.exec(EditCommand::SetBus { bus });
-        self.refresh();
+        self.live_or_exec(EditCommand::SetBus { bus }, done);
+    }
+
+    fn live_or_exec(&mut self, cmd: EditCommand, done: bool) {
+        if done {
+            self.exec(cmd);
+            self.refresh();
+        } else {
+            self.live(cmd);
+        }
+    }
+
+    fn set_master(&mut self, volume: Option<f64>, muted: Option<bool>, done: bool) {
+        let seq = self.seq();
+        let cmd = EditCommand::SetMaster {
+            volume: volume.unwrap_or(seq.master),
+            muted: muted.unwrap_or(seq.master_muted),
+        };
+        self.live_or_exec(cmd, done);
     }
 
     /// Sends track row `i` to the next destination: master, then each bus in order, then master again.
@@ -157,6 +174,8 @@ impl App {
             g.set_buses(ModelRc::from(Rc::new(VecModel::from(buses))));
         }
         g.set_limiter(self.seq().limiter);
+        g.set_master(self.seq().master.max(-60.0) as f32);
+        g.set_master_muted(self.seq().master_muted);
         g.set_device(match self.audio.device() {
             Ok(d) => d.name.as_str().into(),
             Err(e) => format!("no output device: {e}").into(),
@@ -195,17 +214,15 @@ impl App {
         }
     }
 
-    fn mix(&mut self, i: i32, volume: Option<f64>, pan: Option<f64>) {
+    /// `done`: the control was let go; before that the change is only heard.
+    fn mix(&mut self, i: i32, volume: Option<f64>, pan: Option<f64>, done: bool) {
         let Some(track) = usize::try_from(i)
             .ok()
             .and_then(|i| self.audio_tracks().get(i).copied())
         else {
             return;
         };
-        // The bottom of the fader is silence.
-        let volume = volume.map(|v| if v <= -60.0 { -96.0 } else { v });
-        self.exec(EditCommand::SetTrackMix { track, volume, pan });
-        self.refresh();
+        self.live_or_exec(EditCommand::SetTrackMix { track, volume, pan }, done);
     }
 
     fn mix_toggle(&mut self, i: i32, what: &str) {
@@ -260,6 +277,12 @@ fn sync_rows(current: &ModelRc<MixRow>, rows: Vec<MixRow>) -> Option<Vec<MixRow>
     None
 }
 
+/// Decibels of a fader's position; its bottom is silence.
+fn fader(v: f32) -> f64 {
+    let v = (v as f64 * 10.0).round() / 10.0;
+    if v <= -60.0 { -96.0 } else { v }
+}
+
 /// Applies compressor field `field` (index into `MixRow.comp`) to `c`, rounded to 0.1.
 fn set_comp_field(c: &mut Compressor, field: i32, v: f32) {
     let v = (v as f64 * 10.0).round() / 10.0;
@@ -275,9 +298,33 @@ fn set_comp_field(c: &mut Compressor, field: i32, v: f32) {
 pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     let g = ui.global::<MixerUi>();
     let a = app.clone();
-    g.on_set_volume(move |i, v| a.borrow_mut().mix(i, Some((v as f64 * 10.0).round() / 10.0), None));
+    g.on_set_volume(move |i, v, done| a.borrow_mut().mix(i, Some(fader(v)), None, done));
     let a = app.clone();
-    g.on_set_pan(move |i, v| a.borrow_mut().mix(i, None, Some((v as f64 * 100.0).round() / 100.0)));
+    g.on_set_pan(move |i, v, done| {
+        a.borrow_mut()
+            .mix(i, None, Some((v as f64 * 100.0).round() / 100.0), done)
+    });
+    let a = app.clone();
+    ui.on_track_volume(move |row, v, done| {
+        let mut a = a.borrow_mut();
+        let Some(track) = a.rows.get(row as usize).map(|r| a.seq().tracks[r.track].id) else {
+            return;
+        };
+        let cmd = EditCommand::SetTrackMix {
+            track,
+            volume: Some(fader(v)),
+            pan: None,
+        };
+        a.live_or_exec(cmd, done);
+    });
+    let a = app.clone();
+    g.on_set_master(move |v, done| a.borrow_mut().set_master(Some(fader(v)), None, done));
+    let a = app.clone();
+    g.on_mute_master(move || {
+        let mut a = a.borrow_mut();
+        let muted = !a.seq().master_muted;
+        a.set_master(None, Some(muted), true);
+    });
     let a = app.clone();
     g.on_set_eq(move |i, band, db| {
         let mut a = a.borrow_mut();
@@ -334,20 +381,16 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
         }
     });
     let a = app.clone();
-    g.on_set_bus_volume(move |i, v| {
-        let v = (v as f64 * 10.0).round() / 10.0;
-        a.borrow_mut()
-            .set_bus(i, |b| b.volume = if v <= -60.0 { -96.0 } else { v });
-    });
+    g.on_set_bus_volume(move |i, v, done| a.borrow_mut().set_bus(i, done, |b| b.volume = fader(v)));
     let a = app.clone();
-    g.on_toggle_bus_mute(move |i| a.borrow_mut().set_bus(i, |b| b.muted = !b.muted));
+    g.on_toggle_bus_mute(move |i| a.borrow_mut().set_bus(i, true, |b| b.muted = !b.muted));
     let a = app.clone();
     g.on_set_bus_comp(move |i, field, v| {
         let mut a = a.borrow_mut();
         if !v.is_finite() {
             return a.status("Type a number", true);
         }
-        a.set_bus(i, |b| set_comp_field(&mut b.comp, field, v));
+        a.set_bus(i, true, |b| set_comp_field(&mut b.comp, field, v));
     });
     let a = app.clone();
     g.on_cycle_route(move |i| a.borrow_mut().cycle_route(i));

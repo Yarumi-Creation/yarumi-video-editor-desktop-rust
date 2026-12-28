@@ -26,15 +26,15 @@ mod tracker;
 
 pub use anim::{ClipParams, Interp, Key, Param, Prop};
 pub use ass::{AssLine, parse_ass, parse_ass_styled, write_ass};
-pub use command::{EQ_RANGE_DB, EditCommand, Editor, PlaceMode};
+pub use command::{EQ_RANGE_DB, EditCommand, Editor, GAIN_RANGE_DB, PlaceMode, SoundChange};
 pub use control::{Control, Field, Setting};
 pub use edit::{Edge, EditError};
 pub use layer::{Composition, LayerProps, Matte, MatteMode, Placement};
 pub use model::eval as eval_curve;
 pub use model::{
-    AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, KeyBy, LinkId, Marker, Mask, MaskOp,
-    MaskShape, MaskStack, OtherMask, Outline, PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign, TextStyle,
-    Track, TrackKind, Transition, Wheel, WipeShape, dip_strength, shape_at,
+    AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, FadeShape, KeyBy, LinkId, Marker, Mask,
+    MaskOp, MaskShape, MaskStack, OtherMask, Outline, PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign,
+    TextStyle, Track, TrackKind, Transition, Wheel, WipeShape, dip_strength, shape_at,
 };
 pub use nodes::{Node, NodeGraph, NodeKind};
 pub use particles::{Colours, Emitter, Look, ParticleParams, Particles};

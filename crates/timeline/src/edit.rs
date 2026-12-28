@@ -105,6 +105,7 @@ pub(crate) fn clear_range(track: &mut Track, s: i64, e: i64) {
         if keeps_left {
             let mut left = c.clone();
             left.duration = s - c.start;
+            left.fade_out = 0;
             out.push(left);
         }
         if c.end() > e {
@@ -115,6 +116,7 @@ pub(crate) fn clear_range(track: &mut Track, s: i64, e: i64) {
             }
             let cut = e - c.start;
             right.dissolve_in = 0; // its head now meets a different clip
+            right.fade_in = 0;
             right.start = e;
             right.source_in += cut;
             right.duration -= cut;
@@ -134,30 +136,75 @@ fn split(track: &mut Track, ci: usize, at: i64, link: Option<LinkId>) -> Option<
     right.id = ClipId::new();
     right.link = link;
     right.dissolve_in = 0;
+    right.fade_in = 0;
     right.start = at;
     right.source_in += at - c.start;
     right.duration = c.end() - at;
     c.duration = at - c.start;
+    c.fade_out = 0;
     let id = right.id;
     track.clips.insert(ci + 1, right);
     Some(id)
 }
 
-pub(crate) fn place(seq: &mut Sequence, track: TrackId, clip: Clip, insert: bool) -> Result<(), EditError> {
-    let ti = seq.track_index(track).ok_or(EditError::TrackNotFound)?;
-    unlocked(seq, ti)?;
-    validate_clip(&clip)?;
-    let t = &mut seq.tracks[ti];
-    if insert {
-        if let Some(ci) = t.clips.iter().position(|c| c.contains(clip.start)) {
-            split(t, ci, clip.start, None);
-        }
-        shift_from(t, clip.start, clip.duration);
-    } else {
-        clear_range(t, clip.start, clip.end());
+/// Places clips, which must not overlap each other. An insert opens one gap on every track that takes a clip, as long
+/// as all of them together, so they stay in step.
+pub(crate) fn place(seq: &mut Sequence, items: Vec<(TrackId, Clip)>, insert: bool) -> Result<(), EditError> {
+    let (Some(at), Some(end)) = (
+        items.iter().map(|(_, c)| c.start).min(),
+        items.iter().map(|(_, c)| c.end()).max(),
+    ) else {
+        return Err(EditError::NoOp);
+    };
+    let mut onto = Vec::with_capacity(items.len());
+    for (track, clip) in items {
+        let ti = seq.track_index(track).ok_or(EditError::TrackNotFound)?;
+        unlocked(seq, ti)?;
+        validate_clip(&clip)?;
+        onto.push((ti, clip));
     }
-    insert_sorted(t, clip);
+    if insert {
+        let tracks: HashSet<usize> = onto.iter().map(|(ti, _)| *ti).collect();
+        let mut links: HashMap<LinkId, LinkId> = HashMap::new();
+        for ti in tracks {
+            let t = &mut seq.tracks[ti];
+            if let Some(ci) = t.clips.iter().position(|c| c.contains(at)) {
+                let link = t.clips[ci].link.map(|l| *links.entry(l).or_default());
+                split(t, ci, at, link);
+            }
+            shift_from(t, at, end - at);
+        }
+    }
+    for (ti, clip) in onto {
+        let t = &mut seq.tracks[ti];
+        clear_range(t, clip.start, clip.end());
+        insert_sorted(t, clip);
+    }
     Ok(())
+}
+
+/// Moves clips, each to its own track and frame, leaving gaps where they were. All of them or none.
+pub(crate) fn move_many(seq: &mut Sequence, to: &[(ClipId, TrackId, i64)], insert: bool) -> Result<(), EditError> {
+    let mut changed = false;
+    for (id, track, start) in to {
+        let (ti, ci) = locate(seq, *id)?;
+        let dest = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+        if seq.tracks[ti].kind != seq.tracks[dest].kind {
+            return Err(EditError::KindMismatch);
+        }
+        unlocked(seq, ti)?;
+        changed |= dest != ti || seq.tracks[ti].clips[ci].start != *start;
+    }
+    if !changed {
+        return Err(EditError::NoOp);
+    }
+    let mut items = Vec::with_capacity(to.len());
+    for (id, track, start) in to {
+        let (ti, ci) = locate(seq, *id)?;
+        let clip = seq.tracks[ti].clips.remove(ci);
+        items.push((*track, Clip { start: *start, ..clip }));
+    }
+    place(seq, items, insert)
 }
 
 /// Splits the clip (and its linked partners) at `at`. Right halves stay linked to each other.

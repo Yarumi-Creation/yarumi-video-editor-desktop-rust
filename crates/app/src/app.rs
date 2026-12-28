@@ -12,10 +12,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use yarumi_core::{AssetId, ClipId, format_timecode};
 use yarumi_project::{Asset, AssetSource, EXTENSION, Project};
-use yarumi_timeline::{Clip, Edge, EditCommand, EditError, Editor, PlaceMode, Prop, Sequence, TrackKind, snap};
+use yarumi_timeline::{Clip, EditCommand, EditError, Editor, PlaceMode, Sequence, TrackKind, snap};
 use yarumi_ui::{AssetRow, Choice, ClipView, ColorUi, InfoRow, KeyMark, MainWindow, Tick, TrackRow};
 
 mod clipboard;
+mod clips;
 mod color;
 mod drag;
 mod effects;
@@ -24,6 +25,7 @@ mod formula;
 mod graph;
 mod hearing;
 mod keymap;
+mod lanes;
 mod layout;
 mod manim_studio;
 mod mask_tool;
@@ -33,14 +35,17 @@ mod mixer;
 mod motion;
 mod multicam;
 mod nodes;
+mod os_drop;
 mod params;
 mod particles;
+mod pointer;
 mod puppet;
 pub mod quality;
 mod rig;
 mod scene;
 mod sequences;
 mod shader;
+mod source;
 mod subtitles;
 mod template;
 mod time_fx;
@@ -166,6 +171,8 @@ pub struct App {
     selection: HashSet<ClipId>,
     view: View,
     snapping: bool,
+    /// Playing starts again at the In point when it gets to the Out point.
+    looping: bool,
     /// Where the timeline menu was opened, until something is picked.
     menu: Option<menu::At>,
     visible: Vec<ClipId>,
@@ -215,8 +222,21 @@ pub struct App {
     scene: scene::State,
     /// The user's own templates: name and project file.
     templates: Vec<(String, PathBuf)>,
-    /// Pen tool: the key pressed on (clip, property, sequence frame), moved or removed on release.
-    pen_grab: Option<(ClipId, Prop, i64)>,
+    drag: Option<pointer::Drag>,
+    /// The sequence as a drag or a moved control would leave it; the timeline, picture and sound follow it.
+    shown: Option<Sequence>,
+    /// Things from the bin or the system held over the lanes.
+    hovering: Option<drag::Hover>,
+    /// The clips in `shown` that are being placed or moved.
+    ghosts: HashSet<ClipId>,
+    snapped: Option<i64>,
+    /// Where the text about a drag stands.
+    hint_at: (f64, f64),
+    /// When a drag last scrolled the lanes.
+    scrolled: std::time::Instant,
+    lanes: lanes::Lanes,
+    source: source::State,
+    files: os_drop::State,
     /// Curve editor drag in progress: the live points of the edited curve and the grabbed index.
     curve_drag: Option<(Vec<[f32; 2]>, usize)>,
     /// Workspace shown at the last tick; a change refreshes the time-dependent views (scopes, cue list).
@@ -412,6 +432,7 @@ impl App {
             selection: HashSet::new(),
             view: View::default(),
             snapping: true,
+            looping: false,
             visible: Vec::new(),
             rows: Vec::new(),
             transport: Transport::default(),
@@ -451,7 +472,16 @@ impl App {
             track: track::State::new(),
             scene: scene::State::default(),
             templates: template::load(),
-            pen_grab: None,
+            drag: None,
+            shown: None,
+            hovering: None,
+            ghosts: HashSet::new(),
+            snapped: None,
+            hint_at: (0.0, 0.0),
+            scrolled: std::time::Instant::now(),
+            lanes: lanes::Lanes::start(),
+            source: source::State::new(),
+            files: os_drop::State::default(),
             curve_drag: None,
             shown_workspace: -1,
             autosave: crate::autosave::Autosave::start(),
@@ -483,6 +513,7 @@ impl App {
 
     fn exec(&mut self, cmd: EditCommand) -> bool {
         let label = cmd.label();
+        let live = self.shown.take().is_some();
         match self.editor.execute(cmd) {
             Ok(()) => {
                 self.status(label, false);
@@ -492,9 +523,13 @@ impl App {
                 self.sequence_changed();
                 true
             }
-            Err(EditError::NoOp) => false,
             Err(e) => {
-                self.status(format!("{label}: {e}"), true);
+                if e != EditError::NoOp {
+                    self.status(format!("{label}: {e}"), true);
+                }
+                if live {
+                    self.update_audio_plan();
+                }
                 false
             }
         }
@@ -505,8 +540,17 @@ impl App {
     fn refresh(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         self.sync_shader();
-        let seq = self.editor.sequence();
+        self.refresh_timeline(&ui);
+        self.refresh_rest(&ui);
+    }
+
+    /// Tracks, clips and ruler: of the sequence, or of what a drag would make of it.
+    fn refresh_timeline(&mut self, ui: &MainWindow) {
+        let shown = self.shown.take();
+        let seq = shown.as_ref().unwrap_or(self.editor.sequence());
         let rate = seq.rate;
+        let scale = ui.window().scale_factor() as f64;
+        let ghost = &self.ghosts;
 
         // Track rows: video top-down (highest first), then audio.
         let mut order: Vec<usize> = (0..seq.tracks.len())
@@ -541,6 +585,7 @@ impl App {
                 muted: t.muted,
                 solo: t.solo,
                 targeted: t.targeted,
+                volume: t.volume.max(-60.0) as f32,
                 y: y as f32,
                 h: h as f32,
             });
@@ -551,6 +596,7 @@ impl App {
         // Visible clips only (virtualized).
         let (from, to) = self.view.visible_frames();
         self.visible.clear();
+        self.lanes.begin();
         let mut clips = Vec::new();
         let mut keymarks = Vec::new();
         for (ri, row) in self.rows.iter().enumerate() {
@@ -587,11 +633,17 @@ impl App {
                     Some(AssetSource::Sequence { id }) if self.project.sequence(*id).is_some() => {
                         slint::Color::from_rgb_u8(0x5B, 0x3D, 0xB8)
                     }
+                    // A file that is being dropped is not in the project yet.
+                    None if ghost.contains(&c.id) => slint::Color::from_argb_u8(0, 0, 0, 0),
                     _ => slint::Color::from_rgb_u8(229, 72, 77), // missing / offline
                 };
+                let selected = self.selection.contains(&c.id) || ghost.contains(&c.id);
+                let prop = pointer::line_prop(t.kind);
+                let line = row.h >= 32.0 && (t.kind == TrackKind::Audio || selected || !c.params.get(prop).is_still());
                 let mut keys: Vec<i64> = c
                     .params
                     .all()
+                    .filter(|p| !line || !std::ptr::eq(*p, c.params.get(prop)))
                     .flat_map(|p| p.keys.iter().map(|k| c.start + k.frame - c.source_in))
                     .filter(|f| c.contains(*f))
                     .collect();
@@ -600,7 +652,64 @@ impl App {
                 keymarks.extend(keys.into_iter().map(|f| KeyMark {
                     x: self.view.x_of(f) as f32,
                     y: (row.y + row.h - 6.0) as f32,
+                    held: false,
                 }));
+                if line {
+                    let (top, bottom) = pointer::line_band(row.h);
+                    let on_line = c.params.get(prop).keys.iter().filter_map(|k| {
+                        let f = c.start + k.frame - c.source_in;
+                        c.contains(f).then(|| KeyMark {
+                            x: self.view.x_of(f) as f32,
+                            y: (row.y + bottom - pointer::line_height(prop, k.value) * (bottom - top)) as f32,
+                            held: true,
+                        })
+                    });
+                    keymarks.extend(on_line);
+                }
+                let offline = self.offline.contains(&c.asset);
+                let px = |v: f64| (v * scale).round().max(1.0) as usize;
+                let window = lanes::Window {
+                    from: self.view.scroll + x0 / self.view.ppf,
+                    step: 1.0 / (self.view.ppf * scale),
+                    w: px(x1 - x0),
+                    h: px(row.h - 2.0),
+                };
+                let picture = if offline || x1 - x0 < 4.0 {
+                    None
+                } else if t.kind == TrackKind::Audio {
+                    self.lanes.wave(&self.project, seq, row.track, i, window)
+                } else {
+                    let read = match (
+                        self.proxies.get(&c.asset),
+                        self.project.asset(c.asset).map(|a| &a.source),
+                    ) {
+                        (Some(media::Proxy::Ready(p)), _) => Some(p.as_path()),
+                        (_, Some(AssetSource::Media { path, .. })) => Some(path.as_path()),
+                        _ => None,
+                    };
+                    read.and_then(|r| self.lanes.strip(&self.project, seq, c, window, r))
+                };
+                let label_colour = match c.layer.label {
+                    0 => slint::Color::from_argb_u8(0, 0, 0, 0),
+                    n => {
+                        let (r, g, b) = vfx::LABELS[n as usize % vfx::LABELS.len()];
+                        slint::Color::from_rgb_u8(r, g, b)
+                    }
+                };
+                let mut badges = Vec::new();
+                if c.muted {
+                    badges.push("muted".to_string());
+                }
+                if c.gain != 0.0 {
+                    badges.push(format!("{:+.1} dB", c.gain));
+                }
+                if !c.effects.is_empty() || c.key.is_some() || c.lut.is_some() || c.mask.is_some() {
+                    badges.push("fx".into());
+                }
+                if c.group.is_some() {
+                    badges.push("group".into());
+                }
+                let end_of = |f: i64| (self.view.x_of(f) - x0) as f32;
                 self.visible.push(c.id);
                 let label: slint::SharedString = match (c.speed == 1.0, c.reversed) {
                     (true, false) => c.name.as_str().into(),
@@ -635,14 +744,34 @@ impl App {
                     spoken: spoken.into(),
                     swatch,
                     video: t.kind == TrackKind::Video,
-                    selected: self.selection.contains(&c.id),
-                    enabled: c.enabled,
+                    enabled: c.enabled && !c.muted,
                     locked: t.locked,
                     fade_in: fade_in as f32,
                     fade_out: fade_out as f32,
+                    selected,
+                    ghost: ghost.contains(&c.id),
+                    offline,
+                    linked: c.link.is_some(),
+                    has_picture: picture.is_some(),
+                    picture: picture.unwrap_or_default(),
+                    label_colour,
+                    badges: badges.join(" · ").into(),
+                    line: if line {
+                        lanes::line_path(seq, c, t.kind, x0, x1, &self.view, row.h).into()
+                    } else {
+                        SharedString::default()
+                    },
+                    // The whole clip's ends, also when they are out of sight, for the ramps of the fades.
+                    head: end_of(c.start),
+                    tail: end_of(c.end()),
+                    rise: (c.fade_in as f64 * self.view.ppf) as f32,
+                    fall: (c.fade_out as f64 * self.view.ppf) as f32,
                 });
             }
         }
+        let mut drawn = self.visible.clone();
+        drawn.extend(self.source.clip_ids());
+        self.lanes.end(&drawn);
         sync(&self.m.clips, clips);
         sync(&self.m.keymarks, keymarks);
 
@@ -664,7 +793,19 @@ impl App {
         let ix = |f: Option<i64>| f.map_or(-1.0, |f| self.view.x_of(f).max(0.0) as f32);
         ui.set_in_x(ix(seq.in_point));
         ui.set_out_x(ix(seq.out_point));
+        ui.set_snap_x(self.snapped.map_or(-1.0, |f| self.view.x_of(f) as f32));
+        ui.set_playhead_x(self.view.x_of(self.playhead) as f32);
+        let b = self.drag_box().unwrap_or_default();
+        ui.set_box_x(b.0 as f32);
+        ui.set_box_y(b.1 as f32);
+        ui.set_box_w(b.2 as f32);
+        ui.set_box_h(b.3 as f32);
+        self.shown = shown;
+    }
 
+    /// Everything of the window but the timeline.
+    fn refresh_rest(&mut self, ui: &MainWindow) {
+        let seq = self.editor.sequence();
         sync(
             &self.m.assets,
             self.project
@@ -759,7 +900,7 @@ impl App {
 
         ui.set_snapping(self.snapping);
         ui.set_sequence_name(seq.name.as_str().into());
-        self.refresh_sequences(&ui);
+        self.refresh_sequences(ui);
         ui.set_sequence_aspect(seq.width as f32 / seq.height.max(1) as f32);
         ui.set_sequence_size(format!("{}×{}", seq.width, seq.height).into());
         let name = self
@@ -769,8 +910,9 @@ impl App {
             .map_or(self.project.name.clone(), |s| s.to_string_lossy().into_owned());
         ui.set_window_title(format!("{}{} — Yarumi", name, if self.dirty() { " •" } else { "" }).into());
 
-        self.refresh_inspector(&ui);
-        self.refresh_time(&ui);
+        self.refresh_inspector(ui);
+        self.refresh_source(ui);
+        self.refresh_time(ui);
     }
 
     /// Playhead-dependent state only (cheap; called every playback frame).
@@ -791,6 +933,7 @@ impl App {
         if ui.get_workspace() == subtitles::SUBTITLES_WORKSPACE {
             self.refresh_subtitles(ui);
         }
+        let seq = self.shown.as_ref().unwrap_or(self.editor.sequence());
         let layers = self.preview_layers(seq);
         let (w, h) = self.preview_size(seq);
         self.show_quality(ui);
@@ -801,7 +944,11 @@ impl App {
     /// The layers at the playhead for the preview: like export's, but reading ready proxies when enabled.
     fn preview_layers(&self, seq: &Sequence) -> Vec<yarumi_compositor::Layer> {
         let viewed = self.viewed_sequence(seq);
-        let mut layers = yarumi_compositor::plan(&self.project, viewed.as_ref().unwrap_or(seq), self.playhead);
+        self.layers_at(viewed.as_ref().unwrap_or(seq), self.playhead)
+    }
+
+    fn layers_at(&self, seq: &Sequence, frame: i64) -> Vec<yarumi_compositor::Layer> {
+        let mut layers = yarumi_compositor::plan(&self.project, seq, frame);
         if self.use_proxies {
             let proxies: HashMap<&Path, &Path> = self
                 .project
@@ -896,7 +1043,6 @@ impl App {
     }
 
     fn update_audio_plan(&self) {
-        self.audio.set_limiter(self.editor.sequence().limiter);
         if let (true, Some(sr)) = (self.audio_clock, self.audio.sample_rate()) {
             self.audio
                 .set_plan(yarumi_audio::plan(&self.project, self.editor.sequence(), sr));
@@ -957,6 +1103,7 @@ impl App {
         ui.set_has_selection(!rows.is_empty());
         sync(&self.m.inspector, rows);
         self.refresh_params(ui);
+        self.refresh_clip_sound(ui);
         self.refresh_mixer(ui);
         self.refresh_effects(ui);
         self.refresh_shader(ui);
@@ -973,6 +1120,10 @@ impl App {
     pub fn tick(&mut self) {
         self.maybe_autosave();
         self.tick_meter();
+        self.drag_tick();
+        self.hover_tick();
+        self.files_tick();
+        self.source_tick();
         if let Some(ui) = self.ui.upgrade()
             && ui.get_workspace() != self.shown_workspace
         {
@@ -994,6 +1145,18 @@ impl App {
             return;
         };
         let end = self.seq().duration();
+        if self.looping && self.transport.speed() > 0 {
+            let (from, to) = (
+                self.seq().in_point.unwrap_or(0),
+                self.seq().out_point.unwrap_or(end).min(end),
+            );
+            if frame >= to && from < to {
+                let speed = self.transport.speed();
+                self.seek(from);
+                self.transport.start(from, speed);
+                return self.sync_audio();
+            }
+        }
         let clamped = frame.clamp(0, end);
         if clamped != frame {
             self.transport.stop();
@@ -1017,7 +1180,6 @@ impl App {
             if let Some(sr) = self.audio.sample_rate() {
                 let seq = self.editor.sequence();
                 let plan = yarumi_audio::plan(&self.project, seq, sr);
-                self.audio.set_limiter(seq.limiter);
                 self.audio.play(seq.rate.frame_to_sample(self.playhead, sr), plan);
                 self.audio_clock = true;
             }
@@ -1027,7 +1189,21 @@ impl App {
         }
     }
 
+    /// Stops the program, when the source monitor is going to play.
+    fn stop_program(&mut self) {
+        self.transport.stop();
+        self.sync_audio();
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_playing(false);
+        }
+    }
+
+    /// Transport of the monitor that the keys are for.
     fn transport(&mut self, action: &str) {
+        if self.source.focused {
+            return self.source_transport(action);
+        }
+        self.source_stop();
         self.transport_inner(action);
         self.sync_audio();
     }
@@ -1153,251 +1329,6 @@ impl App {
             .filter(|c| if forward { c.end() > frame } else { c.start <= frame })
             .map(|c| c.id)
             .collect();
-    }
-
-    /// Pen tool: toggles a keyframe of the clip's opacity (video) or volume (audio) at `frame`, holding
-    /// the value it has there; the clip is selected so the Inspector shows the keyframes.
-    /// Pen press: grabs a key within a few pixels (moved or removed on release), else adds one here.
-    fn pen_key(&mut self, id: ClipId, frame: i64, x: f64) {
-        let Some((ti, ci)) = self.seq().find_clip(id) else {
-            return;
-        };
-        let (kind, c) = (self.seq().tracks[ti].kind, self.seq().tracks[ti].clips[ci].clone());
-        let prop = if kind == TrackKind::Video {
-            Prop::Opacity
-        } else {
-            Prop::Volume
-        };
-        let p = c.params.get(prop);
-        let near = p
-            .keys
-            .iter()
-            .map(|k| c.start + k.frame - c.source_in)
-            .filter(|f| c.contains(*f))
-            .min_by(|a, b| {
-                (self.view.x_of(*a) - x)
-                    .abs()
-                    .total_cmp(&(self.view.x_of(*b) - x).abs())
-            })
-            .filter(|f| (self.view.x_of(*f) - x).abs() <= 6.0);
-        if let Some(f) = near {
-            self.pen_grab = Some((id, prop, f));
-            return;
-        }
-        let frame = frame.clamp(c.start, c.end() - 1);
-        let cmd = if p.animated() {
-            EditCommand::SetParam {
-                clip: id,
-                prop,
-                frame,
-                value: c.param(prop, frame),
-            }
-        } else {
-            EditCommand::SetAnimated {
-                clip: id,
-                prop,
-                frame,
-                on: true,
-            }
-        };
-        if self.exec(cmd) {
-            self.selection = self.seq().link_group(id).into_iter().collect();
-            self.transport.stop();
-            self.sync_audio();
-            self.playhead = frame;
-            self.status(
-                format!("{} keyframe toggled — set its value in the Inspector", prop.label()),
-                false,
-            );
-        }
-    }
-
-    fn clip_pressed(&mut self, index: usize, x: f64, shift: bool, ctrl: bool) {
-        let Some(&id) = self.visible.get(index) else {
-            return;
-        };
-        let frame = self.view.frame_at(x);
-        match self.tool() {
-            Tool::Razor => {
-                let at = self.snap(frame, &HashSet::new());
-                if shift {
-                    self.exec(EditCommand::RazorAll { at });
-                } else {
-                    self.exec(EditCommand::Razor { clip: id, at });
-                }
-            }
-            Tool::TrackFwd | Tool::TrackBack => {
-                let track = self.seq().find_clip(id).map(|(t, _)| t);
-                self.select_from(track, frame, self.tool() == Tool::TrackFwd, shift);
-            }
-            Tool::Pen => self.pen_key(id, frame, x),
-            _ => {
-                let group = self.seq().link_group(id);
-                if ctrl {
-                    if self.selection.contains(&id) {
-                        for g in group {
-                            self.selection.remove(&g);
-                        }
-                    } else {
-                        self.selection.extend(group);
-                    }
-                } else if shift {
-                    self.selection.extend(group);
-                } else if !self.selection.contains(&id) {
-                    self.selection = group.into_iter().collect();
-                }
-            }
-        }
-        self.refresh();
-    }
-
-    fn clip_dragged(&mut self, index: usize, zone: &str, dx: f64, dy: f64) {
-        let Some(&id) = self.visible.get(index) else {
-            return;
-        };
-        let Some(clip) = self.seq().clip(id).cloned() else {
-            return;
-        };
-        let delta = self.view.frames_for(dx);
-        if let Some((clip, prop, from)) = self.pen_grab.take() {
-            let cmd = if delta == 0 {
-                EditCommand::RemoveKey {
-                    clip,
-                    prop,
-                    frame: from,
-                }
-            } else {
-                let to = self.snap(from + delta, &HashSet::new());
-                EditCommand::MoveKey { clip, prop, from, to }
-            };
-            if self.exec(cmd) {
-                self.status(
-                    format!(
-                        "{} keyframe {}",
-                        prop.label(),
-                        if delta == 0 { "removed" } else { "moved" }
-                    ),
-                    false,
-                );
-            }
-            return self.refresh();
-        }
-        let me: HashSet<ClipId> = self.seq().link_group(id).into_iter().collect();
-        let tool = self.tool();
-        let cmd = match (zone, tool) {
-            ("body", Tool::Select) => {
-                // Snap whichever edge lands closer to a snap point.
-                let start = clip.start + delta;
-                let s1 = self.snap(start, &me);
-                let s2 = self.snap(start + clip.duration, &me) - clip.duration;
-                let start = if (s1 - start).abs() <= (s2 - start).abs() {
-                    s1
-                } else {
-                    s2
-                };
-                let (ti, _) = self.seq().find_clip(id).unwrap_or_default();
-                let cur_row = self.rows.iter().find(|r| r.track == ti);
-                let target = cur_row
-                    .and_then(|r| self.row_at(r.y + r.h / 2.0 + dy))
-                    .map(|r| r.track)
-                    .filter(|&t| self.seq().tracks[t].kind == self.seq().tracks[ti].kind)
-                    .unwrap_or(ti);
-                Some(EditCommand::Move {
-                    clip: id,
-                    track: self.seq().tracks[target].id,
-                    start,
-                })
-            }
-            ("body", Tool::Slip) => Some(EditCommand::Slip {
-                clip: id,
-                delta: -delta,
-            }),
-            ("body", Tool::Slide) => {
-                let s = self.snap(clip.start + delta, &me);
-                Some(EditCommand::Slide {
-                    clip: id,
-                    delta: s - clip.start,
-                })
-            }
-            ("head", Tool::Select | Tool::Ripple) => {
-                let d = self.snap(clip.start + delta, &me) - clip.start;
-                Some(EditCommand::Trim {
-                    clip: id,
-                    edge: Edge::Head,
-                    delta: d,
-                    ripple: tool == Tool::Ripple,
-                })
-            }
-            ("head", Tool::Rolling) => {
-                // Roll the cut on the left of this clip: that is the previous adjacent clip's tail.
-                let (ti, ci) = self.seq().find_clip(id).unwrap_or_default();
-                let prev = ci
-                    .checked_sub(1)
-                    .map(|p| &self.seq().tracks[ti].clips[p])
-                    .filter(|p| p.end() == clip.start);
-                let d = self.snap(clip.start + delta, &me) - clip.start;
-                Some(match prev {
-                    Some(p) => EditCommand::Roll { clip: p.id, delta: d },
-                    None => EditCommand::Trim {
-                        clip: id,
-                        edge: Edge::Head,
-                        delta: d,
-                        ripple: false,
-                    },
-                })
-            }
-            ("tail", Tool::Select | Tool::Ripple) => {
-                let d = self.snap(clip.end() + delta, &me) - clip.end();
-                Some(EditCommand::Trim {
-                    clip: id,
-                    edge: Edge::Tail,
-                    delta: d,
-                    ripple: tool == Tool::Ripple,
-                })
-            }
-            ("tail", Tool::Rate) => {
-                let media = matches!(
-                    self.project.asset(clip.asset).map(|a| &a.source),
-                    Some(AssetSource::Media { .. })
-                );
-                let len = self.snap(clip.end() + delta, &me) - clip.start;
-                if !media || clip.source_len.is_none() {
-                    self.status("Rate stretch works on video and audio file clips", true);
-                    None
-                } else if len < 1 || len == clip.duration {
-                    None
-                } else {
-                    Some(EditCommand::SetSpeed {
-                        clip: id,
-                        speed: clip.speed * clip.duration as f64 / len as f64,
-                    })
-                }
-            }
-            ("tail", Tool::Rolling) => {
-                let d = self.snap(clip.end() + delta, &me) - clip.end();
-                Some(EditCommand::Roll { clip: id, delta: d })
-            }
-            _ => None,
-        };
-        if let Some(cmd) = cmd {
-            self.exec(cmd);
-        }
-        self.refresh();
-    }
-
-    fn lane_pressed(&mut self, x: f64, y: f64, modifier: bool) {
-        let frame = self.view.frame_at(x);
-        let track = self.row_at(y).map(|r| r.track);
-        match self.tool() {
-            Tool::Zoom => self.view.zoom_at(if modifier { 0.5 } else { 2.0 }, x),
-            Tool::TrackFwd | Tool::TrackBack => self.select_from(track, frame, self.tool() == Tool::TrackFwd, modifier),
-            Tool::Hand => {}
-            Tool::Text => return self.add_title(frame.max(0), track),
-            // Shift keeps the selection so a box drag can add to it.
-            _ if modifier => {}
-            _ => self.selection.clear(),
-        }
-        self.refresh();
     }
 
     /// Selects the clips touching the rectangle (lane coordinates) and their linked partners.
@@ -1608,7 +1539,17 @@ impl App {
     }
 
     fn place_asset(&mut self, index: usize, mode: PlaceMode) {
-        self.place_asset_at(index, mode, None);
+        let Some(asset) = self.project.assets.get(index).cloned() else {
+            return;
+        };
+        let range = self.marked_range(asset.id);
+        self.place_piece(
+            &drag::Piece {
+                range,
+                ..drag::Piece::whole(asset)
+            },
+            mode,
+        );
     }
 
     /// Whether an asset has picture and sound to place in the active sequence, and its length in frames (`None`
@@ -1667,76 +1608,6 @@ impl App {
         })
     }
 
-    /// Places an asset at a frame on a track (its index), or at the playhead on the targeted tracks. The half
-    /// that the track cannot hold (the sound of a video file) goes to its targeted track either way.
-    fn place_asset_at(&mut self, index: usize, mode: PlaceMode, dropped: Option<(i64, usize)>) {
-        let Some(asset) = self.project.assets.get(index).cloned() else {
-            return;
-        };
-        let seq = self.seq();
-        let rate = seq.rate;
-        let on = dropped.and_then(|(_, t)| seq.tracks.get(t)).map(|t| (t.kind, t.id));
-        let start = dropped.map_or(self.playhead, |(f, _)| f);
-        let target = |kind| {
-            let targeted = || seq.tracks.iter().find(|t| t.kind == kind && t.targeted).map(|t| t.id);
-            on.filter(|(k, _)| *k == kind).map(|(_, id)| id).or_else(targeted)
-        };
-        let (wants_video, wants_audio, length) = match self.asset_streams(&asset) {
-            Ok(s) => s,
-            Err(e) => return self.status(e, true),
-        };
-        if let Some((kind, _)) = on
-            && !(if kind == TrackKind::Video {
-                wants_video
-            } else {
-                wants_audio
-            })
-        {
-            let what = if kind == TrackKind::Video { "picture" } else { "sound" };
-            return self.status(format!("{} has no {what} for that track", asset.name), true);
-        }
-        // Stills and mattes get a 5 second default; media is placed whole.
-        let duration = length.unwrap_or_else(|| rate.seconds_to_frame(yarumi_core::Rational::integer(5)));
-        let link = (wants_video && wants_audio).then(yarumi_timeline::LinkId::new);
-        let mut items = Vec::new();
-        for (wanted, kind) in [(wants_video, TrackKind::Video), (wants_audio, TrackKind::Audio)] {
-            if !wanted {
-                continue;
-            }
-            if let Some(track) = target(kind) {
-                let mut clip = Clip::new(asset.id, asset.name.clone(), start, duration, length);
-                clip.link = link;
-                if kind == TrackKind::Video && self.stretches(&asset.source) {
-                    clip.source_len = None;
-                }
-                scene::stand(&asset.source, &mut clip, (self.seq().width, self.seq().height));
-                if matches!(asset.source, AssetSource::Title {}) {
-                    clip.text = "Your title".into();
-                }
-                items.push((track, clip));
-            }
-        }
-        if items.is_empty() {
-            self.status(
-                "No targeted track for this item — click a track's V/A label to target it",
-                true,
-            );
-            return;
-        }
-        if items.len() == 1 {
-            items[0].1.link = None;
-        }
-        let ids: HashSet<ClipId> = items.iter().map(|(_, c)| c.id).collect();
-        if self.exec(EditCommand::PlaceMany { items, mode }) {
-            self.selection = ids;
-            if dropped.is_none() {
-                self.playhead = start + duration;
-                self.view.follow(self.playhead);
-            }
-        }
-        self.refresh();
-    }
-
     fn on_imported(&mut self, path: PathBuf, result: Result<yarumi_media::MediaInfo, String>, thumb: Option<Thumb>) {
         match result {
             Ok(info) => {
@@ -1751,8 +1622,17 @@ impl App {
                 if let Some(t) = thumb {
                     self.thumbs.insert(asset.id, t.image());
                 }
+                let id = asset.id;
+                let show = match (&asset.source, &self.source.show_next) {
+                    (AssetSource::Media { path, .. }, Some(next)) => path == next,
+                    _ => false,
+                };
                 self.project.assets.push(asset);
                 self.assets_dirty = true;
+                if show {
+                    self.source.show_next = None;
+                    self.open_source(id, None);
+                }
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_selected_asset(self.project.assets.len() as i32 - 1);
                 }
@@ -2111,6 +1991,7 @@ impl App {
             self.transport("start");
         } else if k(Key::End) {
             self.transport("end");
+        } else if k(Key::Escape) && self.cancel_drag() {
         } else if k(Key::Escape) {
             self.selection.clear();
             self.refresh();
@@ -2461,6 +2342,10 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     export::wire(ui, app);
     color::wire(ui, app);
     drag::wire(ui, app);
+    pointer::wire(ui, app);
+    clips::wire(ui, app);
+    source::wire(ui, app);
+    os_drop::wire(ui, app);
     effects::wire(ui, app);
     manim_studio::wire(ui, app);
     media::wire(ui, app);
@@ -2535,10 +2420,15 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     ui.on_overwrite_asset(move |i| a.borrow_mut().place_asset(i as usize, PlaceMode::Overwrite));
     let a = app.clone();
-    ui.on_transport(move |t| a.borrow_mut().transport(&t));
+    ui.on_transport(move |t| {
+        let mut a = a.borrow_mut();
+        a.focus_program();
+        a.transport(&t);
+    });
     let a = app.clone();
     ui.on_scrub(move |x| {
         let mut a = a.borrow_mut();
+        a.focus_program();
         let f = a.view.frame_at(x as f64);
         let f = a.snap(f, &HashSet::new());
         a.transport.stop();
@@ -2549,22 +2439,11 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         }
     });
     let a = app.clone();
-    ui.on_clip_pressed(move |i, x, shift, ctrl| a.borrow_mut().clip_pressed(i as usize, x as f64, shift, ctrl));
-    let a = app.clone();
-    ui.on_clip_dragged(move |i, zone, dx, dy| a.borrow_mut().clip_dragged(i as usize, &zone, dx as f64, dy as f64));
-    let a = app.clone();
-    ui.on_lane_pressed(move |x, y, m| a.borrow_mut().lane_pressed(x as f64, y as f64, m));
-    let a = app.clone();
     ui.on_lane_dragged(move |dx, dy| {
         let mut a = a.borrow_mut();
         a.view.scroll_by_px(-dx as f64);
         a.view.scroll_y -= dy as f64;
         a.refresh();
-    });
-    let a = app.clone();
-    ui.on_box_select(move |x0, y0, x1, y1, add| {
-        a.borrow_mut()
-            .box_select(x0 as f64, y0 as f64, x1 as f64, y1 as f64, add)
     });
     let a = app.clone();
     ui.on_wheel(move |dx, dy, ctrl, shift, x| a.borrow_mut().wheel(dx as f64, dy as f64, ctrl, shift, x as f64));

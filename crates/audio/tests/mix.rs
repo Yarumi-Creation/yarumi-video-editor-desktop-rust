@@ -50,7 +50,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
     // Segment A: timeline 0.5 s .. 1.5 s. Segment B overlaps 1.0 s .. 1.5 s.
     m.set_plan(vec![
         Segment {
-            path: p.clone(),
+            sound: p.clone().into(),
             start: 24_000,
             end: 72_000,
             source_offset: 0,
@@ -65,7 +65,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             send: None,
         },
         Segment {
-            path: p.clone(),
+            sound: p.clone().into(),
             start: 48_000,
             end: 72_000,
             source_offset: 0,
@@ -97,7 +97,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
     // Track EQ: cutting the mids takes the 500 Hz tone down; boosting the treble leaves it alone.
     let tone_with = |m: &mut Mixer, eq: [f32; 3], comp: yarumi_audio::CompSettings| {
         m.set_plan(vec![Segment {
-            path: p.clone(),
+            sound: p.clone().into(),
             start: 0,
             end: 48_000,
             source_offset: 0,
@@ -144,13 +144,28 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
         tone_with(&mut m, [0.0; 3], hot).iter().any(|v| v.abs() >= 1.0),
         "clips without the limiter"
     );
-    m.set_limiter(true);
-    assert!(
-        tone_with(&mut m, [0.0; 3], hot)
-            .iter()
-            .all(|v| v.abs() <= ceiling + 1e-6)
-    );
-    m.set_limiter(false);
+    m.set_plan(yarumi_audio::Plan {
+        limiter: true,
+        ..vec![Segment {
+            sound: p.clone().into(),
+            start: 0,
+            end: 48_000,
+            source_offset: 0,
+            speed: 1.0,
+            gain: 1.0,
+            envelope: None,
+            balance: [1.0, 1.0],
+            track: ta,
+            eq: [0.0; 3],
+            comp: hot,
+            bus: None,
+            send: None,
+        }]
+        .into()
+    });
+    let mut limited = vec![0.0; 96_000];
+    assert!(m.render(0, 48_000, &mut limited).is_empty());
+    assert!(limited[48_000..].iter().all(|v| v.abs() <= ceiling + 1e-6));
 
     // Buses: two tracks summed into one bus at half gain; the bus is metered on its own.
     let bus = yarumi_audio::BusMix {
@@ -159,7 +174,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
         comp: OFF,
     };
     let seg = |track, bus| Segment {
-        path: p.clone(),
+        sound: p.clone().into(),
         start: 0,
         end: 48_000,
         source_offset: 0,
@@ -205,7 +220,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
 
     // Missing files are reported, not fatal.
     m.set_plan(vec![Segment {
-        path: "Z:/missing.wav".into(),
+        sound: "Z:/missing.wav".into(),
         start: 0,
         end: 100,
         source_offset: 0,
@@ -264,7 +279,7 @@ fn double_speed_plays_the_source_twice_as_fast_an_octave_up() {
     let mut m = Mixer::new(48_000);
     // The 2 s, 500 Hz tone fills one second of timeline at 200 %.
     m.set_plan(vec![Segment {
-        path: p.clone(),
+        sound: p.clone().into(),
         start: 0,
         end: 48_000,
         source_offset: 0,
@@ -309,7 +324,7 @@ fn reversed_segments_play_the_source_backwards() {
     }
     let mut m = Mixer::new(48_000);
     m.set_plan(vec![Segment {
-        path: p.clone(),
+        sound: p.clone().into(),
         start: 0,
         end: 96_000,
         source_offset: 96_000,
@@ -370,7 +385,7 @@ fn a_constant_200_percent_ramp_doubles_the_pitch_in_one_segment() {
     let mut c = Clip::new(aid, "tone", 0, 25, Some(50));
     c.params.get_mut(Prop::Ramp).value = 200.0;
     seq.tracks[3].clips.push(c);
-    let segs = yarumi_audio::plan(&project, &seq, 48_000);
+    let segs = yarumi_audio::plan(&project, &seq, 48_000).segments;
     assert_eq!(segs.len(), 1, "constant ramp: one run");
     assert_eq!((segs[0].speed, segs[0].end), (2.0, 48_000));
     let mut m = Mixer::new(48_000);
@@ -488,5 +503,187 @@ fn keyed_ramps_raise_the_pitch_over_time_forwards_and_reversed() {
         );
         assert!(rms(&left[38_400..47_000]) > 0.05, "still sounding at the end");
     }
+    let _ = std::fs::remove_file(p);
+}
+
+fn peak(s: &[f32]) -> f32 {
+    s.iter().fold(0f32, |m, v| m.max(v.abs()))
+}
+
+/// −6 dB is 10^(−6/20) = 0.501 of the amplitude, at every stage: clip gain, volume, track, bus and master.
+#[test]
+fn six_db_down_is_half_the_amplitude_at_every_stage() {
+    use yarumi_timeline::Prop;
+    let Some(p) = tone("six") else { return };
+    let (project, seq) = tone_clip(&p);
+    let full = render_plan(&project, &seq, 48_000);
+    type Change = fn(&mut yarumi_timeline::Sequence);
+    let stages: [(&str, Change); 5] = [
+        ("gain", |s| first_clip(s).gain = -6.0),
+        ("volume", |s| first_clip(s).params.get_mut(Prop::Volume).value = -6.0),
+        ("track", |s| s.tracks[3].volume = -6.0),
+        ("bus", |s| {
+            let bus = yarumi_timeline::Bus {
+                id: yarumi_core::TrackId::new(),
+                name: "b".into(),
+                volume: -6.0,
+                muted: false,
+                comp: Default::default(),
+            };
+            s.tracks[3].bus = Some(bus.id);
+            s.buses.push(bus);
+        }),
+        ("master", |s| s.master = -6.0),
+    ];
+    for (name, change) in stages {
+        let mut s = seq.clone();
+        change(&mut s);
+        let quiet = render_plan(&project, &s, 48_000);
+        let ratio = peak(&quiet) / peak(&full);
+        assert!((ratio - 0.5012).abs() < 0.0005, "{name}: {ratio}");
+        for (a, b) in full.iter().zip(&quiet) {
+            assert!((a * 0.501_187 - b).abs() < 1e-5, "{name}: only the level changes");
+        }
+    }
+    let mut s = seq.clone();
+    first_clip(&mut s).muted = true;
+    assert_eq!(peak(&render_plan(&project, &s, 48_000)), 0.0);
+    let mut s = seq.clone();
+    (first_clip(&mut s).fade_in, first_clip(&mut s).fade_out) = (10, 5);
+    let faded = render_plan(&project, &s, 48_000);
+    // 1920 samples a frame: half way up at frame 5, full from 10 to 20, half way down at 22.5.
+    let near = |f: f64| peak(&faded[(f * 1920.0) as usize - 100..][..200]) / peak(&full);
+    assert!(
+        (near(5.0) - 0.5).abs() < 0.02 && (near(22.5) - 0.5).abs() < 0.03,
+        "{} {}",
+        near(5.0),
+        near(22.5)
+    );
+    assert!((near(15.0) - 1.0).abs() < 0.01 && peak(&faded[..20]) < 0.001);
+    let _ = std::fs::remove_file(p);
+}
+
+/// Changes while playing are faded in: the biggest step between two samples stays the tone's own.
+#[test]
+fn a_change_while_playing_does_not_click() {
+    let Some(p) = tone("click") else { return };
+    let (project, seq) = tone_clip(&p);
+    let mut quiet = seq.clone();
+    quiet.tracks[3].volume = -30.0;
+    let mut bass = seq.clone();
+    bass.tracks[3].eq = [12.0, -12.0, 0.0];
+    let mut silent = seq.clone();
+    silent.tracks[3].muted = true;
+    let step = |s: &[f32]| s.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    let own = step(&render_plan(&project, &seq, 24_000));
+    let mut m = Mixer::new(48_000);
+    let mut out = Vec::new();
+    let mut levels = Vec::new();
+    for (k, s) in [&seq, &quiet, &seq, &bass, &seq, &silent, &seq].into_iter().enumerate() {
+        m.set_plan(yarumi_audio::plan(&project, s, 48_000));
+        for b in 0..6 {
+            let mut buf = vec![0.0; 1024];
+            // Changes land at different points of the tone's wave.
+            assert!(m.render(((k * 6 + b) * 512) as i64, 512, &mut buf).is_empty());
+            let left: Vec<f32> = buf.iter().step_by(2).copied().collect();
+            if b == 5 {
+                levels.push(peak(&left));
+            }
+            out.extend(left);
+        }
+    }
+    assert!(step(&out) < own * 1.5, "{} against the tone's own {own}", step(&out));
+    assert!(
+        levels[1] < levels[0] * 0.05 && levels[5] == 0.0 && (levels[6] / levels[0] - 1.0).abs() < 0.01,
+        "{levels:?}"
+    );
+    let _ = std::fs::remove_file(p);
+}
+
+/// A nest sounds like its sequence, with its tracks' EQ, buses and master, under the outer clip's own fades and volume.
+#[test]
+fn a_nest_keeps_its_own_mix() {
+    use yarumi_project::{Asset, AssetSource};
+    use yarumi_timeline::{Clip, Prop, Sequence};
+    let Some(p) = tone("nest") else { return };
+    let (mut project, mut inner) = tone_clip(&p);
+    inner.tracks[3].eq = [0.0, -12.0, 0.0];
+    inner.tracks[3].pan = -1.0;
+    inner.master = -3.0;
+    let alone = render_plan(&project, &inner, 48_000);
+    let nest = yarumi_core::AssetId::new();
+    project.assets.push(Asset {
+        id: nest,
+        name: "nest".into(),
+        source: AssetSource::Sequence { id: inner.id },
+    });
+    project.sequences = vec![inner];
+    let mut outer = Sequence::new("outer", yarumi_core::FrameRate::fps(25), 1920, 1080);
+    outer.tracks[3].clips.push(Clip::new(nest, "nest", 0, 25, Some(25)));
+    let nested = render_plan(&project, &outer, 48_000);
+    for (a, b) in alone.iter().zip(&nested) {
+        assert!((a - b).abs() < 1e-6);
+    }
+    let vol = first_clip(&mut outer).params.get_mut(Prop::Volume);
+    vol.set_animated(0, true);
+    vol.set(0, 0.0);
+    vol.set(24, -40.0);
+    let down = render_plan(&project, &outer, 48_000);
+    assert!(
+        peak(&down[46_000..]) < peak(&alone[46_000..]) * 0.02,
+        "the nest's volume keys work"
+    );
+    let _ = std::fs::remove_file(p);
+}
+
+/// The drawn wave is the file's: tone, then silence; the other way round when reversed; twice as short at 200 %.
+#[test]
+fn waveforms_follow_trim_speed_and_direction() {
+    let p = std::env::temp_dir().join(format!("yarumi-audio-peaks-{}.wav", std::process::id()));
+    let ok = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("sine=f=500:sample_rate=48000:d=1,apad=whole_dur=2")
+        .args(["-ac", "2"])
+        .arg(&p)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        return eprintln!("SKIPPED: ffmpeg CLI not available");
+    }
+    let peaks = yarumi_audio::Peaks::make(&p, 2.0, &mut || true).unwrap().unwrap();
+    assert!(
+        (peaks.between(0.0, 40_000.0)[1] - 0.0884).abs() < 0.002,
+        "1/8, 3 dB down in each channel"
+    );
+    let (project, mut seq) = tone_clip(&p);
+    // Drawn 100 columns wide over the 2 s from the clip's start; which columns are taller than a line.
+    let drawn = |seq: &yarumi_timeline::Sequence| -> Vec<bool> {
+        let s = yarumi_audio::clip_sound(&project, seq, 3, 0, 48_000);
+        let px = yarumi_audio::draw_wave(&s, &peaks, 0.0, 960.0, 100, 60, [255; 3]);
+        (0..100)
+            .map(|x| (0..60).filter(|y| px[(y * 100 + x) * 4 + 3] > 0).count() > 3)
+            .collect()
+    };
+    let loud = |v: &[bool]| (v.iter().position(|b| *b), v.iter().filter(|b| **b).count());
+    first_clip(&mut seq).duration = 50;
+    let (at, n) = loud(&drawn(&seq));
+    assert!(at == Some(0) && (50..=51).contains(&n), "{at:?} {n}");
+    let mut trimmed = seq.clone();
+    (first_clip(&mut trimmed).source_in, first_clip(&mut trimmed).duration) = (15, 35);
+    let (at, n) = loud(&drawn(&trimmed));
+    assert!(
+        at == Some(0) && (19..=21).contains(&n),
+        "10 of the tone's 25 frames are left: {n}"
+    );
+    let mut back = seq.clone();
+    first_clip(&mut back).set_reversed(true);
+    let (at, n) = loud(&drawn(&back));
+    assert!((49..=51).contains(&at.unwrap()) && (49..=51).contains(&n), "{at:?} {n}");
+    let mut fast = seq.clone();
+    first_clip(&mut fast).set_speed(2.0);
+    let (at, n) = loud(&drawn(&fast));
+    assert!(at == Some(0) && (24..=26).contains(&n), "{n}");
+    first_clip(&mut seq).gain = -60.0;
+    assert_eq!(loud(&drawn(&seq)).1, 0, "quiet clips look quiet");
     let _ = std::fs::remove_file(p);
 }

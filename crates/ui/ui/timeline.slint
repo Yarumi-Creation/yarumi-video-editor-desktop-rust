@@ -1,6 +1,7 @@
 import { Theme, Hint } from "theme.slint";
 import { Icons } from "icons.slint";
-import { IconButton, Toggle, KeyActivation, MenuItem } from "widgets.slint";
+import { IconButton, Toggle, KeyActivation, MenuItem, Slider } from "widgets.slint";
+import { DropUi } from "source.slint";
 
 export struct TrackRow {
     name: string,
@@ -10,6 +11,8 @@ export struct TrackRow {
     muted: bool,
     solo: bool,
     targeted: bool,
+    // Fader of a sound track, dB.
+    volume: float,
     y: length,
     h: length,
 }
@@ -31,12 +34,31 @@ export struct ClipView {
     // Widths of the dissolve band at the clip's head (incoming) and tail (outgoing).
     fade-in: length,
     fade-out: length,
+    // Being placed or moved.
+    ghost: bool,
+    offline: bool,
+    linked: bool,
+    // Frames or sound wave of the part that is on screen.
+    has-picture: bool,
+    picture: image,
+    // Transparent = no label.
+    label-colour: color,
+    badges: string,
+    // Volume or opacity as an SVG path in pixels; "" = not shown.
+    line: string,
+    // The clip's true ends, which can be off screen, and the lengths of its sound's fades.
+    head: length,
+    tail: length,
+    rise: length,
+    fall: length,
 }
 
 // Keyframe position on a clip, in lane coordinates.
 export struct KeyMark {
     x: length,
     y: length,
+    // On the clip's line, where it can be dragged.
+    held: bool,
 }
 
 export struct Tick {
@@ -109,7 +131,18 @@ component TrackHeader inherits Rectangle {
     callback toggle-mute;
     callback toggle-solo;
     callback target;
+    callback resize(int, length); // 0 press, 1 move, 2 release; y within the headers
+    callback open-menu(length, length);
+    callback volume(float, bool);
+    callback renamed(string);
+    in property <bool> renaming;
     background: Theme.panel-alt;
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.open-menu(self.mouse-x, self.mouse-y); }
+        }
+        double-clicked => { root.open-menu(self.mouse-x, self.mouse-y); }
+    }
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
     // Target / source-patch indicator.
     Rectangle {
@@ -122,6 +155,9 @@ component TrackHeader inherits Rectangle {
         border-color: root.data.targeted ? Theme.accent : Theme.border;
         Text {
             text: root.data.name;
+            width: parent.width - 2px;
+            horizontal-alignment: center;
+            overflow: elide;
             font-size: 10px;
             font-weight: 700;
             color: root.data.targeted ? Theme.bg : Theme.text-dim;
@@ -135,13 +171,57 @@ component TrackHeader inherits Rectangle {
         x: 30px;
         width: parent.width - 34px;
         height: min(parent.height, 22px);
-        y: (parent.height - self.height) / 2;
+        y: 2px;
         spacing: 2px;
         alignment: start;
         Toggle { icon: Icons.lock; on: root.data.locked; on-color: Theme.danger; tip: "Lock track"; toggled => { root.toggle-lock(); } }
         if root.data.video: Toggle { icon: Icons.eye; on: !root.data.hidden; tip: "Toggle track output"; toggled => { root.toggle-visible(); } }
         if !root.data.video: Toggle { letter: "M"; on: root.data.muted; on-color: #e5a84d; tip: "Mute track"; toggled => { root.toggle-mute(); } }
         if !root.data.video: Toggle { letter: "S"; on: root.data.solo; on-color: #e5d84d; tip: "Solo track"; toggled => { root.toggle-solo(); } }
+    }
+    if !root.data.video && root.height >= 42px: Slider {
+        x: 4px;
+        y: 25px;
+        width: parent.width - 8px;
+        height: 12px;
+        value: root.data.volume;
+        minimum: -60;
+        maximum: 12;
+        centre: 0;
+        label: root.data.name + " volume";
+        tip: root.data.name + " " + (self.shown <= -60 ? "silent" : self.shown.to-fixed(1) + " dB") + " — drag for the track's volume, double-click for 0 dB";
+        changing(v) => { root.volume(v, false); }
+        committed(v) => { root.volume(v, true); }
+    }
+    if root.renaming: Rectangle {
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.accent;
+        TextInput {
+            x: 6px;
+            width: parent.width - 12px;
+            vertical-alignment: center;
+            single-line: true;
+            color: Theme.text;
+            font-size: Theme.fs;
+            accessible-label: "Name of the track";
+            init => { self.text = root.data.name; self.focus(); self.select-all(); }
+            accepted => { root.renamed(self.text); }
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.renamed(root.data.name); return accept; }
+                reject
+            }
+        }
+    }
+    TouchArea {
+        y: parent.height - 5px;
+        height: 5px;
+        mouse-cursor: row-resize;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.resize(0, root.y + self.y + self.mouse-y); }
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { root.resize(2, root.y + self.y + self.mouse-y); }
+        }
+        moved => { if self.pressed { root.resize(1, root.y + self.y + self.mouse-y); } }
     }
 }
 
@@ -169,14 +249,32 @@ export component Timeline inherits Rectangle {
     in property <bool> snapping;
     in-out property <int> tool;
 
-    callback can-drop(data-transfer, length, length) -> bool;
-    callback dropped(data-transfer, length, length);
+    // The last argument: insert instead of overwrite.
+    callback can-drop(data-transfer, length, length, bool) -> bool;
+    callback dropped(data-transfer, length, length, bool);
+    callback drag-left();
     callback scrub(length);
-    callback clip-pressed(int, length, bool, bool); // index, x within lanes, shift, ctrl
-    callback clip-dragged(int, string, length, length); // index, zone (head/tail/body), dx, dy
-    callback lane-pressed(length, length, bool); // x, y within lanes, shift/alt
-    callback lane-dragged(length, length); // dx, dy (hand tool)
-    callback box-select(length, length, length, length, bool); // x0, y0, x1, y1 within lanes, add
+    // 0 press, 1 move, 2 release, 3 cancel; x and y within the lanes; 1 shift + 2 ctrl + 4 alt. Returns the cursor:
+    // 0 arrow, 1 cross, 2 sideways, 3 up and down, 4 move.
+    callback pointer(int, length, length, int) -> int;
+    callback select-clip(int);
+    callback lane-dragged(length, length); // dx, dy (middle button)
+    // Of the thing being dragged.
+    in property <length> snap-x: -1px;
+    in property <string> hint;
+    in property <bool> refused;
+    in property <length> hint-x;
+    in property <length> hint-y;
+    in property <length> box-x;
+    in property <length> box-y;
+    in property <length> box-w;
+    in property <length> box-h;
+    callback resize-track(int, int, length);
+    callback track-volume(int, float, bool);
+    // Row whose name is being typed.
+    in-out property <int> renaming: -1;
+    callback rename-track(int, string);
+    callback open-track-menu(int);
     callback wheel(length, length, bool, bool, length) -> bool; // dx, dy, ctrl, shift, x
     callback toggle-lock(int);
     callback toggle-visible(int);
@@ -187,8 +285,7 @@ export component Timeline inherits Rectangle {
     callback toggle-snapping;
     callback viewport-changed(length, length);
 
-    // A middle or right press disables the clips' touch areas, so it falls through to the lanes, which keep the grab
-    // while clips scroll out of view and are removed.
+    // A right button is held.
     property <bool> pass;
     // Middle-button drag.
     property <bool> panning;
@@ -344,6 +441,16 @@ export component Timeline inherits Rectangle {
                         toggle-mute => { root.toggle-mute(i); }
                         toggle-solo => { root.toggle-solo(i); }
                         target => { root.target(i); }
+                        resize(what, y) => { root.resize-track(i, what, y); }
+                        volume(v, done) => { root.track-volume(i, v, done); }
+                        renaming: root.renaming == i;
+                        renamed(n) => { root.renaming = -1; root.rename-track(i, n); }
+                        open-menu(x, y) => {
+                            root.open-track-menu(i);
+                            root.menu-x = self.absolute-position.x - root.absolute-position.x + x;
+                            root.menu-y = self.absolute-position.y - root.absolute-position.y + y;
+                            menu.show();
+                        }
                     }
                     HorizontalLayout {
                         y: parent.height - 24px;
@@ -374,20 +481,31 @@ export component Timeline inherits Rectangle {
                 }
                 lanes := Rectangle {
                     clip: true;
-                    init => { root.viewport-changed(self.width, self.height); }
-                    changed width => { root.viewport-changed(self.width, self.height); }
-                    changed height => { root.viewport-changed(self.width, self.height); }
+                    property <length> ax: self.absolute-position.x;
+                    property <length> ay: self.absolute-position.y;
+                    function place() {
+                        DropUi.lanes-x = self.ax;
+                        DropUi.lanes-y = self.ay;
+                        DropUi.lanes-w = self.width;
+                        DropUi.lanes-h = self.height;
+                    }
+                    init => { root.viewport-changed(self.width, self.height); self.place(); }
+                    changed width => { root.viewport-changed(self.width, self.height); self.place(); }
+                    changed height => { root.viewport-changed(self.width, self.height); self.place(); }
+                    changed ax => { self.place(); }
+                    changed ay => { self.place(); }
                     background: Theme.bg;
                     // Lane backgrounds + empty-area interaction (also receives wheel events bubbling from clips).
                     lane-ta := TouchArea {
-                        mouse-cursor: root.panning ? MouseCursor.grabbing : root.tool == Tools.hand ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : (root.tool == Tools.zoom ? MouseCursor.crosshair : MouseCursor.default);
+                        property <int> cursor;
+                        mouse-cursor: root.panning ? MouseCursor.grabbing
+                            : root.tool == Tools.hand ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab)
+                            : self.cursor == 1 || root.tool == Tools.zoom ? MouseCursor.crosshair
+                            : self.cursor == 2 ? MouseCursor.ew-resize
+                            : self.cursor == 3 ? MouseCursor.ns-resize
+                            : self.cursor == 4 ? MouseCursor.move : MouseCursor.default;
                         property <length> last-x;
                         property <length> last-y;
-                        // Box selection with the selection tool: start corner and whether Shift adds.
-                        property <bool> boxing;
-                        property <bool> box-add;
-                        property <length> box-x;
-                        property <length> box-y;
                         pointer-event(e) => {
                             if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !self.pressed { root.pass = true; }
                             if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && root.pass && !root.panning {
@@ -397,33 +515,28 @@ export component Timeline inherits Rectangle {
                                 menu.show();
                             }
                             if e.kind == PointerEventKind.down && e.button == PointerEventButton.middle && !self.pressed {
-                                root.pass = true;
                                 root.panning = true;
                                 self.last-x = self.mouse-x;
                                 self.last-y = self.mouse-y;
+                            }
+                            let mods: int = (e.modifiers.shift ? 1 : 0) + (e.modifiers.control || e.modifiers.meta ? 2 : 0) + (e.modifiers.alt ? 4 : 0);
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down && !root.panning && !root.pass {
+                                self.cursor = root.pointer(0, self.mouse-x, self.mouse-y, mods);
+                            }
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                                self.cursor = root.pointer(2, self.mouse-x, self.mouse-y, mods);
+                            }
+                            if e.kind == PointerEventKind.cancel { self.cursor = root.pointer(3, self.mouse-x, self.mouse-y, mods); }
+                            if e.kind == PointerEventKind.move && !root.panning {
+                                self.cursor = root.pointer(1, self.mouse-x, self.mouse-y, mods);
                             }
                             if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
                                 root.pass = false;
                                 root.panning = false;
                             }
-                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && !root.pass {
-                                self.last-x = self.mouse-x;
-                                self.last-y = self.mouse-y;
-                                self.boxing = root.tool == Tools.select || root.tool == Tools.range;
-                                self.box-add = e.modifiers.shift;
-                                self.box-x = self.mouse-x;
-                                self.box-y = self.mouse-y;
-                                root.lane-pressed(self.mouse-x, self.mouse-y, e.modifiers.shift || e.modifiers.alt);
-                            }
-                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.boxing {
-                                self.boxing = false;
-                                if abs(self.mouse-x - self.box-x) > 3px || abs(self.mouse-y - self.box-y) > 3px {
-                                    root.box-select(self.box-x, self.box-y, self.mouse-x, self.mouse-y, self.box-add);
-                                }
-                            }
                         }
                         moved => {
-                            if root.panning || (self.pressed && root.tool == Tools.hand) {
+                            if root.panning {
                                 root.lane-dragged(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
                                 self.last-x = self.mouse-x;
                                 self.last-y = self.mouse-y;
@@ -445,113 +558,110 @@ export component Timeline inherits Rectangle {
                             y: c.y + 1px;
                             width: c.w;
                             height: c.h - 2px;
-                            property <length> dx: body.pressed ? body.mouse-x - body.pressed-x : (head.pressed ? head.mouse-x - head.pressed-x : (tail.pressed ? tail.mouse-x - tail.pressed-x : 0px));
-                            property <length> dy: body.pressed && root.tool == Tools.select ? body.mouse-y - body.pressed-y : 0px;
-                            property <bool> edge-tool: root.tool == Tools.select || root.tool == Tools.ripple || root.tool == Tools.rolling || root.tool == Tools.rate;
                             accessible-role: button;
                             accessible-label: c.spoken;
                             accessible-checked: c.selected;
-                            accessible-action-default => { root.clip-pressed(i, c.x + 1px, false, false); }
-                            // Tab reaches clips too; Enter or Space selects (shift / ctrl selection stays on the mouse).
-                            ka := KeyActivation {
-                                activated => { root.clip-pressed(i, c.x + 1px, false, false); }
-                            }
-                            // Visual feedback only; the edit is committed on release.
-                            visual := Rectangle {
-                                x: head.pressed ? dx : (body.pressed && (root.tool == Tools.select || root.tool == Tools.slide) ? dx : 0px);
-                                y: dy;
-                                width: head.pressed ? parent.width - dx : (tail.pressed ? parent.width + dx : parent.width);
+                            accessible-action-default => { root.select-clip(i); }
+                            // Tab reaches clips too; Enter or Space selects.
+                            ka := KeyActivation { activated => { root.select-clip(i); } }
+                            Rectangle {
                                 border-radius: 2px;
                                 background: c.video ? Theme.video-clip : Theme.audio-clip;
-                                opacity: c.enabled ? 1.0 : 0.45;
-                                border-width: ka.has-focus ? 2.5px : (c.selected ? 1.5px : 1px);
-                                border-color: c.selected || ka.has-focus ? Theme.text : (c.video ? Theme.video-clip.brighter(0.35) : Theme.audio-clip.brighter(0.35));
+                                opacity: !c.enabled ? 0.45 : c.ghost ? 0.8 : 1.0;
                                 clip: true;
-                                Rectangle { x: 0px; width: 4px; background: c.swatch; }
+                                if c.has-picture: Image {
+                                    source: c.picture;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: fill;
+                                    preferred-width: 0px;
+                                    preferred-height: 0px;
+                                    opacity: c.video ? 0.85 : 0.75;
+                                }
+                                // Missing file: dark, with the reason in words.
+                                if c.offline: Rectangle { background: #4a1014; }
+                                if c.offline: Text { text: "OFFLINE"; color: Theme.danger; font-size: 10px; font-weight: 700; }
                                 // Dissolve: a light ramp rising across the cut (outgoing tail + incoming head).
-                                if c.fade-in > 0px: Rectangle { x: 0px; width: c.fade-in; background: @linear-gradient(90deg, #ffffff40 0%, #ffffff80 100%); }
-                                if c.fade-out > 0px: Rectangle { x: parent.width - c.fade-out; width: c.fade-out; background: @linear-gradient(90deg, #ffffff00 0%, #ffffff40 100%); }
-                                Text {
-                                    x: 8px;
-                                    y: 3px;
-                                    text: c.label;
-                                    font-size: 11px;
-                                    color: Theme.text;
-                                    overflow: elide;
-                                    width: max(0px, parent.width - 12px);
+                                if c.fade-in > 0px: Rectangle { x: 0px; width: c.fade-in; background: @linear-gradient(90deg, #ffffff40 0%, #ffffff80 100%); Rectangle { x: parent.width - 1px; width: 1px; background: #ffffffa0; } }
+                                if c.fade-out > 0px: Rectangle { x: parent.width - c.fade-out; width: c.fade-out; background: @linear-gradient(90deg, #ffffff00 0%, #ffffff40 100%); Rectangle { x: 0px; width: 1px; background: #ffffffa0; } }
+                                // Fades of the sound: what they take away is dark; the squares drag.
+                                if !c.video && c.rise > 0px: Path {
+                                    x: c.head;
+                                    y: 0px;
+                                    width: c.rise;
+                                    height: parent.height;
+                                    viewbox-width: self.width / 1px;
+                                    viewbox-height: self.height / 1px;
+                                    fill: #000000a0;
+                                    commands: "M 0 0 L \{self.width / 1px} 0 L 0 \{self.height / 1px} Z";
                                 }
-                                if body.pressed && root.tool == Tools.slip: Text {
-                                    x: 8px;
-                                    y: parent.height - 15px;
-                                    text: "slip";
-                                    font-size: 10px;
-                                    color: Theme.text-dim;
+                                if !c.video && c.fall > 0px: Path {
+                                    x: c.tail - c.fall;
+                                    y: 0px;
+                                    width: c.fall;
+                                    height: parent.height;
+                                    viewbox-width: self.width / 1px;
+                                    viewbox-height: self.height / 1px;
+                                    fill: #000000a0;
+                                    commands: "M 0 0 L \{self.width / 1px} 0 L \{self.width / 1px} \{self.height / 1px} Z";
                                 }
+                                if c.line != "": Path {
+                                    x: 0px;
+                                    y: -1px;
+                                    width: parent.width;
+                                    height: c.h;
+                                    viewbox-width: self.width / 1px;
+                                    viewbox-height: self.height / 1px;
+                                    commands: c.line;
+                                    stroke: c.video ? #ffd27a : #f4f1ff;
+                                    stroke-width: 1.2px;
+                                    fill: transparent;
+                                }
+                                Rectangle { x: 0px; width: 4px; background: c.swatch; }
+                                Rectangle { x: 0px; y: parent.height - 3px; height: 3px; background: c.label-colour; }
+                                if parent.width > 24px: Rectangle {
+                                    x: 5px;
+                                    y: 1px;
+                                    width: min(parent.width - 8px, name.preferred-width + 6px);
+                                    height: 14px;
+                                    border-radius: 2px;
+                                    background: #00000090;
+                                    clip: true;
+                                    name := Text {
+                                        x: 3px;
+                                        width: parent.width - 4px;
+                                        text: (c.linked ? "" : "· ") + c.label + (c.badges == "" ? "" : "   " + c.badges);
+                                        font-size: 10px;
+                                        color: Theme.text;
+                                        overflow: elide;
+                                    }
+                                }
+                                if !c.video && c.w > 40px && c.selected && !c.locked: Rectangle { x: c.head + c.rise - 3px; y: 1px; width: 7px; height: 7px; background: #ffffff; border-width: 1px; border-color: #000000; }
+                                if !c.video && c.w > 40px && c.selected && !c.locked: Rectangle { x: c.tail - c.fall - 4px; y: 1px; width: 7px; height: 7px; background: #ffffff; border-width: 1px; border-color: #000000; }
                             }
-                            body := TouchArea {
-                                mouse-cursor: root.tool == Tools.razor ? MouseCursor.crosshair : (root.tool == Tools.hand ? MouseCursor.grab : (self.pressed ? MouseCursor.move : MouseCursor.default));
-                                enabled: root.tool != Tools.hand && root.tool != Tools.zoom && !root.pass;
-                                pointer-event(e) => {
-                                    if e.kind == PointerEventKind.down && e.button != PointerEventButton.left && !self.pressed { root.pass = true; }
-                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                        root.clip-pressed(i, c.x + self.mouse-x, e.modifiers.shift, e.modifiers.control);
-                                    }
-                                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
-                                        // The pen tool also reports plain clicks: a click on a key removes it.
-                                        if abs(self.mouse-x - self.pressed-x) > 2px || abs(self.mouse-y - self.pressed-y) > 2px || root.tool == Tools.pen {
-                                            root.clip-dragged(i, "body", self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
-                                        }
-                                    }
-                                }
-                            }
-                            head := TouchArea {
-                                x: 0px;
-                                width: min(6px, parent.width / 3);
-                                enabled: edge-tool && root.tool != Tools.rate && !c.locked && !root.pass;
-                                mouse-cursor: MouseCursor.ew-resize;
-                                pointer-event(e) => {
-                                    if e.kind == PointerEventKind.down && e.button != PointerEventButton.left && !self.pressed { root.pass = true; }
-                                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.mouse-x != self.pressed-x {
-                                        root.clip-dragged(i, "head", self.mouse-x - self.pressed-x, 0px);
-                                    }
-                                }
-                            }
-                            tail := TouchArea {
-                                x: parent.width - self.width;
-                                width: min(6px, parent.width / 3);
-                                enabled: edge-tool && !c.locked && !root.pass;
-                                mouse-cursor: MouseCursor.ew-resize;
-                                pointer-event(e) => {
-                                    if e.kind == PointerEventKind.down && e.button != PointerEventButton.left && !self.pressed { root.pass = true; }
-                                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.mouse-x != self.pressed-x {
-                                        root.clip-dragged(i, "tail", self.mouse-x - self.pressed-x, 0px);
-                                    }
-                                }
+                            Rectangle {
+                                border-radius: 2px;
+                                border-width: ka.has-focus ? 2.5px : (c.ghost || c.selected ? 1.5px : 1px);
+                                border-color: c.ghost ? (root.refused ? Theme.danger : Theme.accent) : c.selected || ka.has-focus ? Theme.text : (c.video ? Theme.video-clip.brighter(0.35) : Theme.audio-clip.brighter(0.35));
                             }
                         }
                         drop := DropArea {
-                            property <length> at-x;
                             property <bool> fits;
                             can-drop(e) => {
-                                self.at-x = e.position.x;
-                                self.fits = root.can-drop(e.data, e.position.x, e.position.y);
-                                return self.fits ? DragAction.copy : DragAction.none;
+                                self.fits = root.can-drop(e.data, e.position.x, e.position.y, e.proposed-action == DragAction.copy);
+                                return self.fits ? e.proposed-action : DragAction.none;
                             }
                             dropped(e) => {
-                                root.dropped(e.data, e.position.x, e.position.y);
-                                return DragAction.copy;
+                                root.dropped(e.data, e.position.x, e.position.y, e.proposed-action == DragAction.copy);
+                                return e.proposed-action;
                             }
+                            changed has-drag => { if !self.has-drag { root.drag-left(); } }
                         }
-                        if drop.has-drag && drop.fits: Rectangle {
-                            x: drop.at-x;
-                            width: 2px;
-                            background: Theme.accent;
-                        }
-                        if lane-ta.boxing && lane-ta.pressed: Rectangle {
-                            x: min(lane-ta.box-x, lane-ta.mouse-x);
-                            y: min(lane-ta.box-y, lane-ta.mouse-y);
-                            width: abs(lane-ta.mouse-x - lane-ta.box-x);
-                            height: abs(lane-ta.mouse-y - lane-ta.box-y);
+                        if root.box-w > 0 || root.box-h > 0: Rectangle {
+                            x: root.box-x;
+                            y: root.box-y;
+                            width: root.box-w;
+                            height: root.box-h;
                             border-width: 1px;
                             border-color: Theme.accent;
                             background: Theme.accent.with-alpha(0.12);
@@ -561,8 +671,8 @@ export component Timeline inherits Rectangle {
                         x: k.x - 4px;
                         y: k.y - 6px;
                         text: "◆";
-                        font-size: 9px;
-                        color: Theme.text;
+                        font-size: k.held ? 12px : 9px;
+                        color: k.held ? #ffffff : Theme.text;
                     }
                     if root.in-x >= 0 && root.out-x > root.in-x: Rectangle {
                         x: root.in-x;
@@ -574,6 +684,18 @@ export component Timeline inherits Rectangle {
                         x: root.playhead-x;
                         width: 1px;
                         background: Theme.playhead;
+                    }
+                    if root.snap-x >= 0: Rectangle { x: root.snap-x; width: 1px; background: #ffe066; }
+                    if root.hint != "": Rectangle {
+                        x: clamp(root.hint-x + 14px, 0px, parent.width - self.width);
+                        y: clamp(root.hint-y + 16px, 0px, parent.height - self.height);
+                        width: note.preferred-width + 12px;
+                        height: 18px;
+                        border-radius: 3px;
+                        background: root.refused ? Theme.danger : Theme.raised;
+                        border-width: 1px;
+                        border-color: root.refused ? Theme.danger : Theme.accent;
+                        note := Text { text: root.hint; font-size: Theme.fs-small; color: Theme.text; }
                     }
                 }
             }

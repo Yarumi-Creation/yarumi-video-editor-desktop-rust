@@ -1,7 +1,7 @@
 //! CPAL output. The realtime callback only pops from a lock-free ring buffer and bumps atomics: no
 //! allocation, locking or I/O. A feeder thread renders the mix ahead of the device.
 
-use crate::{Mixer, Segment};
+use crate::{Mixer, Plan};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::collections::{HashMap, VecDeque};
@@ -20,9 +20,15 @@ pub struct DeviceInfo {
 }
 
 enum Cmd {
-    Play { start: i64, plan: Vec<Segment> },
-    Plan(Vec<Segment>),
-    Limiter(bool),
+    Play {
+        start: i64,
+        plan: Plan,
+    },
+    /// `live`: more changes follow, so little is mixed ahead until the next plan that is not.
+    Plan {
+        plan: Plan,
+        live: bool,
+    },
     Stop,
 }
 
@@ -54,6 +60,10 @@ pub struct AudioEngine {
 }
 
 const CHUNK: usize = 512;
+/// How far the mix runs ahead of the device: far enough to open the next file without a gap, and, while a control is
+/// dragged, near enough to hear it at once.
+const AHEAD: Duration = Duration::from_millis(250);
+const LIVE_AHEAD: Duration = Duration::from_millis(60);
 
 impl AudioEngine {
     /// Opens the default output device on a dedicated thread (CPAL streams are not `Send` everywhere).
@@ -115,7 +125,8 @@ impl AudioEngine {
         self.device.as_ref().ok().map(|d| d.sample_rate)
     }
 
-    pub fn play(&self, start_sample: i64, plan: Vec<Segment>) {
+    pub fn play(&self, start_sample: i64, plan: impl Into<Plan>) {
+        let plan = plan.into();
         if self.device.is_ok() {
             self.shared.start.store(start_sample, Ordering::SeqCst);
             self.shared.played.store(0, Ordering::SeqCst);
@@ -127,13 +138,14 @@ impl AudioEngine {
         }
     }
 
-    pub fn set_plan(&self, plan: Vec<Segment>) {
-        let _ = self.tx.send(Cmd::Plan(plan));
+    pub fn set_plan(&self, plan: Plan) {
+        let _ = self.tx.send(Cmd::Plan { plan, live: false });
     }
 
-    /// Master limiter on or off (takes effect from the next rendered chunk).
-    pub fn set_limiter(&self, on: bool) {
-        let _ = self.tx.send(Cmd::Limiter(on));
+    /// Changes the mix while a control is being dragged: heard within about `LIVE_AHEAD`, once what was already mixed
+    /// has played. `set_plan` ends it.
+    pub fn set_live_plan(&self, plan: Plan) {
+        let _ = self.tx.send(Cmd::Plan { plan, live: true });
     }
 
     pub fn stop(&self) {
@@ -198,8 +210,7 @@ fn open(shared: Arc<Shared>) -> Result<(cpal::Stream, rtrb::Producer<f32>, Devic
     let config = supported.config();
     let rate = config.sample_rate;
     let channels = config.channels;
-    // ~250 ms of stereo audio.
-    let (producer, consumer) = rtrb::RingBuffer::<f32>::new(rate as usize / 4 * 2);
+    let (producer, consumer) = rtrb::RingBuffer::<f32>::new(samples(AHEAD, rate));
     let format = supported.sample_format();
     let err = |e: cpal::Error| tracing::error!("audio stream error: {e}");
     let stream = match format {
@@ -229,6 +240,11 @@ fn open(shared: Arc<Shared>) -> Result<(cpal::Stream, rtrb::Producer<f32>, Devic
             format: format!("{format:?}"),
         },
     ))
+}
+
+/// Interleaved stereo samples in `d`.
+fn samples(d: Duration, rate: u32) -> usize {
+    (d.as_secs_f64() * rate as f64) as usize * 2
 }
 
 fn callback<T>(
@@ -291,6 +307,8 @@ fn feeder(
     let mut mixer = Mixer::new(rate);
     let mut cursor: Option<i64> = None;
     let mut buf = vec![0.0f32; CHUNK * 2];
+    // Samples kept free in the ring.
+    let mut spare = 0;
     loop {
         let cmd = if cursor.is_some() {
             match rx.try_recv() {
@@ -307,6 +325,7 @@ fn feeder(
         };
         match cmd {
             Some(Cmd::Play { start, plan }) => {
+                spare = 0;
                 mixer.set_plan(plan);
                 if let Ok(mut q) = shared.track_peaks.lock() {
                     q.clear();
@@ -320,8 +339,10 @@ fn feeder(
                 shared.played.store(0, Ordering::SeqCst);
                 cursor = Some(start);
             }
-            Some(Cmd::Plan(plan)) => mixer.set_plan(plan),
-            Some(Cmd::Limiter(on)) => mixer.set_limiter(on),
+            Some(Cmd::Plan { plan, live }) => {
+                spare = if live { samples(AHEAD - LIVE_AHEAD, rate) } else { 0 };
+                mixer.set_plan(plan);
+            }
             Some(Cmd::Stop) => {
                 cursor = None;
                 shared.flush.store(true, Ordering::Release);
@@ -330,7 +351,7 @@ fn feeder(
         }
         let Some(pos) = cursor.as_mut() else { continue };
         let mut wrote = false;
-        while producer.slots() >= CHUNK * 2 {
+        while producer.slots() >= spare + CHUNK * 2 {
             for e in mixer.render(*pos, CHUNK, &mut buf) {
                 let _ = errors.send(e);
             }

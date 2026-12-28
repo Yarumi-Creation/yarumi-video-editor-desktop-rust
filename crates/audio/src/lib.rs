@@ -5,6 +5,7 @@ mod dynamics;
 mod engine;
 mod eq;
 mod mixer;
+mod peaks;
 mod plan;
 mod sync;
 
@@ -13,5 +14,6 @@ pub use dynamics::{CompSettings, Compressor, LIMITER_CEILING_DB, Limiter};
 pub use engine::{AudioEngine, DeviceInfo};
 pub use eq::{HIGH_HZ, LOW_HZ, MID_HZ, TrackEq};
 pub use mixer::Mixer;
-pub use plan::{BusMix, Envelope, Segment, plan};
+pub use peaks::{PEAK_RATE, Peaks, draw_wave};
+pub use plan::{BusMix, Envelope, Plan, Segment, Sound, clip_sound, plan};
 pub use sync::{Sync as AudioSync, offset as sync_offset};

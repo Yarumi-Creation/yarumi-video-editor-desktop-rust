@@ -1,12 +1,13 @@
 use std::f64::consts::FRAC_PI_2;
 use std::path::PathBuf;
+use std::sync::Arc;
 use yarumi_project::{AssetSource, Project};
 use yarumi_timeline::{Prop, Sequence, TrackKind, dip_strength};
 
 /// One audible clip, in output samples.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
-    pub path: PathBuf,
+    pub sound: Sound,
     /// Timeline sample range `[start, end)`.
     pub start: i64,
     pub end: i64,
@@ -73,21 +74,53 @@ fn db_to_gain(db: f64) -> f32 {
     if db <= -96.0 { 0.0 } else { 10f64.powf(db / 20.0) as f32 }
 }
 
-/// Audible segments at `rate` Hz: audio tracks only, honouring mute, solo and disabled clips. Clips in a
+/// What is heard of a sequence: its audible clips, then the master fader and limiter.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub segments: Vec<Segment>,
+    /// Linear gain of the master fader (0 = muted).
+    pub master: f32,
+    pub limiter: bool,
+}
+
+impl From<Vec<Segment>> for Plan {
+    fn from(segments: Vec<Segment>) -> Self {
+        Self {
+            segments,
+            master: 1.0,
+            limiter: false,
+        }
+    }
+}
+
+/// Where a segment's samples come from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sound {
+    File(PathBuf),
+    /// A nested sequence, mixed on its own.
+    Nest(Arc<Plan>),
+}
+
+impl<T: Into<PathBuf>> From<T> for Sound {
+    fn from(path: T) -> Self {
+        Self::File(path.into())
+    }
+}
+
+/// The mix at `rate` Hz: audio tracks only, honouring mute, solo and disabled clips. Clips in a
 /// cross dissolve are extended over its window and crossfaded with constant power; clips in a dip fade
 /// linearly to silence at the cut (envelope values sit on frame boundaries).
-pub fn plan(project: &Project, seq: &Sequence, rate: u32) -> Vec<Segment> {
+pub fn plan(project: &Project, seq: &Sequence, rate: u32) -> Plan {
     plan_at(project, seq, rate, 0)
 }
 
 /// Nesting deeper than this plays nothing (a guard; cycles are refused when clips are placed).
 const MAX_NEST_DEPTH: u32 = 8;
 
-fn plan_at(project: &Project, seq: &Sequence, rate: u32, depth: u32) -> Vec<Segment> {
+fn plan_at(project: &Project, seq: &Sequence, rate: u32, depth: u32) -> Plan {
     let audio = || seq.tracks.iter().filter(|t| t.kind == TrackKind::Audio);
     let any_solo = audio().any(|t| t.solo);
-    let s = |f| seq.rate.frame_to_sample(f, rate);
-    let mut out = Vec::new();
+    let mut segments = Vec::new();
     for t in audio().filter(|t| !t.muted && (!any_solo || t.solo)) {
         // A track on a muted bus is silent; a route to a bus that no longer exists goes to the master.
         let bus = t.bus.and_then(|id| seq.buses.iter().find(|b| b.id == id));
@@ -104,100 +137,115 @@ fn plan_at(project: &Project, seq: &Sequence, rate: u32, depth: u32) -> Vec<Segm
             let b = seq.buses.iter().find(|b| b.id == s.bus && !b.muted)?;
             Some((mix(b), db_to_gain(s.level)))
         });
+        let fader = db_to_gain(t.volume);
         for (i, c) in t.clips.iter().enumerate() {
-            if !c.enabled {
+            if !c.enabled || c.muted {
                 continue;
             }
-            if let Some(AssetSource::Sequence { id }) = project.asset(c.asset).map(|a| &a.source) {
-                if let Some(inner) = project.sequence(*id).filter(|_| depth < MAX_NEST_DEPTH) {
-                    let window = (s(c.start), s(c.end()));
-                    let volume = seq.param(c, Prop::Volume, c.start);
-                    let segs = nested(
-                        project,
-                        inner,
-                        rate,
-                        depth,
-                        t,
-                        volume,
-                        s(c.start) - s(c.source_in),
-                        window,
-                    );
-                    out.extend(segs.into_iter().map(|seg| Segment { bus, send, ..seg }));
+            segments.extend(clip_at(project, seq, t, i, rate, depth).into_iter().map(|mut s| {
+                s.gain *= fader;
+                if let Some(e) = &mut s.envelope {
+                    e.gains = e.gains.iter().map(|g| g * fader).collect();
                 }
-                continue;
-            }
-            let Some(AssetSource::Media { path, info }) = project.asset(c.asset).map(|a| &a.source) else {
-                continue;
-            };
-            if info.audio.is_none() {
-                continue;
-            }
-            // Cross dissolves overlap the clips and crossfade with constant power; dips keep each clip on
-            // its own side of the cut and fade it linearly to silence at the cut.
-            let dip = |i: usize| t.clips.get(i).is_some_and(|b| b.transition.dip_colour().is_some());
-            let (dip_in, dip_out) = (dip(i), dip(i + 1));
-            let fade_in = t.dissolve(i);
-            let fade_out = t.dissolve(i + 1);
-            let first = fade_in.filter(|_| !dip_in).map_or(c.start, |(s, _)| s);
-            let last = fade_out.filter(|_| !dip_out).map_or(c.end(), |(s, len)| s + len);
-            let progress = |f: i64, (s, len): (i64, i64)| ((f - s) as f64 / len as f64).clamp(0.0, 1.0);
-            let fader = db_to_gain(t.volume);
-            let gain = |f: i64| {
-                let mut g = db_to_gain(seq.param(c, Prop::Volume, f)) * fader;
-                if let Some(w) = fade_in {
-                    g *= if dip_in {
-                        1.0 - dip_strength(w, c.start, f as f64)
-                    } else {
-                        (progress(f, w) * FRAC_PI_2).sin()
-                    } as f32;
+                Segment {
+                    balance: [(1.0 - t.pan).min(1.0) as f32, (1.0 + t.pan).min(1.0) as f32],
+                    eq: t.eq.map(|g| g as f32),
+                    comp: comp_settings(&t.comp),
+                    bus,
+                    send,
+                    ..s
                 }
-                if let Some(w) = fade_out {
-                    g *= if dip_out {
-                        1.0 - dip_strength(w, c.end(), f as f64)
-                    } else {
-                        (progress(f, w) * FRAC_PI_2).cos()
-                    } as f32;
-                }
-                g
-            };
-            let shaped = !c.params.volume.is_still() || fade_in.is_some() || fade_out.is_some();
-            let seg = Segment {
-                path: path.clone(),
-                start: s(first),
-                end: s(last),
-                // Reversed: start from the end of the first frame shown and read backwards.
-                source_offset: if c.reversed {
-                    (s(c.play_frame(first) + 1) as f64 * c.speed).round() as i64
-                } else {
-                    (s(c.source_frame(first)) as f64 * c.speed).round() as i64
-                },
-                speed: if c.reversed { -c.speed } else { c.speed },
-                gain: db_to_gain(seq.param(c, Prop::Volume, c.start)) * fader,
-                balance: [(1.0 - t.pan).min(1.0) as f32, (1.0 + t.pan).min(1.0) as f32],
-                track: t.id,
-                eq: t.eq.map(|g| g as f32),
-                comp: comp_settings(&t.comp),
-                bus,
-                send,
-                envelope: shaped.then(|| Envelope {
-                    gains: (first..=last).map(gain).collect(),
-                    samples_per_frame: rate as f64 / seq.rate.to_f64(),
-                }),
-            };
-            if c.ramped() {
-                out.extend(ramp_segments(
-                    c,
-                    seg,
-                    (first, last),
-                    &s,
-                    rate as f64 / seq.rate.to_f64(),
-                ));
-            } else {
-                out.push(seg);
-            }
+            }));
         }
     }
-    out
+    Plan {
+        segments,
+        master: if seq.master_muted { 0.0 } else { db_to_gain(seq.master) },
+        limiter: seq.limiter,
+    }
+}
+
+/// What a clip sounds like before its track's fader, pan and effects: its gain, volume line, fades and transitions,
+/// also when it is muted or disabled (for drawing it).
+pub fn clip_sound(project: &Project, seq: &Sequence, track: usize, clip: usize, rate: u32) -> Vec<Segment> {
+    clip_at(project, seq, &seq.tracks[track], clip, rate, 0)
+}
+
+fn clip_at(
+    project: &Project,
+    seq: &Sequence,
+    t: &yarumi_timeline::Track,
+    i: usize,
+    rate: u32,
+    depth: u32,
+) -> Vec<Segment> {
+    let s = |f| seq.rate.frame_to_sample(f, rate);
+    let c = &t.clips[i];
+    let sound = match project.asset(c.asset).map(|a| &a.source) {
+        Some(AssetSource::Media { path, info }) if info.audio.is_some() => Sound::File(path.clone()),
+        Some(AssetSource::Sequence { id }) if depth < MAX_NEST_DEPTH => match project.sequence(*id) {
+            Some(inner) => Sound::Nest(Arc::new(plan_at(project, inner, rate, depth + 1))),
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    // Cross dissolves overlap the clips and crossfade with constant power; dips keep each clip on
+    // its own side of the cut and fade it linearly to silence at the cut.
+    let dip = |i: usize| t.clips.get(i).is_some_and(|b| b.transition.dip_colour().is_some());
+    let (dip_in, dip_out) = (dip(i), dip(i + 1));
+    let fade_in = t.dissolve(i);
+    let fade_out = t.dissolve(i + 1);
+    let first = fade_in.filter(|_| !dip_in).map_or(c.start, |(s, _)| s);
+    let last = fade_out.filter(|_| !dip_out).map_or(c.end(), |(s, len)| s + len);
+    let progress = |f: i64, (s, len): (i64, i64)| ((f - s) as f64 / len as f64).clamp(0.0, 1.0);
+    let clip_gain = db_to_gain(c.gain);
+    let gain = |f: i64| {
+        let mut g = db_to_gain(seq.param(c, Prop::Volume, f)) * clip_gain * c.fade_at(f) as f32;
+        if let Some(w) = fade_in {
+            g *= if dip_in {
+                1.0 - dip_strength(w, c.start, f as f64)
+            } else {
+                (progress(f, w) * FRAC_PI_2).sin()
+            } as f32;
+        }
+        if let Some(w) = fade_out {
+            g *= if dip_out {
+                1.0 - dip_strength(w, c.end(), f as f64)
+            } else {
+                (progress(f, w) * FRAC_PI_2).cos()
+            } as f32;
+        }
+        g
+    };
+    let faded = c.fade_in > 0 || c.fade_out > 0;
+    let shaped = !c.params.volume.is_still() || fade_in.is_some() || fade_out.is_some() || faded;
+    let seg = Segment {
+        sound,
+        start: s(first),
+        end: s(last),
+        // Reversed: start from the end of the first frame shown and read backwards.
+        source_offset: if c.reversed {
+            (s(c.play_frame(first) + 1) as f64 * c.speed).round() as i64
+        } else {
+            (s(c.source_frame(first)) as f64 * c.speed).round() as i64
+        },
+        speed: if c.reversed { -c.speed } else { c.speed },
+        gain: db_to_gain(seq.param(c, Prop::Volume, c.start)) * clip_gain,
+        balance: [1.0; 2],
+        track: t.id,
+        eq: [0.0; 3],
+        comp: comp_settings(&Default::default()),
+        bus: None,
+        send: None,
+        envelope: shaped.then(|| Envelope {
+            gains: (first..=last).map(gain).collect(),
+            samples_per_frame: rate as f64 / seq.rate.to_f64(),
+        }),
+    };
+    if c.ramped() {
+        return ramp_segments(c, seg, (first, last), &s, rate as f64 / seq.rate.to_f64());
+    }
+    vec![seg]
 }
 
 /// A speed-ramped clip as one segment per run of frames with the same ramp value, each reading the media
@@ -245,53 +293,6 @@ fn ramp_segments(
         run = end;
     }
     out
-}
-
-/// The nested sequence's segments moved into the clip's place and cut to it: they play through the
-/// outer track (its fader, pan, EQ, compressor and bus) with the clip's volume at its start.
-// shortcut: inside a nest, the inner tracks' EQ, compressors and buses are replaced by the outer track's,
-// and the outer clip's keyframed volume and transitions are not applied; carry both when nests need them.
-#[allow(clippy::too_many_arguments)]
-fn nested(
-    project: &Project,
-    inner: &Sequence,
-    rate: u32,
-    depth: u32,
-    t: &yarumi_timeline::Track,
-    volume: f64,
-    shift: i64,
-    (lo, hi): (i64, i64),
-) -> Vec<Segment> {
-    let g = db_to_gain(volume) * db_to_gain(t.volume);
-    let bal = [(1.0 - t.pan).min(1.0) as f32, (1.0 + t.pan).min(1.0) as f32];
-    plan_at(project, inner, rate, depth + 1)
-        .into_iter()
-        .filter_map(|mut seg| {
-            seg.start += shift;
-            seg.end = (seg.end + shift).min(hi);
-            let cut = (lo - seg.start).max(0);
-            seg.start += cut;
-            seg.source_offset += (cut as f64 * seg.speed).round() as i64;
-            if seg.start >= seg.end {
-                return None;
-            }
-            seg.gain *= g;
-            if let Some(e) = &mut seg.envelope {
-                let skip = (cut as f64 / e.samples_per_frame).round() as usize;
-                let gains: Vec<f32> = e.gains.iter().skip(skip).map(|v| v * g).collect();
-                e.gains = if gains.is_empty() {
-                    vec![0.0].into()
-                } else {
-                    gains.into()
-                };
-            }
-            seg.balance = [seg.balance[0] * bal[0], seg.balance[1] * bal[1]];
-            seg.track = t.id;
-            seg.eq = t.eq.map(|v| v as f32);
-            seg.comp = comp_settings(&t.comp);
-            Some(seg)
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -342,7 +343,7 @@ mod tests {
             mode: PlaceMode::Overwrite,
         })
         .unwrap();
-        let segs = plan(&p, ed.sequence(), 48_000);
+        let segs = plan(&p, ed.sequence(), 48_000).segments;
         assert_eq!(segs.len(), 2);
         assert_eq!(
             (segs[0].start, segs[0].end, segs[0].source_offset),
@@ -388,20 +389,23 @@ mod tests {
                 pan: None,
             })
             .unwrap();
-        let segs = plan(&inner_p, outer.sequence(), 48_000);
-        // A2's clip (frames 0..10) is before the nest's in point; A1's clip (30..90) starts right at it.
+        let segs = plan(&inner_p, outer.sequence(), 48_000).segments;
         assert_eq!(segs.len(), 1, "{segs:?}");
         assert_eq!(
             (segs[0].start, segs[0].end, segs[0].source_offset),
-            (96_000, 168_000, 24_000)
+            (96_000, 168_000, 48_000)
         );
         assert_eq!((segs[0].track, segs[0].gain), (oa1, db_to_gain(-6.0)));
+        let Sound::Nest(inside) = &segs[0].sound else {
+            panic!("a nest is mixed on its own")
+        };
+        assert_eq!(**inside, plan(&p, ed.sequence(), 48_000), "as when it is played alone");
 
         ed.execute(flags(a2, None, Some(true))).unwrap();
-        assert_eq!(plan(&p, ed.sequence(), 48_000).len(), 1, "solo A2 silences A1");
+        assert_eq!(plan(&p, ed.sequence(), 48_000).segments.len(), 1, "solo A2 silences A1");
         ed.execute(flags(a2, Some(true), None)).unwrap();
         assert!(
-            plan(&p, ed.sequence(), 48_000).is_empty(),
+            plan(&p, ed.sequence(), 48_000).segments.is_empty(),
             "muted solo track is silent too"
         );
     }
@@ -414,7 +418,7 @@ mod envelope_tests {
     #[test]
     fn envelope_interpolates_between_frames() {
         let seg = Segment {
-            path: "x".into(),
+            sound: "x".into(),
             start: 1000,
             end: 1300,
             source_offset: 0,
@@ -496,7 +500,7 @@ mod dissolve_tests {
             frames: 10,
         })
         .unwrap();
-        let segs = plan(&p, ed.sequence(), 48_000);
+        let segs = plan(&p, ed.sequence(), 48_000).segments;
         let spf = 1600; // samples per frame at 30 fps
         assert_eq!((segs[0].start, segs[0].end), (0, 35 * spf));
         assert_eq!(
@@ -523,7 +527,7 @@ mod dissolve_tests {
             frames: 10,
         })
         .unwrap();
-        let segs = plan(&p, ed.sequence(), 48_000);
+        let segs = plan(&p, ed.sequence(), 48_000).segments;
         assert_eq!(
             (segs[0].end, segs[1].start, segs[1].source_offset),
             (cut, cut, 60 * spf)
@@ -587,7 +591,7 @@ mod mix_tests {
             pan: Some(-0.5),
         })
         .unwrap();
-        let seg = &plan(&p, ed.sequence(), 48_000)[0];
+        let seg = &plan(&p, ed.sequence(), 48_000).segments[0];
         assert_eq!(seg.gain, db_to_gain(-6.0));
         assert_eq!(seg.balance, [1.0, 0.5]);
         assert_eq!(seg.bus, None);
@@ -602,11 +606,11 @@ mod mix_tests {
         .unwrap();
         bus.volume = -12.0;
         ed.execute(EditCommand::SetBus { bus: bus.clone() }).unwrap();
-        let routed = plan(&p, ed.sequence(), 48_000)[0].bus.expect("routed");
+        let routed = plan(&p, ed.sequence(), 48_000).segments[0].bus.expect("routed");
         assert_eq!((routed.id, routed.gain), (bus.id, db_to_gain(-12.0)));
         bus.muted = true;
         ed.execute(EditCommand::SetBus { bus }).unwrap();
-        assert!(plan(&p, ed.sequence(), 48_000).is_empty());
+        assert!(plan(&p, ed.sequence(), 48_000).segments.is_empty());
         ed.undo();
         ed.undo();
         ed.undo();
@@ -617,6 +621,6 @@ mod mix_tests {
         };
         ed.execute(pan_only).unwrap();
         assert_eq!(ed.sequence().tracks[3].pan, 1.0, "clamped");
-        assert_eq!(plan(&p, ed.sequence(), 48_000)[0].balance, [0.0, 1.0]);
+        assert_eq!(plan(&p, ed.sequence(), 48_000).segments[0].balance, [0.0, 1.0]);
     }
 }

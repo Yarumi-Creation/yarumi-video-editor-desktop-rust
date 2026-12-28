@@ -24,6 +24,7 @@ fn coef(ms: f32, rate: u32) -> f32 {
 
 /// Hard-knee compressor. The detected peak level is smoothed with the attack and release times, and
 /// the gain follows the static curve of that level.
+#[derive(Clone)]
 pub struct Compressor {
     pub settings: CompSettings,
     attack: f32,
@@ -80,6 +81,7 @@ impl Compressor {
 /// Peak limiter with instant attack (so the output never exceeds the ceiling) and a 50 ms release.
 // shortcut: no look-ahead, so very fast transients are flattened rather than ducked smoothly; add a
 // look-ahead delay if limiting artifacts are audible on percussive material.
+#[derive(Clone)]
 pub struct Limiter {
     ceiling: f32,
     release: f32,

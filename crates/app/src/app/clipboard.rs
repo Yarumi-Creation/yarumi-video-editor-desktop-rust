@@ -8,7 +8,7 @@ use yarumi_timeline::{Clip, EditCommand, LinkId, PlaceMode};
 
 /// Copies of `clips` (track index, clip) moved so the earliest starts at `at`, with new ids and new links
 /// (clips linked to each other in the copy stay linked to each other only).
-fn pasted(clips: &[(usize, Clip)], at: i64) -> Vec<(usize, Clip)> {
+pub(super) fn pasted(clips: &[(usize, Clip)], at: i64) -> Vec<(usize, Clip)> {
     let first = clips.iter().map(|(_, c)| c.start).min().unwrap_or(at);
     let mut links: HashMap<LinkId, LinkId> = HashMap::new();
     clips
@@ -18,6 +18,7 @@ fn pasted(clips: &[(usize, Clip)], at: i64) -> Vec<(usize, Clip)> {
             c.id = ClipId::new();
             c.start += at - first;
             c.link = c.link.map(|l| *links.entry(l).or_default());
+            c.group = c.group.map(|g| *links.entry(g).or_default());
             (*t, c)
         })
         .collect()

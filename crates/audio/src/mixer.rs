@@ -1,34 +1,63 @@
-use crate::{BusMix, CompSettings, Compressor, Limiter, Segment, TrackEq};
+use crate::{BusMix, CompSettings, Compressor, Limiter, Plan, Segment, Sound, TrackEq};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use yarumi_core::TrackId;
 use yarumi_media::AudioDecoder;
 
-/// A track heard in one `render`: id, EQ gains, compressor, main bus, aux send.
-type Used = (
-    yarumi_core::TrackId,
-    [f32; 3],
-    CompSettings,
-    Option<BusMix>,
-    Option<(BusMix, f32)>,
-);
+/// What the mix remembers from one block to the next. Cloned to render a block twice.
+#[derive(Clone, Default)]
+struct Memory {
+    eqs: HashMap<TrackId, TrackEq>,
+    /// Per track and bus.
+    comps: HashMap<TrackId, Compressor>,
+    limiter: Option<Limiter>,
+    /// Of the nested sequences, by track and start.
+    nests: HashMap<(TrackId, i64), Memory>,
+}
 
-/// Mixes plan segments into interleaved stereo f32. One decoder per segment, so split clips of the
-/// same file do not make a shared decoder seek back and forth on every chunk.
+/// One decoder per segment, so split clips of the same file do not make a shared decoder seek back and forth on every
+/// block.
+#[derive(Default)]
+struct Decoders {
+    files: HashMap<(PathBuf, i64), AudioDecoder>,
+    nests: HashMap<(TrackId, i64), Decoders>,
+}
+
+impl Decoders {
+    /// Closes the files that `plan` does not read.
+    fn keep(&mut self, plan: &Plan) {
+        self.files.retain(|(p, s), _| {
+            plan.segments
+                .iter()
+                .any(|g| g.start == *s && matches!(&g.sound, Sound::File(q) if p == q))
+        });
+        self.nests.retain(|key, d| {
+            let nest = plan.segments.iter().find_map(|g| match &g.sound {
+                Sound::Nest(inner) if (g.track, g.start) == *key => Some(inner),
+                _ => None,
+            });
+            nest.map(|inner| d.keep(inner)).is_some()
+        });
+    }
+}
+
+struct Context<'a> {
+    rate: u32,
+    failed: &'a mut HashMap<PathBuf, String>,
+    errors: Vec<String>,
+}
+
+/// Mixes a plan into interleaved stereo f32.
 pub struct Mixer {
     rate: u32,
-    plan: Vec<Segment>,
-    decoders: HashMap<(PathBuf, i64), AudioDecoder>,
+    plan: Plan,
+    /// The plan until the last change, faded out over the next block.
+    before: Option<Plan>,
+    memory: Memory,
+    decoders: Decoders,
     failed: HashMap<PathBuf, String>,
     /// Post-fader, post-pan peak per track (and post-fader per bus, keyed by bus id) over the last `render`.
-    track_peaks: HashMap<yarumi_core::TrackId, f32>,
-    /// Per-track and per-bus mix buffers, reused between calls.
-    buffers: HashMap<yarumi_core::TrackId, Vec<f32>>,
-    /// Per-track EQ with filter memory carried across contiguous calls.
-    eqs: HashMap<yarumi_core::TrackId, TrackEq>,
-    /// Per-track and per-bus compressor with its envelope.
-    comps: HashMap<yarumi_core::TrackId, Compressor>,
-    /// Master limiter, when on (otherwise the mix is hard-clipped at 0 dBFS).
-    limiter: Option<Limiter>,
+    track_peaks: HashMap<TrackId, f32>,
     /// Timeline sample the next contiguous `render` starts at.
     next: Option<i64>,
 }
@@ -37,232 +66,261 @@ impl Mixer {
     pub fn new(rate: u32) -> Self {
         Self {
             rate,
-            plan: Vec::new(),
-            decoders: HashMap::new(),
+            plan: Vec::new().into(),
+            before: None,
+            memory: Memory::default(),
+            decoders: Decoders::default(),
             failed: HashMap::new(),
             track_peaks: HashMap::new(),
-            buffers: HashMap::new(),
-            eqs: HashMap::new(),
-            comps: HashMap::new(),
-            limiter: None,
             next: None,
         }
     }
 
-    /// Turns the master limiter (ceiling `LIMITER_CEILING_DB`) on or off.
-    pub fn set_limiter(&mut self, on: bool) {
-        if on != self.limiter.is_some() {
-            self.limiter = on.then(|| Limiter::new(self.rate));
-        }
-    }
-
-    pub fn set_plan(&mut self, plan: Vec<Segment>) {
-        self.decoders
-            .retain(|(p, s), _| plan.iter().any(|g| &g.path == p && g.start == *s));
+    /// Changes what is played. When it is playing, the next block fades from the old mix to the new one, so that no
+    /// change, whatever it is, makes a click.
+    pub fn set_plan(&mut self, plan: impl Into<Plan>) {
+        let old = std::mem::replace(&mut self.plan, plan.into());
         self.failed.clear();
-        let known = |t: &yarumi_core::TrackId| {
-            plan.iter()
-                .any(|s| s.track == *t || s.bus.is_some_and(|b| b.id == *t) || s.send.is_some_and(|(b, _)| b.id == *t))
-        };
-        self.eqs.retain(|t, _| known(t));
-        self.comps.retain(|t, _| known(t));
-        self.buffers.retain(|t, _| known(t));
-        self.plan = plan;
+        if self.before.is_none() && self.next.is_some() {
+            self.before = Some(old);
+        }
     }
 
     /// Fills `out` (interleaved stereo, `frames * 2` long) for timeline samples `[start, start + frames)`.
-    /// Each track is mixed into its own buffer, run through its EQ and compressor, metered, then summed
-    /// into its bus or the master; each bus then runs its compressor and fader, is metered and summed.
     /// Returns errors for files that could not be decoded (each reported once per plan).
     pub fn render(&mut self, start: i64, frames: usize, out: &mut [f32]) -> Vec<String> {
-        out.fill(0.0);
-        self.track_peaks.clear();
+        let before = self.before.take();
+        let changed = before.is_some();
+        // After a seek what was remembered belongs to the old position, and there is nothing to fade from.
+        let before = before.filter(|_| self.next == Some(start));
         if self.next != Some(start) {
-            // A seek: filter memory belongs to the old position.
-            for eq in self.eqs.values_mut() {
-                eq.reset();
-            }
-            for c in self.comps.values_mut() {
-                c.reset();
-            }
-            if let Some(l) = &mut self.limiter {
-                l.reset();
-            }
+            self.memory = Memory::default();
         }
         self.next = Some(start + frames as i64);
-        let end = start + frames as i64;
-        let mut errors = Vec::new();
-        let Self {
-            rate,
-            plan,
-            decoders,
-            failed,
-            buffers,
-            ..
-        } = self;
-        let mut used: Vec<Used> = Vec::new();
-        for seg in plan.iter() {
-            let (from, to) = (start.max(seg.start), end.min(seg.end));
-            if from >= to || failed.contains_key(&seg.path) {
-                continue;
-            }
-            let key = (seg.path.clone(), seg.start);
-            if !decoders.contains_key(&key) {
-                match AudioDecoder::open(&seg.path, *rate) {
-                    Ok(d) => {
-                        decoders.insert(key.clone(), d);
-                    }
-                    Err(e) => {
-                        errors.push(e.to_string());
-                        failed.insert(seg.path.clone(), e.to_string());
-                        continue;
-                    }
-                }
-            }
-            let buf = buffers.entry(seg.track).or_default();
-            if !used.iter().any(|(t, ..)| *t == seg.track) {
-                used.push((seg.track, seg.eq, seg.comp, seg.bus, seg.send));
-                buf.clear();
-                buf.resize(frames * 2, 0.0);
-            }
-            let dec = decoders.get_mut(&key).expect("inserted above");
-            let n = (to - from) as usize;
-            let read = if seg.speed == 1.0 {
-                dec.read(seg.source_offset + (from - seg.start), n)
-            } else if seg.speed > 0.0 {
-                let a = (from - seg.start) as f64 * seg.speed;
-                let base = a.floor() as i64;
-                let need = ((to - seg.start) as f64 * seg.speed).floor() as i64 - base + 2;
-                dec.read(seg.source_offset + base, need as usize)
-                    .map(|src| varispeed(&src, a - base as f64, seg.speed, n))
-            } else {
-                // Reversed: positions run downwards from `source_offset`. Reading from the start of the
-                // second the block falls in keeps the decoder's buffer between blocks instead of seeking
-                // back for every block.
-                // shortcut: copies up to a second of samples per block; a backwards block cache would be leaner.
-                let first = seg.source_offset as f64 + (from - seg.start) as f64 * seg.speed;
-                let last = first + (n as f64 - 1.0) * seg.speed;
-                let chunk = *rate as i64;
-                let lo = ((last.floor() as i64 - 1).max(0)).div_euclid(chunk) * chunk;
-                let hi = first.ceil() as i64 + 2;
-                dec.read(lo, (hi - lo).max(1) as usize)
-                    .map(|src| varispeed(&src, (first - lo as f64).max(0.0), seg.speed, n))
-            };
-            match read {
-                Ok(samples) => {
-                    let off = (from - start) as usize * 2;
-                    let dst = &mut buf[off..off + samples.len()];
-                    let [bl, br] = seg.balance;
-                    for (i, (o, s)) in dst
-                        .as_chunks_mut::<2>()
-                        .0
-                        .iter_mut()
-                        .zip(samples.as_chunks::<2>().0)
-                        .enumerate()
-                    {
-                        let g = if seg.envelope.is_some() {
-                            seg.gain_at(from + i as i64)
-                        } else {
-                            seg.gain
-                        };
-                        o[0] += s[0] * g * bl;
-                        o[1] += s[1] * g * br;
-                    }
-                }
-                Err(e) => {
-                    errors.push(e.to_string());
-                    failed.insert(seg.path.clone(), e.to_string());
-                }
-            }
-        }
-        let mut buses: Vec<BusMix> = Vec::new();
-        // The bus's buffer, cleared the first time a track feeds it in this call.
-        let mut bus_buf = |buffers: &mut HashMap<yarumi_core::TrackId, Vec<f32>>, b: BusMix| {
-            let bb = buffers.entry(b.id).or_default();
-            if !buses.iter().any(|x| x.id == b.id) {
-                buses.push(b);
-                bb.clear();
-                bb.resize(frames * 2, 0.0);
-            }
+        let mut cx = Context {
+            rate: self.rate,
+            failed: &mut self.failed,
+            errors: Vec::new(),
         };
-        for (track, gains, comp, bus, send) in used {
-            let mut buf = self.buffers.remove(&track).expect("filled above");
-            let buf = &mut buf;
-            if gains != [0.0; 3] {
-                let eq = self.eqs.entry(track).or_insert_with(|| TrackEq::new(gains, self.rate));
-                if eq.gains != gains {
-                    *eq = TrackEq::new(gains, self.rate);
-                }
-                eq.process(buf);
+        let mut old = before.map(|plan| {
+            let (mut memory, mut old) = (self.memory.clone(), vec![0.0; out.len()]);
+            mix(
+                &plan,
+                &mut memory,
+                &mut self.decoders,
+                &mut cx,
+                start,
+                frames,
+                &mut old,
+                &mut HashMap::new(),
+            );
+            old
+        });
+        self.track_peaks.clear();
+        mix(
+            &self.plan,
+            &mut self.memory,
+            &mut self.decoders,
+            &mut cx,
+            start,
+            frames,
+            out,
+            &mut self.track_peaks,
+        );
+        if let Some(old) = &mut old {
+            for (i, (o, was)) in out.iter_mut().zip(old).enumerate() {
+                let w = (i / 2 + 1) as f32 / frames as f32;
+                *o = *was + (*o - *was) * w;
             }
-            self.compress(track, comp, buf);
-            let peak = buf.iter().fold(0f32, |m, v| m.max(v.abs()));
-            self.track_peaks.insert(track, peak);
-            if let Some((b, g)) = send {
-                bus_buf(&mut self.buffers, b);
-                for (o, v) in self
-                    .buffers
-                    .get_mut(&b.id)
-                    .expect("made above")
-                    .iter_mut()
-                    .zip(buf.iter())
-                {
-                    *o += v * g;
-                }
-            }
-            let dst: &mut [f32] = match bus {
-                Some(b) => {
-                    bus_buf(&mut self.buffers, b);
-                    self.buffers.get_mut(&b.id).expect("made above")
-                }
-                None => out,
-            };
-            for (o, v) in dst.iter_mut().zip(buf.iter()) {
-                *o += v;
-            }
-            self.buffers.insert(track, std::mem::take(buf));
         }
-        for b in buses {
-            let mut buf = self.buffers.remove(&b.id).expect("filled above");
-            self.compress(b.id, b.comp, &mut buf);
-            for v in buf.iter_mut() {
-                *v *= b.gain;
-            }
-            let peak = buf.iter().fold(0f32, |m, v| m.max(v.abs()));
-            self.track_peaks.insert(b.id, peak);
-            for (o, v) in out.iter_mut().zip(buf.iter()) {
-                *o += v;
-            }
-            self.buffers.insert(b.id, buf);
-        }
-        if let Some(l) = &mut self.limiter {
-            l.process(out);
+        if changed {
+            self.decoders.keep(&self.plan);
         }
         for s in out.iter_mut() {
             *s = s.clamp(-1.0, 1.0);
         }
-        errors
-    }
-
-    /// Runs the compressor kept for `id` (a track or bus) over `buf`, unless `comp` is off.
-    fn compress(&mut self, id: yarumi_core::TrackId, comp: CompSettings, buf: &mut [f32]) {
-        if comp.is_off() {
-            return;
-        }
-        let c = self.comps.entry(id).or_insert_with(|| Compressor::new(comp, self.rate));
-        if c.settings != comp {
-            // New settings keep the envelope so dragging a value does not click.
-            let mut fresh = Compressor::new(comp, self.rate);
-            std::mem::swap(c, &mut fresh);
-            c.take_envelope(&fresh);
-        }
-        c.process(buf);
+        cx.errors
     }
 
     /// Peak per track over the last `render` (tracks with no audible clip in it are absent).
-    pub fn track_peaks(&self) -> &HashMap<yarumi_core::TrackId, f32> {
+    pub fn track_peaks(&self) -> &HashMap<TrackId, f32> {
         &self.track_peaks
     }
+}
+
+/// Each track is mixed into its own buffer, run through its EQ and compressor, metered, then summed into its bus or the
+/// master; each bus then runs its compressor and fader, is metered and summed; then the master fader and limiter.
+#[allow(clippy::too_many_arguments)]
+fn mix(
+    plan: &Plan,
+    memory: &mut Memory,
+    decoders: &mut Decoders,
+    cx: &mut Context,
+    start: i64,
+    frames: usize,
+    out: &mut [f32],
+    peaks: &mut HashMap<TrackId, f32>,
+) {
+    out.fill(0.0);
+    let end = start + frames as i64;
+    // Tracks heard in this block, each with a segment of it for the track's settings.
+    let mut tracks: Vec<(&Segment, Vec<f32>)> = Vec::new();
+    for seg in &plan.segments {
+        let (from, to) = (start.max(seg.start), end.min(seg.end));
+        if from >= to {
+            continue;
+        }
+        let Some(samples) = read(seg, memory, decoders, cx, from, to) else {
+            continue;
+        };
+        let k = tracks
+            .iter()
+            .position(|(s, _)| s.track == seg.track)
+            .unwrap_or_else(|| {
+                tracks.push((seg, vec![0.0; frames * 2]));
+                tracks.len() - 1
+            });
+        let off = (from - start) as usize * 2;
+        let [bl, br] = seg.balance;
+        let dst = tracks[k].1[off..].as_chunks_mut::<2>().0;
+        for (i, (o, s)) in dst.iter_mut().zip(samples.as_chunks::<2>().0).enumerate() {
+            let g = seg.gain_at(from + i as i64);
+            o[0] += s[0] * g * bl;
+            o[1] += s[1] * g * br;
+        }
+    }
+    let mut buses: Vec<(BusMix, Vec<f32>)> = Vec::new();
+    let mut feed = |b: BusMix, buf: &[f32], gain: f32| {
+        let k = buses.iter().position(|(x, _)| x.id == b.id).unwrap_or_else(|| {
+            buses.push((b, vec![0.0; frames * 2]));
+            buses.len() - 1
+        });
+        for (o, v) in buses[k].1.iter_mut().zip(buf) {
+            *o += v * gain;
+        }
+    };
+    for (seg, mut buf) in tracks {
+        if seg.eq != [0.0; 3] {
+            let eq = memory
+                .eqs
+                .entry(seg.track)
+                .or_insert_with(|| TrackEq::new(seg.eq, cx.rate));
+            if eq.gains != seg.eq {
+                *eq = TrackEq::new(seg.eq, cx.rate);
+            }
+            eq.process(&mut buf);
+        }
+        compress(memory, cx.rate, seg.track, seg.comp, &mut buf);
+        peaks.insert(seg.track, peak(&buf));
+        if let Some((b, g)) = seg.send {
+            feed(b, &buf, g);
+        }
+        match seg.bus {
+            Some(b) => feed(b, &buf, 1.0),
+            None => out.iter_mut().zip(&buf).for_each(|(o, v)| *o += v),
+        }
+    }
+    for (b, mut buf) in buses {
+        compress(memory, cx.rate, b.id, b.comp, &mut buf);
+        buf.iter_mut().for_each(|v| *v *= b.gain);
+        peaks.insert(b.id, peak(&buf));
+        out.iter_mut().zip(&buf).for_each(|(o, v)| *o += v);
+    }
+    if plan.master != 1.0 {
+        out.iter_mut().for_each(|v| *v *= plan.master);
+    }
+    if plan.limiter {
+        memory.limiter.get_or_insert_with(|| Limiter::new(cx.rate)).process(out);
+    } else {
+        memory.limiter = None;
+    }
+}
+
+fn peak(buf: &[f32]) -> f32 {
+    buf.iter().fold(0f32, |m, v| m.max(v.abs()))
+}
+
+/// Runs the compressor kept for `id` (a track or bus) over `buf`, unless `comp` is off.
+fn compress(memory: &mut Memory, rate: u32, id: TrackId, comp: CompSettings, buf: &mut [f32]) {
+    if comp.is_off() {
+        return;
+    }
+    let c = memory.comps.entry(id).or_insert_with(|| Compressor::new(comp, rate));
+    if c.settings != comp {
+        // New settings keep the envelope so dragging a value does not pump.
+        let old = std::mem::replace(c, Compressor::new(comp, rate));
+        c.take_envelope(&old);
+    }
+    c.process(buf);
+}
+
+/// A segment's own samples for timeline samples `[from, to)`, or `None` when its file cannot be read.
+fn read(
+    seg: &Segment,
+    memory: &mut Memory,
+    decoders: &mut Decoders,
+    cx: &mut Context,
+    from: i64,
+    to: i64,
+) -> Option<Vec<f32>> {
+    let n = (to - from) as usize;
+    let path = match &seg.sound {
+        Sound::File(path) => path,
+        Sound::Nest(plan) => {
+            let key = (seg.track, seg.start);
+            let mut buf = vec![0.0; n * 2];
+            mix(
+                plan,
+                memory.nests.entry(key).or_default(),
+                decoders.nests.entry(key).or_default(),
+                cx,
+                seg.source_offset + (from - seg.start),
+                n,
+                &mut buf,
+                &mut HashMap::new(),
+            );
+            return Some(buf);
+        }
+    };
+    if cx.failed.contains_key(path) {
+        return None;
+    }
+    let mut fail = |e: yarumi_media::MediaError| {
+        cx.errors.push(e.to_string());
+        cx.failed.insert(path.clone(), e.to_string());
+    };
+    let dec = match decoders.files.entry((path.clone(), seg.start)) {
+        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+        std::collections::hash_map::Entry::Vacant(e) => match AudioDecoder::open(path, cx.rate) {
+            Ok(d) => e.insert(d),
+            Err(err) => {
+                fail(err);
+                return None;
+            }
+        },
+    };
+    let samples = if seg.speed == 1.0 {
+        dec.read(seg.source_offset + (from - seg.start), n)
+    } else if seg.speed > 0.0 {
+        let a = (from - seg.start) as f64 * seg.speed;
+        let base = a.floor() as i64;
+        let need = ((to - seg.start) as f64 * seg.speed).floor() as i64 - base + 2;
+        dec.read(seg.source_offset + base, need as usize)
+            .map(|src| varispeed(&src, a - base as f64, seg.speed, n))
+    } else {
+        // Reversed: positions run downwards from `source_offset`. Reading from the start of the
+        // second the block falls in keeps the decoder's buffer between blocks instead of seeking
+        // back for every block.
+        // shortcut: copies up to a second of samples per block; a backwards block cache would be leaner.
+        let first = seg.source_offset as f64 + (from - seg.start) as f64 * seg.speed;
+        let last = first + (n as f64 - 1.0) * seg.speed;
+        let chunk = cx.rate as i64;
+        let lo = ((last.floor() as i64 - 1).max(0)).div_euclid(chunk) * chunk;
+        let hi = first.ceil() as i64 + 2;
+        dec.read(lo, (hi - lo).max(1) as usize)
+            .map(|src| varispeed(&src, (first - lo as f64).max(0.0), seg.speed, n))
+    };
+    samples.map_err(fail).ok()
 }
 
 /// `n` stereo frames read from interleaved `src` starting at fractional frame `at`, stepping `step` source

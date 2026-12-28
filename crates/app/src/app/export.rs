@@ -210,7 +210,7 @@ impl App {
     }
 
     /// One file is converted to the chosen output file; two or more become a batch.
-    fn choose_inputs(&mut self, paths: Vec<PathBuf>) {
+    pub(super) fn choose_inputs(&mut self, paths: Vec<PathBuf>) {
         let Some(first) = paths.first().cloned() else { return };
         self.export.batch = if paths.len() > 1 {
             paths.into_iter().map(|p| (p, "queued".to_string())).collect()

@@ -1383,3 +1383,151 @@ fn switching_angle_cuts_at_the_playhead_in_one_undo_step() {
     assert_eq!(e.sequence().tracks[0].clips.len(), 1);
     assert_eq!(e.sequence().tracks[0].clips[0].angle, Some(0));
 }
+
+/// A linked pair and a lone clip on V1/A1, V2.
+fn three() -> (Editor, [ClipId; 3]) {
+    let mut e = Editor::new(Sequence::new("S", FrameRate::fps(25), 1920, 1080));
+    let t: Vec<_> = e.sequence().tracks.iter().map(|t| t.id).collect();
+    let clip = |start| Clip::new(AssetId::new(), "c", start, 50, Some(200));
+    let (mut v, mut a, lone) = (clip(0), clip(0), clip(100));
+    let link = yarumi_timeline::LinkId::new();
+    (v.link, a.link) = (Some(link), Some(link));
+    let ids = [v.id, a.id, lone.id];
+    e.execute(C::PlaceMany {
+        items: vec![(t[0], v), (t[3], a), (t[1], lone)],
+        mode: PlaceMode::Overwrite,
+    })
+    .unwrap();
+    (e, ids)
+}
+
+#[test]
+fn many_clips_move_as_one_step_and_all_or_nothing() {
+    let (mut e, ids) = three();
+    let t: Vec<_> = e.sequence().tracks.iter().map(|t| t.id).collect();
+    let before = e.sequence().clone();
+    let to = vec![(ids[0], t[1], 30), (ids[1], t[3], 30), (ids[2], t[2], 130)];
+    let cmd = C::MoveMany {
+        to,
+        mode: PlaceMode::Overwrite,
+    };
+    let shown = e.preview(&cmd).unwrap();
+    assert_eq!(e.sequence(), &before, "a preview changes nothing");
+    e.execute(cmd).unwrap();
+    assert_eq!(e.sequence(), &shown, "the preview is what the edit does");
+    let at = |e: &Editor, id| {
+        let (ti, ci) = e.sequence().find_clip(id).unwrap();
+        (ti, e.sequence().tracks[ti].clips[ci].start)
+    };
+    assert_eq!(ids.map(|id| at(&e, id)), [(1, 30), (3, 30), (2, 130)]);
+    e.undo();
+    assert_eq!(e.sequence(), &before, "one undo step");
+
+    // A clip that cannot go where it should keeps the others back too.
+    let wrong = C::MoveMany {
+        to: vec![(ids[2], t[2], 0), (ids[1], t[0], 0)],
+        mode: PlaceMode::Overwrite,
+    };
+    assert!(e.execute(wrong).is_err());
+    assert_eq!(e.sequence(), &before);
+}
+
+#[test]
+fn an_insert_pushes_and_loses_nothing() {
+    let (mut e, ids) = three();
+    let t: Vec<_> = e.sequence().tracks.iter().map(|t| t.id).collect();
+    // The lone clip lands in the middle of the pair's picture, which is split and pushed.
+    e.execute(C::MoveMany {
+        to: vec![(ids[2], t[0], 20)],
+        mode: PlaceMode::Insert,
+    })
+    .unwrap();
+    let v1: Vec<_> = e.sequence().tracks[0]
+        .clips
+        .iter()
+        .map(|c| (c.start, c.end()))
+        .collect();
+    assert_eq!(v1, [(0, 20), (20, 70), (70, 100)]);
+
+    // Two clips with a gap between them open one gap for both.
+    let (mut e, _) = three();
+    let new = |start| Clip::new(AssetId::new(), "n", start, 10, Some(10));
+    e.execute(C::PlaceMany {
+        items: vec![(t[0], new(0)), (t[0], new(30))]
+            .into_iter()
+            .map(|(_, c)| (e.sequence().tracks[0].id, c))
+            .collect(),
+        mode: PlaceMode::Insert,
+    })
+    .unwrap();
+    let v1: Vec<_> = e.sequence().tracks[0]
+        .clips
+        .iter()
+        .map(|c| (c.start, c.end()))
+        .collect();
+    assert_eq!(v1, [(0, 10), (30, 40), (40, 90)]);
+}
+
+#[test]
+fn links_groups_and_sound_of_clips() {
+    let (mut e, ids) = three();
+    assert_eq!(e.sequence().together(ids[0]).len(), 2);
+    let run = |e: &mut Editor, c| e.execute(c).unwrap();
+    run(
+        &mut e,
+        C::SetGroup {
+            clips: vec![ids[0], ids[2]],
+            group: Some(yarumi_timeline::LinkId::new()),
+        },
+    );
+    assert_eq!(
+        e.sequence().together(ids[2]).len(),
+        3,
+        "the group brings its linked sound"
+    );
+    run(
+        &mut e,
+        C::SetGroup {
+            clips: vec![ids[1]],
+            group: None,
+        },
+    );
+    assert_eq!(e.sequence().together(ids[2]), [ids[2]]);
+    run(
+        &mut e,
+        C::SetLink {
+            clips: vec![ids[0]],
+            link: None,
+        },
+    );
+    assert_eq!(e.sequence().link_group(ids[1]), [ids[1]], "both halves are free");
+
+    let sound = |clips, change| C::SetClipSound { clips, change };
+    let fades = yarumi_timeline::SoundChange {
+        gain: Some(-6.0),
+        fade_in: Some(40),
+        fade_out: Some(40),
+        ..Default::default()
+    };
+    run(&mut e, sound(vec![ids[1]], fades));
+    let c = e.sequence().clip(ids[1]).unwrap().clone();
+    assert_eq!((c.gain, c.fade_in, c.fade_out), (-6.0, 40, 10), "fades do not overlap");
+    assert_eq!(
+        (c.fade_at(0), c.fade_at(20), c.fade_at(45), c.fade_at(50)),
+        (0.0, 0.5, 0.5, 0.0)
+    );
+    // Cut in two, each half keeps the fade at its own outer end.
+    run(&mut e, C::Razor { clip: ids[1], at: 45 });
+    let halves: Vec<_> = e.sequence().tracks[3]
+        .clips
+        .iter()
+        .map(|c| (c.fade_in, c.fade_out))
+        .collect();
+    assert_eq!(halves, [(40, 0), (0, 10)]);
+    // Old projects have none of this, and unchanged clips are written as before.
+    let json = serde_json::to_string(e.sequence().clip(ids[0]).unwrap()).unwrap();
+    assert!(
+        !json.contains("fade") && !json.contains("gain") && !json.contains("group"),
+        "{json}"
+    );
+}

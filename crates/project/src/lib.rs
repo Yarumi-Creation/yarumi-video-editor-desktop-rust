@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use yarumi_core::{AssetId, FrameRate};
+use yarumi_core::{AssetId, FrameRate, Rational};
 use yarumi_media::MediaInfo;
 use yarumi_timeline::Sequence;
 
@@ -95,6 +95,20 @@ pub struct Project {
     pub active_sequence: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manim_links: Vec<ManimLink>,
+    /// What was marked in assets before using them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub marks: std::collections::BTreeMap<AssetId, Marks>,
+}
+
+/// In, Out and markers of an asset, in seconds from its start.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Marks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Rational>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<Rational>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Rational>,
 }
 
 impl Project {
@@ -106,6 +120,7 @@ impl Project {
             sequences: vec![Sequence::new("Sequence 01", FrameRate::fps(30), 1920, 1080)],
             active_sequence: 0,
             manim_links: Vec::new(),
+            marks: Default::default(),
         }
     }
 

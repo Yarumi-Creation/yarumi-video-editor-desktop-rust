@@ -415,20 +415,14 @@ impl App {
     }
 
     fn param_preview(&mut self, i: i32, value: f32) {
-        let Some((id, prop)) = self.row(i) else { return };
-        let Some(frame) = self.key_frame_for(id) else { return };
-        if prop == Prop::Volume {
-            return; // audible only after commit
-        }
-        let mut seq = self.seq().clone();
-        let Some((t, c)) = seq.find_clip(id) else { return };
-        let clip = &mut seq.tracks[t].clips[c];
-        let (lo, hi) = prop.range();
-        let sf = clip.source_frame(frame);
-        clip.edit_param(prop, |p| p.set(sf, (value as f64).clamp(lo, hi)));
-        let layers = self.preview_layers(&seq);
-        let (w, h) = self.preview_size(&seq);
-        self.preview.request(layers, w, h);
+        let Some((clip, prop)) = self.row(i) else { return };
+        let Some(frame) = self.key_frame_for(clip) else { return };
+        self.live(EditCommand::SetParam {
+            clip,
+            prop,
+            frame,
+            value: value as f64,
+        });
     }
 
     fn param_commit(&mut self, i: i32, value: f64) {

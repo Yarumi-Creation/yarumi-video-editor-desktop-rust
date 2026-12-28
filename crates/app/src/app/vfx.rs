@@ -420,7 +420,7 @@ impl App {
         }
         let cmd = match what {
             "label" => EditCommand::SetLabel {
-                clip: clip.id,
+                clips: vec![clip.id],
                 label: clip.layer.label + 1,
             },
             "matte-mode" => {

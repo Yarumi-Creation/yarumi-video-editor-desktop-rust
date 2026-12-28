@@ -688,7 +688,6 @@ fn run(
 fn mixer(project: &Project, seq: &Sequence) -> yarumi_audio::Mixer {
     let mut m = yarumi_audio::Mixer::new(seq.sample_rate);
     m.set_plan(yarumi_audio::plan(project, seq, seq.sample_rate));
-    m.set_limiter(seq.limiter);
     m
 }
 

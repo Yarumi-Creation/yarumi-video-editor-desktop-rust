@@ -31,7 +31,8 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 # Slint 1.19 can share GPU resources with wgpu 29/30 only (feature unstable-wgpu-30); keep wgpu on 30.
 wgpu = "30"
-slint = "1.19.1"
+# winit's own events say which files are dropped on the window; Slint has no such event.
+slint = { version = "1.19.1", features = ["unstable-winit-030"] }
 slint-build = "1.19.1"
 # Puts the application icon into the Windows .exe files.
 embed-resource = "3.0.12"
@@ -56,4 +57,7 @@ opt-level = 2
 opt-level = 3
 
 [profile.dev.package.yarumi-track]
+opt-level = 3
+
+[profile.dev.package.yarumi-audio]
 opt-level = 3

@@ -368,3 +368,48 @@ export component Line inherits Rectangle {
     Text { x: 6px; width: parent.width - 12px; text: root.text; color: Theme.text; font-size: Theme.fs-small; overflow: elide; vertical-alignment: center; }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
+
+// Horizontal slider: reports every value while dragging, and the last once more on release (one undo step).
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <float> centre;
+    in property <string> label;
+    in property <string> tip;
+    callback changing(float);
+    callback committed(float);
+    out property <float> shown: root.live;
+    property <float> live: ta.pressed ? clamp(root.minimum + ta.mouse-x / root.width * (root.maximum - root.minimum), root.minimum, root.maximum) : root.value;
+    height: 18px;
+    border-radius: 3px;
+    background: Theme.panel-alt;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.live;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    Rectangle {
+        x: min(root.width * (root.centre - root.minimum) / (root.maximum - root.minimum), root.width * (root.live - root.minimum) / (root.maximum - root.minimum));
+        width: abs(root.width * (root.live - root.centre) / (root.maximum - root.minimum));
+        border-radius: 3px;
+        background: Theme.accent.with-alpha(0.6);
+    }
+    Rectangle {
+        x: root.width * (root.live - root.minimum) / (root.maximum - root.minimum) - 1px;
+        width: 2px;
+        background: Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: ew-resize;
+        changed has-hover => { Hint.text = self.has-hover ? root.tip : ""; }
+        moved => { if self.pressed { root.changing(root.live); } }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.changing(root.live); }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.committed(clamp(root.minimum + self.mouse-x / root.width * (root.maximum - root.minimum), root.minimum, root.maximum));
+            }
+        }
+        double-clicked => { root.committed(root.centre); }
+    }
+}

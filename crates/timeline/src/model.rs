@@ -282,7 +282,23 @@ pub struct Clip {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<PluginEffect>,
     pub link: Option<LinkId>,
+    /// Clips of one group are selected, and so moved and deleted, together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<LinkId>,
     pub enabled: bool,
+    /// Sound: gain in dB before the volume line (what normalising sets).
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub gain: f64,
+    /// Sound: silent, while its volume and fades stay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
+    /// Sound: frames from silence at the clip's start, and to silence at its end.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_in: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out: i64,
+    #[serde(default, skip_serializing_if = "FadeShape::is_default")]
+    pub fade_shape: FadeShape,
     /// Transform, opacity and volume; missing in projects written before they existed.
     #[serde(default, skip_serializing_if = "ClipParams::is_default")]
     pub params: ClipParams,
@@ -928,7 +944,13 @@ impl Clip {
             blend_mode: BlendMode::Normal,
             effects: Vec::new(),
             link: None,
+            group: None,
             enabled: true,
+            gain: 0.0,
+            muted: false,
+            fade_in: 0,
+            fade_out: 0,
+            fade_shape: FadeShape::default(),
             params: ClipParams::default(),
             dissolve_in: 0,
             transition: Transition::CrossDissolve,
@@ -969,6 +991,19 @@ impl Clip {
         self.curves = from.curves;
         self.pattern = from.pattern;
         self.particles = from.particles;
+        self.gain = from.gain;
+        (self.fade_in, self.fade_out, self.fade_shape) = (from.fade_in, from.fade_out, from.fade_shape);
+    }
+    /// Gain of the fades at sequence frame `frame` (its end counts as the end of the last frame).
+    pub fn fade_at(&self, frame: i64) -> f64 {
+        let side = |len: i64, from: i64| {
+            if len > 0 {
+                self.fade_shape.at(from as f64 / len as f64)
+            } else {
+                1.0
+            }
+        };
+        side(self.fade_in, frame - self.start) * side(self.fade_out, self.end() - frame)
     }
     pub fn end(&self) -> i64 {
         self.start + self.duration
@@ -1265,6 +1300,45 @@ pub struct Track {
     pub clips: Vec<Clip>,
 }
 
+/// How a fade gets from silence to the clip's own level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FadeShape {
+    /// Even steps in amplitude.
+    #[default]
+    Linear,
+    /// Even steps in power: quick away from silence.
+    Power,
+    /// Slow at both ends.
+    Smooth,
+}
+
+impl FadeShape {
+    pub const ALL: [Self; 3] = [Self::Linear, Self::Power, Self::Smooth];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Linear => "Linear",
+            Self::Power => "Equal power",
+            Self::Smooth => "Smooth",
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Gain at `t` of the way (0 to 1) out of silence.
+    pub fn at(self, t: f64) -> f64 {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => t,
+            Self::Power => (t * FRAC_PI_2).sin(),
+            Self::Smooth => (1.0 - (t * PI).cos()) / 2.0,
+        }
+    }
+}
+
 /// Track compressor settings (dB, ms).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Compressor {
@@ -1453,6 +1527,11 @@ pub struct Sequence {
     /// Peak limiter on the master output at `LIMITER_CEILING_DB` (otherwise the mix is hard-clipped at 0 dBFS).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limiter: bool,
+    /// Master fader in dB, before the limiter.
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub master: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub master_muted: bool,
     /// Audio submix buses, between the tracks routed to them and the master.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<Bus>,
@@ -1504,6 +1583,8 @@ impl Sequence {
             out_point: None,
             buses: Vec::new(),
             limiter: false,
+            master: 0.0,
+            master_muted: false,
             comp: None,
             graph: None,
             controls: Vec::new(),
@@ -1575,6 +1656,19 @@ impl Sequence {
                 .collect(),
             None => vec![id],
         }
+    }
+
+    /// What selecting a clip selects: its linked partners, and its group with theirs.
+    pub fn together(&self, id: ClipId) -> Vec<ClipId> {
+        let group = self.clip(id).and_then(|c| c.group);
+        let mut out = self.link_group(id);
+        if group.is_some() {
+            let members = self.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.group == group);
+            out.extend(members.flat_map(|c| self.link_group(c.id)));
+            out.sort_unstable();
+            out.dedup();
+        }
+        out
     }
 
     /// Topmost visible, enabled video clip at `frame` (top track = last video track).

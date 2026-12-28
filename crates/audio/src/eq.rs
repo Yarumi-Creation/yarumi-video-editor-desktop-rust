@@ -71,6 +71,7 @@ impl Biquad {
 }
 
 /// One track's EQ with its filter memory.
+#[derive(Clone)]
 pub struct TrackEq {
     pub gains: [f32; 3],
     bands: Vec<Biquad>,
@@ -91,13 +92,6 @@ impl TrackEq {
             .map(|((s, hz), db)| Biquad::new(s, hz, db, rate))
             .collect();
         Self { gains, bands }
-    }
-
-    /// Forgets the filter memory (after a seek, so old audio does not ring into the new position).
-    pub fn reset(&mut self) {
-        for b in &mut self.bands {
-            b.z = [[0.0; 2]; 2];
-        }
     }
 
     /// Filters interleaved stereo in place.

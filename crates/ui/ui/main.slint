@@ -1,3 +1,5 @@
+import { ClipSound, ClipSoundUi } from "clipsound.slint";
+import { SourceMonitor, SourceUi, DropUi } from "source.slint";
 import { Theme, Hint } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton, TextButton, PanelHeader, Panel, NotImplemented, Chip, KeyActivation, ChoiceField } from "widgets.slint";
@@ -22,7 +24,7 @@ import { TrackUi, TrackBar, TrackOverlay } from "track.slint";
 import { SpaceUi, SpaceItem, SpaceOverlay } from "space.slint";
 import { PuppetUi, PuppetOverlay } from "puppet.slint";
 
-export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, WebUi, WebRow, NewUi, MenuRow, ManimUi, SceneSetting, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar, SpaceUi, SpaceItem, PuppetUi }
+export { Theme, Tools, ExportUi, OptionRow, ParamsUi, ParamRow, GraphKey, GraphLever, MixerUi, MixRow, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin, SubtitlesUi, CueRow, MediaUi, MediaRow, WebUi, WebRow, NewUi, MenuRow, ManimUi, SceneSetting, CodeToken, ShaderUi, TemplateUi, ControlRow, SettingRow, MotionUi, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick, NodesUi, NodeRow, WireRow, TrackUi, TrackBar, SpaceUi, SpaceItem, PuppetUi, SourceUi, DropUi, ClipSoundUi }
 
 // Color workspace scopes, computed in Rust (crates/app/src/scopes.rs) from the preview frame.
 export struct WheelVal {
@@ -541,6 +543,7 @@ component BinPanel inherits Panel {
     property <int> tab;
     callback insert(int);
     callback overwrite(int);
+    callback open(int);
     VerticalLayout {
         PanelHeader { title: "PROJECT"; }
         HorizontalLayout {
@@ -614,10 +617,11 @@ component BinPanel inherits Panel {
                     }
                     DragArea {
                         allow-copy: true;
+                        allow-move: true;
                         data: root.drag-data("asset", i);
                         ta := TouchArea {
                             clicked => { root.selected = i; }
-                            double-clicked => { root.selected = i; root.overwrite(i); }
+                            double-clicked => { root.selected = i; root.open(i); }
                         }
                     }
                 }
@@ -989,6 +993,7 @@ component Inspector inherits Panel {
                 TextButton { text: "Optical flow"; tip: "Slow or ramped motion: make new frames in between that follow what moves. While playing they are blended; stills and export have them"; clicked => { root.toggle-blend(true); } }
                 TextButton { text: "Paste attributes"; tip: "Give the selected clips the look and sound of the copied clip, not its timing (Ctrl+Alt+V)"; clicked => { ParamsUi.paste-attributes(); root.params-done(); } }
             }
+            if ClipSoundUi.clips > 0: ClipSound { done => { root.params-done(); } }
             if ManimUi.has-clip: ClipScene { done => { root.params-done(); } }
             if root.show-key && ColorUi.lut-target: Text { text: "GREEN SCREEN"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
             if root.show-key && ColorUi.lut-target: KeyControls { done => { root.params-done(); } }
@@ -1329,20 +1334,35 @@ export component MainWindow inherits Window {
     callback new-adjustment;
     // Drag and drop (crates/app/src/app/drag.rs): what row `int` of a list carries, and whether and where it lands.
     pure callback drag-data(string, int) -> data-transfer;
-    callback can-drop(data-transfer, length, length) -> bool;
-    callback dropped(data-transfer, length, length);
+    callback can-drop(data-transfer, length, length, bool) -> bool;
+    callback dropped(data-transfer, length, length, bool);
+    callback drag-left();
+    callback open-asset(int);
     callback insert-asset(int);
     callback overwrite-asset(int);
     callback transport(string);
     callback scrub(length);
-    callback clip-pressed(int, length, bool, bool);
-    callback clip-dragged(int, string, length, length);
-    callback lane-pressed(length, length, bool);
+    // See Timeline.
+    callback pointer(int, length, length, int) -> int;
+    callback select-clip(int);
+    in property <length> snap-x: -1px;
+    in property <string> drag-hint;
+    in property <bool> drag-refused;
+    in property <length> hint-x;
+    in property <length> hint-y;
+    in property <length> box-x;
+    in property <length> box-y;
+    in property <length> box-w;
+    in property <length> box-h;
+    callback resize-track(int, int, length);
+    callback track-volume(int, float, bool);
+    in-out property <int> renaming: -1;
+    callback rename-track(int, string);
+    callback open-track-menu(int);
     in property <[MenuRow]> menu-rows;
     callback open-menu(length, length);
     callback menu-picked(int);
     callback lane-dragged(length, length);
-    callback box-select(length, length, length, length, bool);
     callback wheel(length, length, bool, bool, length) -> bool;
     callback track-toggle(string, int);
     callback add-track(bool);
@@ -1424,6 +1444,7 @@ export component MainWindow inherits Window {
                             drag-data(kind, i) => { return root.drag-data(kind, i); }
                             insert(i) => { root.insert-asset(i); keys.focus(); }
                             overwrite(i) => { root.overwrite-asset(i); keys.focus(); }
+                            open(i) => { root.open-asset(i); keys.focus(); }
                         }
                         Splitter {
                             width: 5px;
@@ -1431,7 +1452,16 @@ export component MainWindow inherits Window {
                             dragged(d) => { LayoutUi.bin-width = max(160px, min(640px, LayoutUi.bin-width + d)); }
                             released => { LayoutUi.changed(); keys.focus(); }
                         }
+                        if SourceUi.open: SourceMonitor {
+                            horizontal-stretch: 1;
+                            preferred-width: 300px;
+                            min-width: 200px;
+                            drag-data(kind, i) => { return root.drag-data(kind, i); }
+                            done => { keys.focus(); }
+                        }
                         Monitor {
+                            horizontal-stretch: 1;
+                            preferred-width: 300px;
                             title: "PROGRAM — " + root.sequence-name;
                             frame: root.frame;
                             timecode: root.timecode;
@@ -1547,14 +1577,30 @@ export component MainWindow inherits Window {
                             menu-rows: root.menu-rows;
                             open-menu(x, y) => { root.open-menu(x, y); }
                             menu-picked(i) => { root.menu-picked(i); keys.focus(); }
-                            can-drop(d, x, y) => { return root.can-drop(d, x, y); }
-                            dropped(d, x, y) => { root.dropped(d, x, y); keys.focus(); }
+                            can-drop(d, x, y, insert) => { return root.can-drop(d, x, y, insert); }
+                            dropped(d, x, y, insert) => { root.dropped(d, x, y, insert); keys.focus(); }
+                            drag-left => { root.drag-left(); }
                             scrub(x) => { root.scrub(x); keys.focus(); }
-                            clip-pressed(i, x, s, c) => { root.clip-pressed(i, x, s, c); keys.focus(); }
-                            clip-dragged(i, z, dx, dy) => { root.clip-dragged(i, z, dx, dy); }
-                            lane-pressed(x, y, s) => { root.lane-pressed(x, y, s); keys.focus(); }
+                            pointer(what, x, y, mods) => {
+                                if what == 0 { keys.focus(); }
+                                return root.pointer(what, x, y, mods);
+                            }
+                            select-clip(i) => { root.select-clip(i); }
                             lane-dragged(dx, dy) => { root.lane-dragged(dx, dy); }
-                            box-select(x0, y0, x1, y1, add) => { root.box-select(x0, y0, x1, y1, add); }
+                            snap-x: root.snap-x;
+                            hint: root.drag-hint;
+                            refused: root.drag-refused;
+                            hint-x: root.hint-x;
+                            hint-y: root.hint-y;
+                            box-x: root.box-x;
+                            box-y: root.box-y;
+                            box-w: root.box-w;
+                            box-h: root.box-h;
+                            resize-track(i, what, y) => { root.resize-track(i, what, y); }
+                            track-volume(i, v, done) => { root.track-volume(i, v, done); }
+                            renaming <=> root.renaming;
+                            rename-track(i, n) => { root.rename-track(i, n); keys.focus(); }
+                            open-track-menu(i) => { root.open-track-menu(i); }
                             wheel(dx, dy, c, s, x) => { return root.wheel(dx, dy, c, s, x); }
                             toggle-lock(i) => { root.track-toggle("lock", i); }
                             toggle-visible(i) => { root.track-toggle("visible", i); }
@@ -1748,4 +1794,10 @@ export component MainWindow inherits Window {
     }
 
     if NewUi.open: NewProject { done => { keys.focus(); } }
+    if DropUi.note != "": Rectangle {
+        background: Theme.bg.with-alpha(0.55);
+        border-width: 2px;
+        border-color: Theme.accent;
+        Text { text: DropUi.note; color: Theme.text; font-size: 22px; font-weight: 600; }
+    }
 }

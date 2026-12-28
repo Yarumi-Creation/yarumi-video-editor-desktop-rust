@@ -39,11 +39,6 @@ impl View {
         (self.scroll + x / self.ppf).floor().max(0.0) as i64
     }
 
-    /// Frames spanned by `dx` pixels, rounded to the nearest frame.
-    pub fn frames_for(&self, dx: f64) -> i64 {
-        (dx / self.ppf).round() as i64
-    }
-
     pub fn visible_frames(&self) -> (i64, i64) {
         let from = self.scroll.floor() as i64;
         (from, from + (self.lane_w / self.ppf).ceil() as i64 + 1)
@@ -165,7 +160,6 @@ mod tests {
         };
         assert_eq!(v.frame_at(0.0), 5);
         assert_eq!(v.frame_at(19.9), 6);
-        assert_eq!(v.frames_for(-14.0), -1);
         assert_eq!(v.x_of(7), 20.0);
         assert_eq!(View { scroll: 0.0, ..v }.frame_at(-50.0), 0);
     }

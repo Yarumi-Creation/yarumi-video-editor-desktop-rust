@@ -1,0 +1,186 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, TextButton, PanelHeader, Panel, Chip } from "widgets.slint";
+
+// Where files dragged in from the system land; written by the parts themselves, read by
+// crates/app/src/app/os_drop.rs.
+export global DropUi {
+    in-out property <length> lanes-x;
+    in-out property <length> lanes-y;
+    in-out property <length> lanes-w;
+    in-out property <length> lanes-h;
+    in-out property <length> source-x;
+    in-out property <length> source-y;
+    in-out property <length> source-w;
+    in-out property <length> source-h;
+    // What letting go would do; "" = nothing is dragged.
+    in property <string> note;
+}
+
+// The source monitor (crates/app/src/app/source.rs). Places in the asset are shares of its length.
+export global SourceUi {
+    in property <bool> open;
+    // The keys are for it and not for the program.
+    in property <bool> focused;
+    in property <string> title;
+    in property <image> frame;
+    in property <image> wave;
+    in property <float> aspect: 16 / 9;
+    in property <bool> has-video;
+    in property <bool> has-audio;
+    in property <string> timecode;
+    in property <string> duration;
+    in property <bool> playing;
+    in property <float> position;
+    // −1 = not marked.
+    in property <float> in-at: -1;
+    in property <float> out-at: -1;
+    in property <[float]> markers;
+    callback transport(string);
+    callback scrub(float);
+    // "in", "out", "clear" or "marker".
+    callback mark(string);
+    // Insert, or overwrite, at the program's playhead.
+    callback place(bool);
+    callback close();
+}
+
+component DragChip inherits Rectangle {
+    in property <string> text;
+    in property <data-transfer> data;
+    in property <bool> enabled: true;
+    width: label.preferred-width + 14px;
+    height: 20px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: ta.has-hover && root.enabled ? Theme.raised : Theme.panel-alt;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    label := Text { text: root.text; color: root.enabled ? Theme.text-dim : Theme.text-faint; font-size: 10px; }
+    DragArea {
+        enabled: root.enabled;
+        allow-copy: true;
+        allow-move: true;
+        data: root.data;
+        ta := TouchArea { mouse-cursor: root.enabled ? grab : default; }
+    }
+}
+
+export component SourceMonitor inherits Panel {
+    pure callback drag-data(string, int) -> data-transfer;
+    callback done;
+    border-color: SourceUi.focused ? Theme.accent : Theme.border;
+    property <length> ax: root.absolute-position.x;
+    property <length> ay: root.absolute-position.y;
+    changed ax => { DropUi.source-x = self.ax; }
+    changed ay => { DropUi.source-y = self.ay; }
+    changed width => { DropUi.source-w = self.width; }
+    changed height => { DropUi.source-h = self.height; }
+    init => {
+        DropUi.source-x = self.ax;
+        DropUi.source-y = self.ay;
+        DropUi.source-w = self.width;
+        DropUi.source-h = self.height;
+    }
+    VerticalLayout {
+        PanelHeader {
+            title: "SOURCE — " + SourceUi.title;
+            IconButton {
+                x: parent.width - 24px;
+                y: 1px;
+                width: 22px;
+                height: 22px;
+                icon-size: 10px;
+                icon: "M 3 3 L 13 13 M 13 3 L 3 13";
+                tip: "Close the source monitor";
+                clicked => { SourceUi.close(); root.done(); }
+            }
+        }
+        Rectangle {
+            background: #000;
+            clip: true;
+            min-height: 60px;
+            if SourceUi.has-video: Image {
+                source: SourceUi.frame;
+                image-fit: contain;
+                preferred-width: 0px;
+                preferred-height: 0px;
+                width: parent.width - 12px;
+                height: parent.height - 12px;
+                accessible-role: image;
+                accessible-label: "Source monitor picture";
+            }
+            if !SourceUi.has-video: Text { text: "Sound only"; color: Theme.text-faint; font-size: Theme.fs; }
+            DragArea {
+                allow-copy: true;
+                allow-move: true;
+                data: root.drag-data("source", 0);
+                TouchArea { clicked => { SourceUi.transport("toggle"); root.done(); } }
+            }
+        }
+        // The whole asset: its sound, marks and playhead.
+        strip := Rectangle {
+            height: SourceUi.has-audio ? 44px : 18px;
+            background: Theme.bg;
+            clip: true;
+            if SourceUi.has-audio: Image { source: SourceUi.wave; width: 100%; height: 100%; image-fit: fill; preferred-width: 0px; preferred-height: 0px; }
+            if SourceUi.in-at >= 0 || SourceUi.out-at >= 0: Rectangle {
+                x: parent.width * max(0, SourceUi.in-at);
+                width: parent.width * ((SourceUi.out-at >= 0 ? SourceUi.out-at : 1) - max(0, SourceUi.in-at));
+                background: Theme.accent.with-alpha(0.25);
+                border-width: 1px;
+                border-color: Theme.accent;
+            }
+            for m in SourceUi.markers: Rectangle { x: parent.width * m; width: 2px; background: #3ccf91; }
+            Rectangle { x: parent.width * SourceUi.position; width: 1px; background: Theme.playhead; }
+            TouchArea {
+                mouse-cursor: col-resize;
+                accessible-role: slider;
+                accessible-label: "Place in the source";
+                accessible-value: SourceUi.position;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        SourceUi.scrub(clamp(self.mouse-x / self.width, 0, 1));
+                        root.done();
+                    }
+                }
+                moved => { if self.pressed { SourceUi.scrub(clamp(self.mouse-x / self.width, 0, 1)); } }
+            }
+        }
+        Rectangle {
+            height: 34px;
+            background: Theme.panel-alt;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 2px;
+                Text { text: SourceUi.timecode; color: Theme.accent; font-size: Theme.fs; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                IconButton { y: 4px; icon: Icons.to-start; filled: true; tip: "Source: go to start (Home)"; clicked => { SourceUi.transport("start"); root.done(); } }
+                IconButton { y: 4px; icon: Icons.step-back; filled: true; tip: "Source: step back one frame (Left)"; clicked => { SourceUi.transport("back"); root.done(); } }
+                IconButton { y: 4px; icon: SourceUi.playing ? Icons.pause : Icons.play; filled: true; tip: "Source: play / stop (Space) — J/K/L shuttle"; clicked => { SourceUi.transport("toggle"); root.done(); } }
+                IconButton { y: 4px; icon: Icons.step-fwd; filled: true; tip: "Source: step forward one frame (Right)"; clicked => { SourceUi.transport("fwd"); root.done(); } }
+                IconButton { y: 4px; icon: Icons.to-end; filled: true; tip: "Source: go to end (End)"; clicked => { SourceUi.transport("end"); root.done(); } }
+                Text { text: SourceUi.duration; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+            }
+        }
+        Rectangle {
+            height: 28px;
+            clip: true;
+            HorizontalLayout {
+                x: 0px;
+                padding: 4px;
+                spacing: 3px;
+                alignment: start;
+                Chip { height: 20px; text: "In"; on: SourceUi.in-at >= 0; clicked => { SourceUi.mark("in"); root.done(); } }
+                Chip { height: 20px; text: "Out"; on: SourceUi.out-at >= 0; clicked => { SourceUi.mark("out"); root.done(); } }
+                Chip { height: 20px; text: "Clear"; clicked => { SourceUi.mark("clear"); root.done(); } }
+                TextButton { height: 20px; text: "Insert"; tip: "Puts the marked part at the playhead and pushes what follows (,)"; clicked => { SourceUi.place(true); root.done(); } }
+                TextButton { height: 20px; text: "Overwrite"; tip: "Puts the marked part at the playhead over what is there (.)"; clicked => { SourceUi.place(false); root.done(); } }
+                DragChip { text: "Drag picture"; enabled: SourceUi.has-video; data: root.drag-data("source-video", 0); }
+                DragChip { text: "Drag sound"; enabled: SourceUi.has-audio; data: root.drag-data("source-audio", 0); }
+            }
+        }
+    }
+}

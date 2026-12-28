@@ -1,0 +1,73 @@
+import { Theme } from "theme.slint";
+import { TextButton, Chip, Field, Slider, ChoiceField } from "widgets.slint";
+
+// The selected clips' own sound, before their track (crates/app/src/app/clips.rs).
+export global ClipSoundUi {
+    // Selected clips on sound tracks; the values are the first one's.
+    in property <int> clips;
+    in property <float> gain;
+    in property <bool> muted;
+    in property <string> fade-in;
+    in property <string> fade-out;
+    in property <string> shape;
+    in property <[string]> shapes;
+    // The last argument: let go; until then the change is only heard.
+    callback set-gain(float, bool);
+    // At the start (true) or the end; seconds.
+    callback set-fade(bool, string);
+    callback set-shape(int);
+    callback mute();
+    // To a peak (true) or a loudness.
+    callback normalise(bool);
+    callback reset();
+}
+
+export component ClipSound inherits VerticalLayout {
+    callback done;
+    spacing: 4px;
+    padding-top: 6px;
+    Text { text: ClipSoundUi.clips > 1 ? "SOUND OF " + ClipSoundUi.clips + " CLIPS" : "SOUND OF THE CLIP"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+    HorizontalLayout {
+        spacing: 6px;
+        Text { text: "Gain"; width: 44px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+        Slider {
+            horizontal-stretch: 1;
+            min-width: 60px;
+            value: ClipSoundUi.gain;
+            minimum: -60;
+            maximum: 36;
+            centre: 0;
+            label: "Clip gain";
+            tip: "Volume of the clip itself, heard while you drag; double-click for 0 dB";
+            changing(v) => { ClipSoundUi.set-gain(v, false); }
+            committed(v) => { ClipSoundUi.set-gain(v, true); }
+        }
+        Field {
+            width: 60px;
+            value: ClipSoundUi.gain.to-fixed(1) + " dB";
+            label: "Clip gain in dB";
+            accepted(t) => { if t.is-float() { ClipSoundUi.set-gain(t.to-float(), true); } }
+            done => { root.done(); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Text { text: "Fades"; width: 44px; color: Theme.text-dim; font-size: Theme.fs; vertical-alignment: center; }
+        Field { min-width: 40px; value: ClipSoundUi.fade-in; label: "Fade in, seconds"; accepted(t) => { ClipSoundUi.set-fade(true, t); } done => { root.done(); } }
+        Field { min-width: 40px; value: ClipSoundUi.fade-out; label: "Fade out, seconds"; accepted(t) => { ClipSoundUi.set-fade(false, t); } done => { root.done(); } }
+    }
+    ChoiceField {
+        title: "Curve";
+        value: ClipSoundUi.shape;
+        choices: ClipSoundUi.shapes;
+        picked(i) => { ClipSoundUi.set-shape(i); root.done(); }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 6px;
+        Chip { text: "Mute"; on: ClipSoundUi.muted; clicked => { ClipSoundUi.mute(); root.done(); } }
+        TextButton { text: "Normalise peak"; tip: "Sets the gain so that the loudest moment is at −1 dB"; clicked => { ClipSoundUi.normalise(true); root.done(); } }
+        TextButton { text: "Loudness"; tip: "Sets the gain for −14 LUFS, or less where the peaks would pass −1 dB"; clicked => { ClipSoundUi.normalise(false); root.done(); } }
+        TextButton { text: "Reset"; tip: "Gain 0 dB, no fades, not muted"; clicked => { ClipSoundUi.reset(); root.done(); } }
+    }
+}
