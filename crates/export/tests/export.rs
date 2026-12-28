@@ -1006,3 +1006,91 @@ fn colours_survive_every_encoder() {
         }
     }
 }
+
+/// Clip gain, fades, a volume line, the track's and the master's fader: what plays is what is written, and a level in
+/// decibels is the amplitude it stands for.
+#[test]
+fn exported_sound_is_the_sound_that_plays() {
+    use yarumi_timeline::{EditCommand, Editor, Prop, SoundChange};
+    let Some(src) = source() else { return };
+    let (p, seq) = project(src);
+    let track = seq.tracks.iter().find(|t| t.kind == TrackKind::Audio).unwrap();
+    let (track, clip) = (track.id, track.clips[0].id);
+    let render = |seq: &Sequence| {
+        let mut mixer = yarumi_audio::Mixer::new(48000);
+        mixer.set_plan(yarumi_audio::plan(&p, seq, 48000));
+        let mut out = vec![0f32; 96000 * 2];
+        assert!(mixer.render(0, 96000, &mut out).is_empty());
+        out
+    };
+    let level = |s: &[f32], from: f64, to: f64| {
+        let s = &s[(from * 96000.0) as usize..(to * 96000.0) as usize];
+        (s.iter().map(|v| (v * v) as f64).sum::<f64>() / s.len() as f64).sqrt()
+    };
+    let plain = render(&seq);
+    let mut ed = Editor::new(seq);
+    let sound = |change| EditCommand::SetClipSound {
+        clips: vec![clip],
+        change,
+    };
+    let gain = |gain| SoundChange {
+        gain: Some(gain),
+        ..Default::default()
+    };
+    ed.execute(sound(gain(-6.0))).unwrap();
+    let ratio = level(&render(ed.sequence()), 0.5, 1.5) / level(&plain, 0.5, 1.5);
+    assert!((ratio - 0.501).abs() < 0.002, "-6 dB is {ratio}");
+
+    let fades = SoundChange {
+        fade_in: Some(10),
+        fade_out: Some(10),
+        ..Default::default()
+    };
+    ed.execute(sound(fades)).unwrap();
+    let key = |frame, value| EditCommand::SetParam {
+        clip,
+        prop: Prop::Volume,
+        frame,
+        value,
+    };
+    ed.execute(EditCommand::SetAnimated {
+        clip,
+        prop: Prop::Volume,
+        frame: 20,
+        on: true,
+    })
+    .unwrap();
+    ed.execute(key(35, -12.0)).unwrap();
+    ed.execute(EditCommand::SetTrackMix {
+        track,
+        volume: Some(-3.0),
+        pan: Some(0.0),
+    })
+    .unwrap();
+    ed.execute(EditCommand::SetMaster {
+        volume: 2.0,
+        muted: false,
+    })
+    .unwrap();
+    let mixed = render(ed.sequence());
+    let out = dir().join("sound.wav");
+    let mut s = Settings::for_sequence(ed.sequence(), out.clone());
+    s.audio_encoder = Some("pcm_s16le".into());
+    export(&p, ed.sequence(), &s, |_| true).unwrap();
+    let mut written = AudioDecoder::open(&out, 48000).unwrap();
+    let written = written.read(0, 96000).unwrap();
+    // Within 0.1 dB, tenth by tenth of a second; near silence, by amplitude.
+    for i in 0..20 {
+        let (a, b) = (i as f64 / 10.0, (i + 1) as f64 / 10.0);
+        let (x, y) = (level(&mixed, a, b), level(&written, a, b));
+        assert!((x - y).abs() < (x * 0.012).max(0.0002), "{a} s: plays {x}, written {y}");
+    }
+    let before = level(&written, 0.5, 0.75);
+    let after = level(&written, 1.4, 1.55);
+    assert!((after / before - 0.251).abs() < 0.01, "the line falls by 12 dB");
+    assert!(level(&written, 0.0, 0.05) < before * 0.2, "fades in");
+
+    // Undone step by step, it is the sound it was.
+    while ed.undo().is_some() {}
+    assert_eq!(render(ed.sequence()), plain);
+}

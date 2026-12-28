@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Clips on the timeline show what is in them: pictures along video clips and the real sound wave on audio clips.
+- Dragging shows the result before you let go: length, tracks, linked sound and where it snaps. Several clips move
+  together, Ctrl inserts instead of overwriting, Alt copies, Shift keeps the time, Escape cancels, and the timeline
+  scrolls at its edges.
+- Files and folders can be dropped on the window from the system: onto the timeline, the bin, the source monitor or the
+  File Converter (Windows and Linux with X11; on macOS into the bin; not on Wayland).
+- Source monitor: double-click an item in the bin to watch it on its own, mark In and Out, and insert, overwrite or drag
+  only that part, also only its picture or sound. F shows the source of the frame under the playhead. Double-clicking
+  used to overwrite the timeline.
+- Volume, pan, EQ and compressor changes are heard while you drag, without clicks. New master fader and mute.
+- Volume and opacity lines on clips, to drag as a whole or by their keys (Ctrl+click adds one), and fade handles.
+- Clip gain, mute, fades with three curves, normalising to a peak or to a loudness.
+- Link and unlink (Shift+L), group (Shift+G), duplicate (Shift+D), replace (Shift+R), mute a clip (Shift+S), loop
+  playback (Shift+K), label colours.
+- Track headers: volume, height, rename, duplicate, reorder and delete.
+- Nested sequences sound as they do on their own, with their tracks' EQ, compressors, buses and transitions.
+
 ## 0.6.0 — 2026-12-27
 
 - Right-click menu on the timeline: cut, copy, split, delete, reverse, green screen and more on a clip; paste, title,

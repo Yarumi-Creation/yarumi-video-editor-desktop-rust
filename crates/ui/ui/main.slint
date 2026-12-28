@@ -620,8 +620,14 @@ component BinPanel inherits Panel {
                         allow-move: true;
                         data: root.drag-data("asset", i);
                         ta := TouchArea {
-                            clicked => { root.selected = i; }
-                            double-clicked => { root.selected = i; root.open(i); }
+                            // The drag area holds presses back, so two of them never count as a double click by themselves.
+                            property <duration> last: -1s;
+                            clicked => {
+                                let now = animation-tick();
+                                if root.selected == i && now - self.last < 500ms { root.open(i); }
+                                self.last = now;
+                                root.selected = i;
+                            }
                         }
                     }
                 }

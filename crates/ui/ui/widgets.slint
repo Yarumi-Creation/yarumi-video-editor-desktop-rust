@@ -383,7 +383,7 @@ export component Slider inherits Rectangle {
     property <float> live: ta.pressed ? clamp(root.minimum + ta.mouse-x / root.width * (root.maximum - root.minimum), root.minimum, root.maximum) : root.value;
     height: 18px;
     border-radius: 3px;
-    background: Theme.panel-alt;
+    background: Theme.raised;
     accessible-role: slider;
     accessible-label: root.label;
     accessible-value: root.live;
