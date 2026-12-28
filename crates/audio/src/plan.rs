@@ -28,6 +28,8 @@ pub struct Segment {
     pub eq: [f32; 3],
     /// The track's compressor.
     pub comp: crate::CompSettings,
+    /// The track's filters and room.
+    pub fx: yarumi_timeline::TrackFx,
     /// The bus the track feeds, or `None` for the master.
     pub bus: Option<BusMix>,
     /// The track's aux send: a bus and the linear gain of the post-fader copy sent to it.
@@ -151,6 +153,7 @@ fn plan_at(project: &Project, seq: &Sequence, rate: u32, depth: u32) -> Plan {
                     balance: [(1.0 - t.pan).min(1.0) as f32, (1.0 + t.pan).min(1.0) as f32],
                     eq: t.eq.map(|g| g as f32),
                     comp: comp_settings(&t.comp),
+                    fx: t.fx,
                     bus,
                     send,
                     ..s
@@ -235,6 +238,7 @@ fn clip_at(
         track: t.id,
         eq: [0.0; 3],
         comp: comp_settings(&Default::default()),
+        fx: Default::default(),
         bus: None,
         send: None,
         envelope: shaped.then(|| Envelope {
@@ -431,6 +435,7 @@ mod envelope_tests {
             balance: [1.0, 1.0],
             track: yarumi_core::TrackId::new(),
             eq: [0.0; 3],
+            fx: Default::default(),
             comp: crate::CompSettings {
                 threshold_db: 0.0,
                 ratio: 1.0,

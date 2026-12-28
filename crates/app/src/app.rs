@@ -403,7 +403,7 @@ impl App {
         });
         export::spawn_probe();
 
-        let audio = yarumi_audio::AudioEngine::start();
+        let audio = yarumi_audio::AudioEngine::start(settings.audio_device.clone());
         let audio_info = match audio.device() {
             Ok(d) => format!(
                 "{} · {} Hz · {} ch · {} — master playback clock",

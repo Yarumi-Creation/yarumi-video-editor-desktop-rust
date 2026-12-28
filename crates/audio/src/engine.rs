@@ -66,8 +66,9 @@ const AHEAD: Duration = Duration::from_millis(250);
 const LIVE_AHEAD: Duration = Duration::from_millis(60);
 
 impl AudioEngine {
-    /// Opens the default output device on a dedicated thread (CPAL streams are not `Send` everywhere).
-    pub fn start() -> Self {
+    /// Opens the output device called `wanted`, or the default one, on a dedicated thread (CPAL streams are not `Send`
+    /// everywhere).
+    pub fn start(wanted: Option<String>) -> Self {
         let shared = Arc::new(Shared {
             played: AtomicU64::new(0),
             start: AtomicI64::new(0),
@@ -81,18 +82,19 @@ impl AudioEngine {
         let (ready_tx, ready_rx) = sync_channel(1);
         let (err_tx, errors) = channel();
         let sh = shared.clone();
-        let spawned = std::thread::Builder::new()
-            .name("audio".into())
-            .spawn(move || match open(sh.clone()) {
-                Ok((stream, producer, info)) => {
-                    let _ = ready_tx.send(Ok(info.clone()));
-                    feeder(rx, producer, sh, info.sample_rate, err_tx);
-                    drop(stream);
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                }
-            });
+        let spawned =
+            std::thread::Builder::new()
+                .name("audio".into())
+                .spawn(move || match open(sh.clone(), wanted.as_deref()) {
+                    Ok((stream, producer, info)) => {
+                        let _ = ready_tx.send(Ok(info.clone()));
+                        feeder(rx, producer, sh, info.sample_rate, err_tx);
+                        drop(stream);
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                    }
+                });
         let device = match spawned {
             Ok(_) => ready_rx
                 .recv_timeout(Duration::from_secs(5))
@@ -199,13 +201,26 @@ impl Drop for AudioEngine {
     }
 }
 
-fn open(shared: Arc<Shared>) -> Result<(cpal::Stream, rtrb::Producer<f32>, DeviceInfo), String> {
-    let host = cpal::default_host();
-    let device = host.default_output_device().ok_or("no default output device")?;
-    let name = device
+fn name(device: &cpal::Device) -> String {
+    device
         .description()
-        .map(|d| d.name().to_string())
-        .unwrap_or_else(|_| "Default output".into());
+        .map_or_else(|_| "Unnamed output".into(), |d| d.name().to_string())
+}
+
+/// Names of the devices sound can be played on.
+pub fn output_devices() -> Vec<String> {
+    let found = cpal::default_host().output_devices().ok();
+    found.into_iter().flatten().map(|d| name(&d)).collect()
+}
+
+/// A wanted device that is not there now, such as unplugged headphones, is replaced by the default one.
+fn open(shared: Arc<Shared>, wanted: Option<&str>) -> Result<(cpal::Stream, rtrb::Producer<f32>, DeviceInfo), String> {
+    let host = cpal::default_host();
+    let device = wanted
+        .and_then(|w| host.output_devices().ok()?.find(|d| name(d) == w))
+        .or_else(|| host.default_output_device())
+        .ok_or("no default output device")?;
+    let name = name(&device);
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let config = supported.config();
     let rate = config.sample_rate;

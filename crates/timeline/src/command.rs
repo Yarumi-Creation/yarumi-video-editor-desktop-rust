@@ -169,6 +169,11 @@ pub enum EditCommand {
         track: TrackId,
         comp: crate::Compressor,
     },
+    /// Audio track filters and room, clamped to their ranges.
+    SetTrackFx {
+        track: TrackId,
+        fx: crate::TrackFx,
+    },
     /// Master peak limiter on or off.
     SetLimiter {
         on: bool,
@@ -486,6 +491,7 @@ impl EditCommand {
             SetTrackMix { .. } => "Track Mix",
             SetTrackEq { .. } => "Track EQ",
             SetTrackComp { .. } => "Track compressor",
+            SetTrackFx { .. } => "Track effects",
             SetLimiter { .. } => "Master limiter",
             AddBus => "Add Bus",
             RemoveBus { .. } => "Delete Bus",
@@ -882,6 +888,14 @@ impl EditCommand {
                     return Err(EditError::NoOp);
                 }
                 seq.tracks[ti].comp = comp;
+            }
+            SetTrackFx { track, fx } => {
+                let ti = seq.track_index(*track).ok_or(EditError::TrackNotFound)?;
+                let fx = fx.clamped();
+                if seq.tracks[ti].fx == fx {
+                    return Err(EditError::NoOp);
+                }
+                seq.tracks[ti].fx = fx;
             }
             SetLimiter { on } => {
                 if seq.limiter == *on {

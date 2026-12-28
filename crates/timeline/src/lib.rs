@@ -34,7 +34,7 @@ pub use model::eval as eval_curve;
 pub use model::{
     AuxSend, BlendMode, Bus, ChromaKey, Clip, ColorWheels, Compressor, Curves, FadeShape, KeyBy, LinkId, Marker, Mask,
     MaskOp, MaskShape, MaskStack, OtherMask, Outline, PluginEffect, PluginParam, Sequence, ShapeKey, TextAlign,
-    TextStyle, Track, TrackKind, Transition, Wheel, WipeShape, dip_strength, shape_at,
+    TextStyle, Track, TrackFx, TrackKind, Transition, Wheel, WipeShape, dip_strength, shape_at,
 };
 pub use nodes::{Node, NodeGraph, NodeKind};
 pub use particles::{Colours, Emitter, Look, ParticleParams, Particles};

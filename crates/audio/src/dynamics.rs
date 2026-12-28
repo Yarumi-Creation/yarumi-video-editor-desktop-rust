@@ -18,7 +18,7 @@ impl CompSettings {
 }
 
 /// One-pole smoothing coefficient for a time constant of `ms` at `rate`.
-fn coef(ms: f32, rate: u32) -> f32 {
+pub(crate) fn coef(ms: f32, rate: u32) -> f32 {
     1.0 - (-1.0 / (ms.max(0.01) * 0.001 * rate as f32)).exp()
 }
 

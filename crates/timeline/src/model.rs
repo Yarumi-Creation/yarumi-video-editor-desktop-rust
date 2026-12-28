@@ -1290,6 +1290,8 @@ pub struct Track {
     /// Audio: compressor after the EQ; ratio 1 with no makeup = off.
     #[serde(default, skip_serializing_if = "Compressor::is_off")]
     pub comp: Compressor,
+    #[serde(default, skip_serializing_if = "TrackFx::is_off")]
+    pub fx: TrackFx,
     /// Audio: the bus this track feeds (`None` = straight to the master).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bus: Option<TrackId>,
@@ -1381,6 +1383,54 @@ impl Compressor {
     }
 }
 
+/// A track's filters and room; 0 turns each off.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrackFx {
+    /// Hz; what is below, or above, is turned down.
+    pub low_cut: f64,
+    pub high_cut: f64,
+    /// dB; the track is silent while it is quieter.
+    pub gate_db: f64,
+    /// dB; sharp "s" sounds above this level are turned down.
+    pub deess_db: f64,
+    pub echo_ms: f64,
+    /// Percent.
+    pub echo: f64,
+    pub reverb: f64,
+}
+
+impl TrackFx {
+    /// In range; anything not finite is off.
+    pub fn clamped(self) -> Self {
+        let f = |v: f64, lo: f64, hi: f64| {
+            if v.is_finite() && v != 0.0 {
+                v.clamp(lo, hi)
+            } else {
+                0.0
+            }
+        };
+        Self {
+            low_cut: f(self.low_cut, 20.0, 2000.0),
+            high_cut: f(self.high_cut, 500.0, 20_000.0),
+            gate_db: f(self.gate_db, -90.0, 0.0),
+            deess_db: f(self.deess_db, -60.0, 0.0),
+            echo_ms: f(self.echo_ms, 1.0, 2000.0),
+            echo: f(self.echo, 0.0, 100.0),
+            reverb: f(self.reverb, 0.0, 100.0),
+        }
+    }
+
+    pub fn is_off(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether it still sounds after the track's last clip.
+    pub fn rings(&self) -> bool {
+        self.echo > 0.0 && self.echo_ms > 0.0 || self.reverb > 0.0
+    }
+}
+
 fn is_zero_f(v: &f64) -> bool {
     *v == 0.0
 }
@@ -1405,6 +1455,7 @@ impl Track {
             pan: 0.0,
             eq: [0.0; 3],
             comp: Compressor::default(),
+            fx: TrackFx::default(),
             bus: None,
             send: None,
             clips: Vec::new(),

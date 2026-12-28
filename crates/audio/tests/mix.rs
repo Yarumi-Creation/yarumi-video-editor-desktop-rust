@@ -61,6 +61,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             track: ta,
             eq: [0.0; 3],
             comp: OFF,
+            fx: Default::default(),
             bus: None,
             send: None,
         },
@@ -76,6 +77,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             track: tb,
             eq: [0.0; 3],
             comp: OFF,
+            fx: Default::default(),
             bus: None,
             send: None,
         },
@@ -108,6 +110,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             track: ta,
             eq,
             comp,
+            fx: Default::default(),
             bus: None,
             send: None,
         }]);
@@ -137,6 +140,30 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
     };
     let squashed = rms(&tone_with(&mut m, [0.0; 3], squash));
     assert!(db(squashed) < -10.0, "compressed: {} dB", db(squashed));
+    // An echo goes on after the clip, through block edges, and stops for good.
+    let mut echoed = yarumi_audio::Plan::from(vec![]);
+    let mut plain = tone_plan(&p, ta);
+    plain.fx = yarumi_timeline::TrackFx {
+        echo_ms: 500.0,
+        echo: 50.0,
+        ..Default::default()
+    };
+    echoed.segments.push(plain);
+    m.set_plan(echoed);
+    let mut heard = Vec::new();
+    for block in 0..100 {
+        let mut o = vec![0.0; 1024 * 2];
+        assert!(m.render(block * 1024, 1024, &mut o).is_empty());
+        heard.extend(o);
+    }
+    // The first echo and, on top of it, the second.
+    let at = |s: usize| rms(&heard[s * 2..(s + 4800) * 2]);
+    assert!(
+        (at(50_000) / flat - 0.725).abs() < 0.02,
+        "echo after the end: {}",
+        at(50_000) / flat
+    );
+    assert!(at(80_000) < at(50_000) * 0.5 && at(80_000) > 0.0);
     // Master limiter: 24 dB of makeup would clip; with the limiter the mix stays under its ceiling.
     let hot = yarumi_audio::CompSettings { makeup_db: 24.0, ..OFF };
     let ceiling = 10f32.powf(yarumi_audio::LIMITER_CEILING_DB / 20.0);
@@ -158,6 +185,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             track: ta,
             eq: [0.0; 3],
             comp: hot,
+            fx: Default::default(),
             bus: None,
             send: None,
         }]
@@ -185,6 +213,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
         track,
         eq: [0.0; 3],
         comp: OFF,
+        fx: Default::default(),
         bus,
         send: None,
     };
@@ -231,6 +260,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
         track: ta,
         eq: [0.0; 3],
         comp: OFF,
+        fx: Default::default(),
         bus: None,
         send: None,
     }]);
@@ -242,7 +272,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
 /// Hardware-dependent: needs a default output device. Prints SKIPPED otherwise.
 #[test]
 fn engine_clock_advances_in_real_time() {
-    let engine = AudioEngine::start();
+    let engine = AudioEngine::start(None);
     let Some(rate) = engine.sample_rate() else {
         eprintln!(
             "SKIPPED: no audio output device ({})",
@@ -290,6 +320,7 @@ fn double_speed_plays_the_source_twice_as_fast_an_octave_up() {
         track: yarumi_core::TrackId::new(),
         eq: [0.0; 3],
         comp: OFF,
+        fx: Default::default(),
         bus: None,
         send: None,
     }]);
@@ -335,6 +366,7 @@ fn reversed_segments_play_the_source_backwards() {
         track: yarumi_core::TrackId::new(),
         eq: [0.0; 3],
         comp: OFF,
+        fx: Default::default(),
         bus: None,
         send: None,
     }]);
@@ -686,4 +718,24 @@ fn waveforms_follow_trim_speed_and_direction() {
     first_clip(&mut seq).gain = -60.0;
     assert_eq!(loud(&drawn(&seq)).1, 0, "quiet clips look quiet");
     let _ = std::fs::remove_file(p);
+}
+
+/// The first second of a file, on a track.
+fn tone_plan(path: &std::path::Path, track: yarumi_core::TrackId) -> Segment {
+    Segment {
+        sound: path.to_path_buf().into(),
+        start: 0,
+        end: 48_000,
+        source_offset: 0,
+        speed: 1.0,
+        gain: 1.0,
+        envelope: None,
+        balance: [1.0, 1.0],
+        track,
+        eq: [0.0; 3],
+        comp: OFF,
+        fx: Default::default(),
+        bus: None,
+        send: None,
+    }
 }

@@ -22,6 +22,7 @@
   file's folder or remove. Items that clips use are not removed.
 - "Find missing…" in Media looks for all missing files in a folder by name.
 - Export at a constant quality instead of a bitrate, with x264, x265, SVT-AV1, libaom and VP9.
+- Audio tracks have low and high cut, a gate, a de-esser, echo and reverb, and the output device can be chosen.
 - Nested sequences sound as they do on their own, with their tracks' EQ, compressors, buses and transitions.
 
 ## 0.6.0 — 2026-12-27

@@ -1072,7 +1072,18 @@ fn exported_sound_is_the_sound_that_plays() {
         muted: false,
     })
     .unwrap();
+    let fx = yarumi_timeline::TrackFx {
+        low_cut: 300.0,
+        gate_db: -70.0,
+        echo_ms: 120.0,
+        echo: 10.0,
+        reverb: 5.0,
+        ..Default::default()
+    };
+    let dry = render(ed.sequence());
+    ed.execute(EditCommand::SetTrackFx { track, fx }).unwrap();
     let mixed = render(ed.sequence());
+    assert!(mixed != dry, "the track's effects are heard");
     let out = dir().join("sound.wav");
     let mut s = Settings::for_sequence(ed.sequence(), out.clone());
     s.audio_encoder = Some("pcm_s16le".into());
@@ -1085,10 +1096,10 @@ fn exported_sound_is_the_sound_that_plays() {
         let (x, y) = (level(&mixed, a, b), level(&written, a, b));
         assert!((x - y).abs() < (x * 0.012).max(0.0002), "{a} s: plays {x}, written {y}");
     }
-    let before = level(&written, 0.5, 0.75);
-    let after = level(&written, 1.4, 1.55);
+    let before = level(&dry, 0.5, 0.75);
+    let after = level(&dry, 1.4, 1.55);
     assert!((after / before - 0.251).abs() < 0.01, "the line falls by 12 dB");
-    assert!(level(&written, 0.0, 0.05) < before * 0.2, "fades in");
+    assert!(level(&dry, 0.0, 0.05) < before * 0.2, "fades in");
 
     // Undone step by step, it is the sound it was.
     while ed.undo().is_some() {}

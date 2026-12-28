@@ -118,6 +118,9 @@ pub struct Settings {
     pub web_folder: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_quality: Option<usize>,
+    /// Output device by name; `None` = the system's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_device: Option<String>,
     /// Projects opened or saved last, newest first.
     #[serde(default)]
     pub recent: Vec<PathBuf>,

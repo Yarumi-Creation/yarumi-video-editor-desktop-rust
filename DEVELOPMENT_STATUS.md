@@ -141,6 +141,8 @@ What was found and what is still open: [CORE_EDITING_AUDIT.md](CORE_EDITING_AUDI
 | Bin: search, sort, rename, remove, several at once, folder of the file | ✅ / 🟡 | sorting unit-tested; GUI verified: search, rename, menu. Not tried by hand: Ctrl+click, opening the folder |
 | Finding missing files in a folder | ✅ / 🟡 | choosing the right file is unit-tested; the button not tried by hand |
 | Constant-quality export | ✅ | test: smaller files at each level with x264, x265, SVT-AV1, libaom and VP9. No hardware encoders: none opens on the test machine |
+| Track filters, gate, de-esser, echo, reverb | ✅ / 🟡 | tests: each turns down only what it is for, echoes go on after the clip, the exported file is what plays (cuts, gate, echo, reverb). GUI verified: entering values. Not judged by ear. A tail ends with the sequence |
+| Choice of output device | 🟡 | GUI verified with the one device of the test machine |
 | Linking, grouping, duplicate, replace, labels, track menu, loop playback | ✅ / 🟡 | links, groups and track commands tested; menu GUI verified, its entries not all tried by hand |
 
 ## Phases 3–8

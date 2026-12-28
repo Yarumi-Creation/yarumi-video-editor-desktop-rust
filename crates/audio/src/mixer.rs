@@ -1,3 +1,4 @@
+use crate::fx::{Effects, TAIL_S};
 use crate::{BusMix, CompSettings, Compressor, Limiter, Plan, Segment, Sound, TrackEq};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -8,6 +9,7 @@ use yarumi_media::AudioDecoder;
 #[derive(Clone, Default)]
 struct Memory {
     eqs: HashMap<TrackId, TrackEq>,
+    fx: HashMap<TrackId, Effects>,
     /// Per track and bus.
     comps: HashMap<TrackId, Compressor>,
     limiter: Option<Limiter>,
@@ -189,6 +191,13 @@ fn mix(
             o[1] += s[1] * g * br;
         }
     }
+    // Echoes and reverb go on after the last clip.
+    for seg in plan.segments.iter().filter(|s| s.fx.rings()) {
+        let rings = seg.end <= start && start - seg.end < TAIL_S * cx.rate as i64;
+        if rings && memory.fx.contains_key(&seg.track) && tracks.iter().all(|(s, _)| s.track != seg.track) {
+            tracks.push((seg, vec![0.0; frames * 2]));
+        }
+    }
     let mut buses: Vec<(BusMix, Vec<f32>)> = Vec::new();
     let mut feed = |b: BusMix, buf: &[f32], gain: f32| {
         let k = buses.iter().position(|(x, _)| x.id == b.id).unwrap_or_else(|| {
@@ -200,6 +209,19 @@ fn mix(
         }
     };
     for (seg, mut buf) in tracks {
+        let mut fx = (!seg.fx.is_off()).then(|| match memory.fx.remove(&seg.track) {
+            Some(old) if old.settings == seg.fx => old,
+            old => {
+                let mut new = Effects::new(seg.fx, cx.rate);
+                if let Some(old) = old {
+                    new.take_memory(old);
+                }
+                new
+            }
+        });
+        if let Some(fx) = &mut fx {
+            fx.clean(&mut buf);
+        }
         if seg.eq != [0.0; 3] {
             let eq = memory
                 .eqs
@@ -211,6 +233,10 @@ fn mix(
             eq.process(&mut buf);
         }
         compress(memory, cx.rate, seg.track, seg.comp, &mut buf);
+        if let Some(mut fx) = fx {
+            fx.finish(&mut buf);
+            memory.fx.insert(seg.track, fx);
+        }
         peaks.insert(seg.track, peak(&buf));
         if let Some((b, g)) = seg.send {
             feed(b, &buf, g);

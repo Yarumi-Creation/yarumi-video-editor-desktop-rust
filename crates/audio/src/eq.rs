@@ -8,21 +8,24 @@ pub const MID_HZ: f32 = 1000.0;
 pub const HIGH_HZ: f32 = 5000.0;
 
 #[derive(Debug, Clone, Copy)]
-struct Biquad {
+pub(crate) struct Biquad {
     b: [f32; 3],
     a: [f32; 2],
     /// Filter memory per channel.
     z: [[f32; 2]; 2],
 }
 
-enum Shape {
+pub(crate) enum Shape {
     LowShelf,
     Peak,
     HighShelf,
+    /// 12 dB per octave; these two have no gain.
+    LowCut,
+    HighCut,
 }
 
 impl Biquad {
-    fn new(shape: Shape, hz: f32, db: f32, rate: u32) -> Self {
+    pub(crate) fn new(shape: Shape, hz: f32, db: f32, rate: u32) -> Self {
         let a = 10f32.powf(db / 40.0);
         let w = 2.0 * PI * (hz / rate as f32).min(0.49);
         let (sin, cos) = w.sin_cos();
@@ -33,6 +36,15 @@ impl Biquad {
                     [1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a],
                     [1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a],
                 )
+            }
+            Shape::LowCut | Shape::HighCut => {
+                let alpha = sin / 2f32.sqrt();
+                let (edge, mid) = if matches!(shape, Shape::LowCut) {
+                    ((1.0 + cos) / 2.0, -(1.0 + cos))
+                } else {
+                    ((1.0 - cos) / 2.0, 1.0 - cos)
+                };
+                ([edge, mid, edge], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
             }
             Shape::LowShelf | Shape::HighShelf => {
                 // Shelf slope S = 1.
@@ -61,7 +73,7 @@ impl Biquad {
         }
     }
 
-    fn run(&mut self, ch: usize, x: f32) -> f32 {
+    pub(crate) fn run(&mut self, ch: usize, x: f32) -> f32 {
         let z = &mut self.z[ch];
         let y = self.b[0] * x + z[0];
         z[0] = self.b[1] * x - self.a[0] * y + z[1];

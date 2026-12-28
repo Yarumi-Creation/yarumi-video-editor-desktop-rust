@@ -1,7 +1,7 @@
 //! Prints the audio master clock while playing silence: `cargo run -p yarumi-audio --example clock`.
 use std::time::{Duration, Instant};
 fn main() {
-    let e = yarumi_audio::AudioEngine::start();
+    let e = yarumi_audio::AudioEngine::start(None);
     println!("{:?}", e.device());
     let t = Instant::now();
     e.play(0, Vec::new());

@@ -5,7 +5,7 @@ use super::App;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
 use yarumi_core::TrackId;
-use yarumi_timeline::{AuxSend, Bus, Compressor, EditCommand, TrackKind};
+use yarumi_timeline::{AuxSend, Bus, Compressor, EditCommand, TrackFx, TrackKind};
 use yarumi_ui::{MainWindow, MixRow, MixerUi};
 
 /// Workspace index of Audio in `WORKSPACES`.
@@ -162,6 +162,9 @@ impl App {
                 eq_mid: t.eq[1] as f32,
                 eq_high: t.eq[2] as f32,
                 comp: comp(&t.comp),
+                fx: ModelRc::from(Rc::new(VecModel::from(
+                    fx_fields(&mut { t.fx }).map(|v| *v as f32).to_vec(),
+                ))),
                 route: bus_name(t.bus),
                 send: t.send.map_or("".into(), |s| bus_name(Some(s.bus))),
                 send_level: t.send.map_or(0.0, |s| s.level.max(-60.0) as f32),
@@ -177,9 +180,54 @@ impl App {
         g.set_master(self.seq().master.max(-60.0) as f32);
         g.set_master_muted(self.seq().master_muted);
         g.set_device(match self.audio.device() {
+            Ok(d) if self.settings.audio_device.is_none() => format!("{} (system default)", d.name).into(),
             Ok(d) => d.name.as_str().into(),
             Err(e) => format!("no output device: {e}").into(),
         });
+    }
+
+    fn set_fx(&mut self, i: i32, field: i32, v: f32) {
+        if !v.is_finite() {
+            return self.status("Type a number; 0 is off", true);
+        }
+        let Some(track) = self.track_at(i) else { return };
+        let Some(mut fx) = self.seq().tracks.iter().find(|t| t.id == track).map(|t| t.fx) else {
+            return;
+        };
+        if let Some(f) = usize::try_from(field)
+            .ok()
+            .and_then(|n| fx_fields(&mut fx).into_iter().nth(n))
+        {
+            *f = (v as f64 * 10.0).round() / 10.0;
+        }
+        // One of the two alone would not be heard.
+        if field == 5 && fx.echo > 0.0 && fx.echo_ms == 0.0 {
+            fx.echo_ms = 300.0;
+        } else if field == 4 && fx.echo_ms > 0.0 && fx.echo == 0.0 {
+            fx.echo = 30.0;
+        }
+        self.exec(EditCommand::SetTrackFx { track, fx });
+        self.refresh();
+    }
+
+    /// Plays on the next output device: the system's default, then each by name.
+    fn next_device(&mut self) {
+        let names = yarumi_audio::output_devices();
+        let next = match &self.settings.audio_device {
+            None => names.first(),
+            Some(now) => names.iter().position(|n| n == now).and_then(|i| names.get(i + 1)),
+        }
+        .cloned();
+        self.transport.stop();
+        self.sync_audio();
+        self.audio = yarumi_audio::AudioEngine::start(next.clone());
+        self.settings.audio_device = next;
+        self.save_settings();
+        match self.audio.device().map(|d| d.name.clone()) {
+            Ok(name) => self.status(format!("Playing on {name}"), false),
+            Err(e) => self.status(format!("No sound: {e}"), true),
+        }
+        self.refresh();
     }
 
     /// Called every UI tick: reads device peaks and lets the meter fall smoothly.
@@ -266,9 +314,11 @@ fn sync_rows(current: &ModelRc<MixRow>, rows: Vec<MixRow>) -> Option<Vec<MixRow>
         let same = m.row_data(i).is_some_and(|o| {
             MixRow {
                 comp: r.comp.clone(),
+                fx: r.fx.clone(),
                 ..o.clone()
             } == r
                 && o.comp.iter().eq(r.comp.iter())
+                && o.fx.iter().eq(r.fx.iter())
         });
         if !same {
             m.set_row_data(i, r);
@@ -281,6 +331,19 @@ fn sync_rows(current: &ModelRc<MixRow>, rows: Vec<MixRow>) -> Option<Vec<MixRow>
 fn fader(v: f32) -> f64 {
     let v = (v as f64 * 10.0).round() / 10.0;
     if v <= -60.0 { -96.0 } else { v }
+}
+
+/// In the order of `MixRow.fx`.
+fn fx_fields(fx: &mut TrackFx) -> [&mut f64; 7] {
+    [
+        &mut fx.low_cut,
+        &mut fx.high_cut,
+        &mut fx.gate_db,
+        &mut fx.deess_db,
+        &mut fx.echo_ms,
+        &mut fx.echo,
+        &mut fx.reverb,
+    ]
 }
 
 /// Applies compressor field `field` (index into `MixRow.comp`) to `c`, rounded to 0.1.
@@ -358,6 +421,10 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
         a.exec(EditCommand::SetTrackComp { track, comp: c });
         a.refresh();
     });
+    let a = app.clone();
+    g.on_set_fx(move |i, field, v| a.borrow_mut().set_fx(i, field, v));
+    let a = app.clone();
+    g.on_next_device(move || a.borrow_mut().next_device());
     let a = app.clone();
     g.on_set_limiter(move |on| {
         let mut a = a.borrow_mut();

@@ -17,6 +17,8 @@ export struct MixRow {
     eq-high: float,
     // Compressor: threshold dB, ratio (1 = off), attack ms, release ms, makeup dB.
     comp: [float],
+    // Tracks: low cut Hz, high cut Hz, gate dB, de-esser dB, echo ms, echo %, reverb %; 0 = off.
+    fx: [float],
     // Tracks: where the track goes ("Master" or a bus name). Buses: "".
     route: string,
     // Tracks: the aux send's bus name ("" = no send) and level in dB.
@@ -44,6 +46,10 @@ export global MixerUi {
     callback set-eq(int, int, float);
     // Row, compressor field (index into MixRow.comp), value.
     callback set-comp(int, int, float);
+    // Row, field (index into MixRow.fx), value.
+    callback set-fx(int, int, float);
+    in-out property <bool> show-fx;
+    callback next-device();
     in property <bool> limiter;
     callback set-limiter(bool);
     // Submix buses (pan, solo and EQ unused).
@@ -199,6 +205,7 @@ component Strip inherits HorizontalLayout {
     }
 }
 
+// One mixer row per track, its filters below when shown.
 export component MixerWorkspace inherits Panel {
     // Typing finished: hand keyboard focus back to the shortcuts.
     callback done;
@@ -222,7 +229,9 @@ export component MixerWorkspace inherits Panel {
                 Text { text: "OUTPUT"; width: 80px; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
                 Text { text: "SEND · dB"; width: 130px; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; }
             }
-            for r[i] in MixerUi.rows: Strip {
+            for r[i] in MixerUi.rows: VerticalLayout {
+                spacing: 4px;
+                Strip {
                 r: r;
                 mute => { MixerUi.toggle(i, "mute"); }
                 solo => { MixerUi.toggle(i, "solo"); }
@@ -234,8 +243,38 @@ export component MixerWorkspace inherits Panel {
                 send => { MixerUi.cycle-send(i); }
                 send-level(v) => { MixerUi.set-send-level(i, v); }
                 done => { root.done(); }
+                }
+                if MixerUi.show-fx: HorizontalLayout {
+                    padding-left: 130px;
+                    spacing: 6px;
+                    alignment: start;
+                    for f[n] in [
+                        { name: "Low cut", unit: " Hz", tip: "turns down what is below, such as rumble (20 to 2000 Hz)" },
+                        { name: "High cut", unit: " Hz", tip: "turns down what is above, such as hiss (500 to 20000 Hz)" },
+                        { name: "Gate", unit: " dB", tip: "silent while quieter than this (−90 to 0 dB)" },
+                        { name: "De-ess", unit: " dB", tip: "turns down sharp s sounds louder than this (−60 to 0 dB)" },
+                        { name: "Echo time", unit: " ms", tip: "time between echoes (1 to 2000 ms)" },
+                        { name: "Echo level", unit: " %", tip: "how loud the echoes are" },
+                        { name: "Reverb", unit: " %", tip: "how loud the room is" },
+                    ]: HorizontalLayout {
+                        spacing: 4px;
+                        Text { text: f.name; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                        Field {
+                            width: 72px;
+                            height: 22px;
+                            value: r.fx[n] == 0 ? "off" : r.fx[n] + f.unit;
+                            label: r.name + " " + f.name + ": " + f.tip + "; 0 is off";
+                            accepted(t) => { if t == "off" { MixerUi.set-fx(i, n, 0); } else if t.is-float() { MixerUi.set-fx(i, n, t.to-float()); } }
+                            done => { root.done(); }
+                        }
+                    }
+                }
             }
             if MixerUi.rows.length == 0: Text { text: "The sequence has no audio tracks."; color: Theme.text-faint; font-size: Theme.fs; }
+            HorizontalLayout {
+                alignment: start;
+                Chip { text: "Filters, gate, echo and reverb"; on: MixerUi.show-fx; clicked => { MixerUi.show-fx = !MixerUi.show-fx; } }
+            }
             HorizontalLayout {
                 spacing: 10px;
                 Text { text: "BUSES — click a track's OUTPUT to send it to the next bus"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
@@ -253,7 +292,8 @@ export component MixerWorkspace inherits Panel {
             Rectangle { height: 1px; background: Theme.border; }
             HorizontalLayout {
                 spacing: 10px;
-                Text { text: "MASTER (peak of what the device plays) — " + MixerUi.device; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: "MASTER (peak of what the device plays)"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                Chip { text: "Output: " + MixerUi.device; clicked => { MixerUi.next-device(); } }
                 Toggle { y: 3px; text: "M"; on: MixerUi.master-muted; tip: "Mute the master"; clicked => { MixerUi.mute-master(); } }
                 Slider {
                     y: 3px;
@@ -278,7 +318,7 @@ export component MixerWorkspace inherits Panel {
             }
             HorizontalLayout { spacing: 8px; Text { text: "L"; width: 12px; color: Theme.text-dim; font-size: Theme.fs; } Meter { db: MixerUi.peak-l; } Text { text: MixerUi.peak-l <= -60 ? "−∞" : MixerUi.peak-l.to-fixed(1); width: 40px; color: Theme.text-dim; font-size: Theme.fs; } }
             HorizontalLayout { spacing: 8px; Text { text: "R"; width: 12px; color: Theme.text-dim; font-size: Theme.fs; } Meter { db: MixerUi.peak-r; } Text { text: MixerUi.peak-r <= -60 ? "−∞" : MixerUi.peak-r.to-fixed(1); width: 40px; color: Theme.text-dim; font-size: Theme.fs; } }
-            Text { text: "Track levels are post-fader, post-pan, post-EQ and post-compressor; a bus sums its tracks, then applies its compressor and fader, and its level is measured after that. The master is hard-clipped at ±1 unless the limiter is on (instant attack, 50 ms release, ceiling −1 dBFS). Compressor: hard knee, peak detection linked across channels; a ratio of 1 is off. EQ: low shelf 200 Hz, mid 1 kHz (Q 0.7), high shelf 5 kHz, ±18 dB. Volume below −60 dB on the fader is silence. Changes apply to playback and export and can be undone."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+            Text { text: "Track levels are post-fader, post-pan, post-EQ and post-compressor; a bus sums its tracks, then applies its compressor and fader, and its level is measured after that. The master is hard-clipped at ±1 unless the limiter is on (instant attack, 50 ms release, ceiling −1 dBFS). Compressor: hard knee, peak detection linked across channels; a ratio of 1 is off. EQ: low shelf 200 Hz, mid 1 kHz (Q 0.7), high shelf 5 kHz, ±18 dB. Volume below −60 dB on the fader is silence. Order of a track: cuts, gate, EQ, compressor, de-esser, echo, reverb. Changes apply to playback and export and can be undone."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
         }
     }
 }
