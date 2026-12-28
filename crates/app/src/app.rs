@@ -254,6 +254,8 @@ pub struct App {
     compositor_desc: String,
     /// Copied clips with the index of the track each came from, and those tracks' kinds.
     clipboard: Vec<(usize, Clip)>,
+    /// Frame rate of the sequence they came from.
+    clipboard_rate: yarumi_core::FrameRate,
     clipboard_kinds: HashMap<usize, TrackKind>,
     /// Preview proxies by asset (see `crate::proxy`).
     proxies: HashMap<AssetId, media::Proxy>,
@@ -461,6 +463,7 @@ impl App {
             collecting: None,
             offline: HashSet::new(),
             clipboard: Vec::new(),
+            clipboard_rate: yarumi_core::FrameRate::fps(30),
             clipboard_kinds: HashMap::new(),
             proxies: HashMap::new(),
             use_proxies: true,
@@ -918,7 +921,7 @@ impl App {
         ui.set_sequence_name(seq.name.as_str().into());
         self.refresh_sequences(ui);
         ui.set_sequence_aspect(seq.width as f32 / seq.height.max(1) as f32);
-        ui.set_sequence_size(format!("{}×{}", seq.width, seq.height).into());
+        ui.set_sequence_format(format!("{}×{} · {} fps", seq.width, seq.height, sequences::rate_text(seq.rate)).into());
         let name = self
             .path
             .as_ref()
@@ -1838,7 +1841,22 @@ impl App {
     }
 
     fn undo(&mut self, redo: bool) {
+        let old = self.seq().rate;
         let label = if redo { self.editor.redo() } else { self.editor.undo() };
+        // Another sequence may have got another rate meanwhile.
+        if let Some(name) = self.other_rate(self.seq().rate) {
+            if redo {
+                self.editor.undo()
+            } else {
+                self.editor.redo()
+            };
+            let what = if redo { "Redo" } else { "Undo" };
+            return self.status(
+                format!("{what}: {name} has another frame rate now, so they cannot be nested"),
+                true,
+            );
+        }
+        self.rate_changed(old);
         match label {
             Some(l) => self.status(format!("{} {l}", if redo { "Redo" } else { "Undo" }), false),
             None => self.status(if redo { "Nothing to redo" } else { "Nothing to undo" }, false),
@@ -2278,6 +2296,7 @@ fn file_command(app: &Rc<RefCell<App>>, cmd: &str) {
             if let Some(ui) = app.borrow().ui.upgrade() {
                 let g = ui.global::<yarumi_ui::NewUi>();
                 g.set_error("".into());
+                g.set_settings(false);
                 g.set_open(true);
             }
         }

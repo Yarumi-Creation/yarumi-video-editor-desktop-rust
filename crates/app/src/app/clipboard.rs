@@ -46,6 +46,7 @@ impl App {
             self.status("Select clips to copy", true);
         } else {
             self.clipboard_kinds = clips.iter().map(|(t, _)| (*t, seq.tracks[*t].kind)).collect();
+            self.clipboard_rate = self.seq().rate;
             self.clipboard = clips;
             self.status(format!("Copied {n} clip(s)"), false);
         }
@@ -62,8 +63,22 @@ impl App {
         if self.clipboard.is_empty() {
             return self.status("Nothing to paste: copy clips first (Ctrl+C)", true);
         }
-        let seq = self.seq();
-        let copies = pasted(&self.clipboard, self.playhead);
+        let (seq, from) = (self.seq(), self.clipboard_rate);
+        let mut clips = self.clipboard.clone();
+        if seq.rate != from {
+            let nested = |c: &Clip| {
+                let a = self.project.asset(c.asset);
+                a.is_some_and(|a| matches!(a.source, yarumi_project::AssetSource::Sequence { .. }))
+            };
+            if clips.iter().any(|(_, c)| nested(c)) {
+                return self.status(
+                    "Nested sequences can only be pasted where the frame rate is the same",
+                    true,
+                );
+            }
+            clips.iter_mut().for_each(|(_, c)| c.change_rate(from, seq.rate));
+        }
+        let copies = pasted(&clips, self.playhead);
         let mut items = Vec::new();
         for (t, c) in copies {
             match seq.tracks.get(t) {
@@ -95,6 +110,9 @@ impl App {
                 continue;
             };
             let mut from = Box::new(from.clone());
+            if self.clipboard_rate != seq.rate {
+                from.change_rate(self.clipboard_rate, seq.rate);
+            }
             // Plugins work on a clip's own picture, which an adjustment layer does not have.
             let target = &seq.tracks[t].clips[c];
             if self.project.asset(target.asset).is_some_and(|a| a.source == adjustment) {

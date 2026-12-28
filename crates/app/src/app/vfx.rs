@@ -149,7 +149,7 @@ impl App {
         let fps = seq.rate.to_f64();
         g.set_name(seq.name.as_str().into());
         g.set_size(format!("{}×{}", seq.width, seq.height).into());
-        g.set_rate(format!("{} fps", (fps * 1000.0).round() / 1000.0).into());
+        g.set_rate(format!("{} fps", super::sequences::rate_text(seq.rate)).into());
         g.set_seconds(format!("{:.2}", comp.duration as f64 / fps).into());
         self.refresh_shutter(&g);
         g.set_background(if comp.background[3] == 0 {

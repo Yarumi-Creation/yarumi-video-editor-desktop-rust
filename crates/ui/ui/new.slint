@@ -1,9 +1,11 @@
 import { Theme } from "theme.slint";
 import { TextButton, Chip, Field } from "widgets.slint";
 
-// The "New project" dialog; the project is made in Rust (crates/app/src/app/sequences.rs).
+// The "New project" dialog, also used for the settings of a sequence; both are done in Rust (crates/app/src/app/sequences.rs).
 export global NewUi {
     in-out property <bool> open;
+    // For the open sequence and not a new project.
+    in-out property <bool> settings;
     // As typed or picked, e.g. "1920×1080" and "29.97".
     in-out property <string> size: "1920×1080";
     in-out property <string> rate: "30";
@@ -49,7 +51,7 @@ export component NewProject inherits Rectangle {
             box := VerticalLayout {
                 padding: 16px;
                 spacing: 10px;
-                Text { text: "New project"; color: Theme.text; font-size: 16px; font-weight: 600; }
+                Text { text: NewUi.settings ? "Sequence settings" : "New project"; color: Theme.text; font-size: 16px; font-weight: 600; }
                 Label { text: "Resolution"; }
                 HorizontalLayout {
                     spacing: 6px;
@@ -83,13 +85,13 @@ export component NewProject inherits Rectangle {
                     for r in ["23.976", "24", "25", "29.97", "30", "50", "59.94", "60"]:
                         Chip { text: r; on: NewUi.rate == r; clicked => { NewUi.rate = r; keys.focus(); } }
                 }
-                Label { text: "The resolution can be changed later, the frame rate cannot."; font-size: Theme.fs-small; }
+                Label { text: NewUi.settings ? "Clips stay where they are in time, to the nearest frame. Positions in pixels stay as they are." : "Both can be changed later."; font-size: Theme.fs-small; }
                 if NewUi.error != "": Text { text: NewUi.error; color: Theme.danger; font-size: Theme.fs; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: end;
                     TextButton { text: "Cancel"; clicked => { root.cancel(); } }
-                    TextButton { text: "Create"; primary: true; clicked => { root.finish(); } }
+                    TextButton { text: NewUi.settings ? "Apply" : "Create"; primary: true; clicked => { root.finish(); } }
                 }
             }
         }

@@ -18,6 +18,10 @@
   playback (Shift+K), label colours.
 - Track headers: volume, height, rename, duplicate, reorder and delete.
 - Move, scale and turn clips directly in the program monitor; clicking the picture selects its clip. Safe areas to show.
+- Sequence settings: the resolution and now also the frame rate of a sequence can be changed at any time; clips,
+  keyframes, fades and markers stay where they are in time. Right-click items in the bin for a new sequence with their
+  resolution and frame rate.
+- Clips copied into a sequence of another frame rate keep their length and place in the media (they used to change).
 - Crop: drag the middle of an edge in the program monitor, or set it in the Inspector. It can have keyframes and
   formulas. The ring is the anchor the picture turns and scales around; dragging it leaves the picture in place.
 - Bin: find, sort, select several with Ctrl+click and drag them together, and a right-click menu to rename, show the

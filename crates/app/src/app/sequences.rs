@@ -330,14 +330,131 @@ impl App {
     }
 
     pub(super) fn set_sequence_size(&mut self, text: &str) {
-        match parse_size(text) {
-            Some((width, height)) => {
-                if self.exec(EditCommand::SetSequenceSize { width, height }) {
-                    self.status(format!("Sequence frame size is now {width}×{height}"), false);
+        if let Err(e) = self.set_format(text, &rate_text(self.seq().rate)) {
+            self.status(e, true);
+        }
+        self.refresh();
+    }
+
+    fn set_format(&mut self, size: &str, rate: &str) -> Result<(), String> {
+        let ((width, height), mut new) = format(size, rate)?;
+        let old = self.seq().rate;
+        if rate_text(old) == rate_text(new) {
+            // Shown the same, so it was not changed.
+            new = old;
+        }
+        if new != old
+            && let Some(name) = self.other_rate(new)
+        {
+            return Err(format!(
+                "The frame rate stays: this sequence and {name} are nested, and both need the same one"
+            ));
+        }
+        let cmd = EditCommand::SetFormat {
+            rate: new,
+            width,
+            height,
+        };
+        match self.editor.preview(&cmd) {
+            Ok(_) => self.exec(cmd),
+            Err(EditError::NoOp) => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        self.rate_changed(old);
+        self.status(
+            format!("The sequence is now {width}×{height}, {} fps", rate_text(new)),
+            false,
+        );
+        Ok(())
+    }
+
+    /// A sequence that shows this one or is shown in it and does not have the frame rate `rate`.
+    pub(super) fn other_rate(&self, rate: FrameRate) -> Option<String> {
+        let all = self.project_snapshot();
+        let shows = |outer: &Sequence, inner| {
+            outer.tracks.iter().flat_map(|t| &t.clips).any(
+                |c| matches!(all.asset(c.asset), Some(Asset { source: AssetSource::Sequence { id }, .. }) if *id == inner),
+            )
+        };
+        let here = self.seq();
+        let mut others = all.sequences.iter().filter(|s| s.id != here.id && s.rate != rate);
+        others
+            .find(|s| shows(s, here.id) || shows(here, s.id))
+            .map(|s| s.name.clone())
+    }
+
+    /// After the sequence's rate was `old`: the playhead and the view stay where they are in time.
+    pub(super) fn rate_changed(&mut self, old: FrameRate) {
+        let r = self.seq().rate.to_f64() / old.to_f64();
+        if r != 1.0 {
+            self.stop_program();
+            self.preview.invalidate();
+            self.playhead = (self.playhead as f64 * r).round() as i64;
+            self.view.ppf /= r;
+        }
+    }
+
+    /// Makes a sequence with the frame size and rate of a bin item and puts it in, with all that are selected with it.
+    fn sequence_from(&mut self, index: usize) {
+        let Some(first) = self.project.assets.get(index).cloned() else {
+            return;
+        };
+        let here = self.seq();
+        let (mut size, mut rate) = ((here.width, here.height), here.rate);
+        match &first.source {
+            AssetSource::Media { info, .. } => {
+                if let Some(v) = &info.video {
+                    size = frame_size(v.width, v.height);
+                    if let Some(r) = v.frame_rate.filter(|_| !v.still) {
+                        rate = usual_rate(r.to_f64());
+                    }
                 }
             }
-            None => self.status(format!("\"{}\" is not a size; type it as 1920x1080", text.trim()), true),
+            AssetSource::Sequence { id } => {
+                if let Some(s) = self.sequence_by_id(*id) {
+                    (size, rate) = ((s.width, s.height), s.rate);
+                }
+            }
+            _ => {}
         }
+        let taken: Vec<String> = self.project_snapshot().sequences.into_iter().map(|s| s.name).collect();
+        let base = std::path::Path::new(&first.name)
+            .file_stem()
+            .map(|s| s.to_string_lossy());
+        let base = base.unwrap_or_default().into_owned();
+        let name = if base.is_empty() || taken.contains(&base) {
+            next_name(if base.is_empty() { "Sequence" } else { &base }, &taken)
+        } else {
+            base
+        };
+        let mut pieces = self.picked_with(first.id);
+        // The one it was asked for goes first.
+        pieces.sort_by_key(|a| a.id != first.id);
+        self.project
+            .sequences
+            .push(Sequence::new(name.clone(), rate, size.0, size.1));
+        self.switch_sequence(self.project.sequences.len() - 1);
+        for asset in pieces {
+            let range = self.marked_range(asset.id);
+            let before = self.seq().duration();
+            self.place_piece(
+                &super::drag::Piece {
+                    range,
+                    ..super::drag::Piece::whole(asset)
+                },
+                yarumi_timeline::PlaceMode::Overwrite,
+            );
+            if self.seq().duration() == before {
+                // It could not be placed; the reason is in the status line.
+                return;
+            }
+        }
+        self.playhead = 0;
+        self.view.scroll = 0.0;
+        self.status(
+            format!("Created {name}: {}×{}, {} fps", size.0, size.1, rate_text(rate)),
+            false,
+        );
         self.refresh();
     }
 
@@ -368,6 +485,36 @@ fn parse_size(text: &str) -> Option<(u32, u32)> {
     it.next().is_none().then_some((w, h))
 }
 
+/// A frame rate as it is typed: "25" or "29.97".
+pub(super) fn rate_text(rate: FrameRate) -> String {
+    ((rate.to_f64() * 1000.0).round() / 1000.0).to_string()
+}
+
+/// The frame size for a picture of `w`×`h`: even, and no larger than a sequence can be.
+fn frame_size(w: u32, h: u32) -> (u32, u32) {
+    let k = (8192.0 / w.max(h).max(1) as f64).min(1.0);
+    let side = |v: u32| (((v as f64 * k) as u32) & !1).max(16);
+    (side(w), side(h))
+}
+
+/// The rate next to what was measured in a file: recordings are often a little off, such as 29.83.
+fn usual_rate(fps: f64) -> FrameRate {
+    let whole = (fps.round() as i64).clamp(1, 240);
+    let ntsc = FrameRate::ntsc(whole);
+    let film = whole % 24 == 0 || whole % 30 == 0;
+    if film && (ntsc.to_f64() - fps).abs() < (whole as f64 - fps).abs() {
+        ntsc
+    } else {
+        FrameRate::fps(whole)
+    }
+}
+
+fn format(size: &str, rate: &str) -> Result<((u32, u32), FrameRate), String> {
+    let size = parse_size(size).ok_or_else(|| format!("\"{}\" is not a size; type it as 1920x1080", size.trim()))?;
+    let rate = parse_rate(rate).ok_or_else(|| format!("\"{rate}\" is not a frame rate"))?;
+    Ok((size, rate))
+}
+
 /// "25" or "29.97"; a broken number means the NTSC rate next to it (30000/1001).
 fn parse_rate(text: &str) -> Option<FrameRate> {
     let r: f64 = text.trim().parse().ok().filter(|r| (1.0..=240.0).contains(r))?;
@@ -380,13 +527,12 @@ fn parse_rate(text: &str) -> Option<FrameRate> {
 }
 
 fn new_project(size: &str, rate: &str) -> Result<Project, String> {
-    let (width, height) =
-        parse_size(size).ok_or_else(|| format!("\"{}\" is not a size; type it as 1920x1080", size.trim()))?;
+    let ((width, height), rate) = format(size, rate)?;
     let mut project = Project::new("Untitled");
     let seq = &mut project.sequences[0];
-    seq.rate = parse_rate(rate).ok_or_else(|| format!("\"{rate}\" is not a frame rate"))?;
+    seq.rate = rate;
     let mut editor = Editor::new(seq.clone());
-    match editor.execute(EditCommand::SetSequenceSize { width, height }) {
+    match editor.execute(EditCommand::SetFormat { rate, width, height }) {
         Ok(()) | Err(EditError::NoOp) => *seq = editor.sequence().clone(),
         Err(e) => return Err(e.to_string()),
     }
@@ -398,6 +544,14 @@ pub(super) fn wire(ui: &MainWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) 
     ui.global::<NewUi>().on_create(move || {
         let Some(ui) = weak.upgrade() else { return };
         let g = ui.global::<NewUi>();
+        if g.get_settings() {
+            let mut a = a.borrow_mut();
+            match a.set_format(&g.get_size(), &g.get_rate()) {
+                Ok(()) => g.set_open(false),
+                Err(e) => g.set_error(e.into()),
+            }
+            return a.refresh();
+        }
         match new_project(&g.get_size(), &g.get_rate()) {
             Ok(project) => {
                 if !super::confirm_discard(&a) {
@@ -414,7 +568,23 @@ pub(super) fn wire(ui: &MainWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) 
         }
     });
     let a = app.clone();
-    ui.on_set_sequence_size(move |t| a.borrow_mut().set_sequence_size(&t));
+    let weak = ui.as_weak();
+    ui.on_sequence_settings(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let (a, g) = (a.borrow(), ui.global::<NewUi>());
+        let seq = a.seq();
+        g.set_size(format!("{}×{}", seq.width, seq.height).into());
+        g.set_rate(rate_text(seq.rate).into());
+        g.set_error("".into());
+        g.set_settings(true);
+        g.set_open(true);
+    });
+    let a = app.clone();
+    ui.on_sequence_from(move |i| {
+        if let Ok(i) = usize::try_from(i) {
+            a.borrow_mut().sequence_from(i);
+        }
+    });
     let a = app.clone();
     ui.on_select_sequence(move |i| {
         if let Ok(i) = usize::try_from(i) {
@@ -568,6 +738,21 @@ mod tests {
         assert_eq!(parse_size("1280x"), None);
         assert_eq!(parse_size("1x2x3"), None);
         assert_eq!(parse_size("wide"), None);
+    }
+
+    #[test]
+    fn sequences_take_after_a_file() {
+        assert_eq!(frame_size(1921, 1081), (1920, 1080));
+        assert_eq!(frame_size(16384, 8), (8192, 16));
+        let rates = [29.83, 29.97, 30.0, 25.0, 24.9, 23.976, 24.0, 59.94, 119.88, 1000.0, 0.2];
+        let shown = rates.map(|r| rate_text(usual_rate(r)));
+        let want = [
+            "29.97", "29.97", "30", "25", "25", "23.976", "24", "59.94", "119.88", "240", "1",
+        ];
+        assert_eq!(shown, want);
+        for r in want {
+            assert_eq!(rate_text(parse_rate(r).unwrap()), r, "typed as shown");
+        }
     }
 
     #[test]

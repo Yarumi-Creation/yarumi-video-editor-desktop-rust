@@ -1160,7 +1160,11 @@ fn keyframes_move_keeping_value_and_refuse_collisions() {
 #[test]
 fn sequence_size_changes_are_validated_and_undoable() {
     let (mut ed, _) = editor();
-    let size = |w, h| C::SetSequenceSize { width: w, height: h };
+    let size = |w, h| C::SetFormat {
+        rate: FrameRate::fps(25),
+        width: w,
+        height: h,
+    };
     assert!(
         matches!(ed.execute(size(1281, 720)), Err(EditError::Invalid(_))),
         "odd width"
@@ -1174,6 +1178,85 @@ fn sequence_size_changes_are_validated_and_undoable() {
     assert_eq!((ed.sequence().width, ed.sequence().height), (1080, 1920));
     ed.undo();
     assert_eq!((ed.sequence().width, ed.sequence().height), (1920, 1080));
+}
+
+#[test]
+fn another_frame_rate_keeps_everything_in_its_place() {
+    use yarumi_timeline::Prop;
+    let (mut ed, v1) = editor();
+    let mut a = clip(10, 40, 20);
+    (a.fade_in, a.fade_out) = (5, 10);
+    a.params.opacity.set_animated(20, true);
+    a.params.opacity.set(45, 30.0);
+    let mut b = clip(50, 25, 75);
+    b.dissolve_in = 10;
+    let (a, b) = (
+        place(&mut ed, v1, a, PlaceMode::Overwrite),
+        place(&mut ed, v1, b, PlaceMode::Overwrite),
+    );
+    ed.execute(C::AddMarker {
+        frame: 25,
+        name: "one second".into(),
+    })
+    .unwrap();
+    let was = ed.sequence().clone();
+    let to = |rate| C::SetFormat {
+        rate,
+        width: 1920,
+        height: 1080,
+    };
+    ed.execute(to(FrameRate::fps(50))).unwrap();
+    let s = ed.sequence();
+    let (ca, cb) = (s.clip(a).unwrap(), s.clip(b).unwrap());
+    assert_eq!(
+        (ca.start, ca.duration, ca.source_in, ca.source_len),
+        (20, 80, 40, Some(200))
+    );
+    assert_eq!((ca.fade_in, ca.fade_out, cb.dissolve_in), (10, 20, 20));
+    let keys: Vec<i64> = ca.params.opacity.keys.iter().map(|k| k.frame).collect();
+    assert_eq!((keys, s.markers[0].frame), (vec![40, 90], 50));
+    assert_eq!(s.param(ca, Prop::Opacity, 70), 30.0);
+    ed.execute(to(FrameRate::fps(25))).unwrap();
+    assert_eq!(*ed.sequence(), was, "there and back");
+    ed.undo();
+    ed.undo();
+    assert_eq!(*ed.sequence(), was);
+
+    // Many short clips and rates that do not divide: never invalid, never far away, and touching clips still touch.
+    for rate in [
+        FrameRate::ntsc(24),
+        FrameRate::fps(24),
+        FrameRate::ntsc(30),
+        FrameRate::fps(60),
+        FrameRate::fps(7),
+    ] {
+        let mut s = Sequence::new("s", FrameRate::fps(30), 1920, 1080);
+        let mut at = 0;
+        for i in 0..200 {
+            let mut c = clip(at, 4 + i % 13, 0);
+            c.source_len = Some(c.duration + i % 3);
+            c.source_in = i % 3;
+            at = c.end();
+            s.tracks[0].clips.push(c);
+        }
+        let old: Vec<f64> = s.tracks[0].clips.iter().map(|c| c.start as f64 / 30.0).collect();
+        s.change_rate(rate);
+        assert_eq!(s.validate(), Ok(()));
+        let fps = rate.to_f64();
+        for (c, was) in s.tracks[0].clips.iter().zip(old) {
+            assert!(
+                (c.start as f64 / fps - was).abs() <= 1.0 / fps,
+                "{fps}: {} for {was}",
+                c.start
+            );
+        }
+        assert!(s.tracks[0].clips.windows(2).all(|w| w[0].end() == w[1].start), "{fps}");
+    }
+    // More clips than there are frames for.
+    let mut s = Sequence::new("s", FrameRate::fps(60), 1920, 1080);
+    s.tracks[0].clips = (0..50).map(|i| clip(i, 1, i)).collect();
+    s.change_rate(FrameRate::fps(24));
+    assert_eq!((s.validate(), s.tracks[0].clips.len()), (Ok(()), 50));
 }
 
 #[test]

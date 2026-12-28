@@ -557,6 +557,7 @@ component BinPanel inherits Panel {
     callback rename(int, string);
     callback remove(int);
     callback reveal(int);
+    callback sequence(int);
     callback folder(int, bool);
     pure callback can-file(data-transfer) -> bool;
     callback file(int, data-transfer);
@@ -570,7 +571,7 @@ component BinPanel inherits Panel {
         x: min(root.menu-x, root.width - self.width);
         y: min(root.menu-y, root.height - self.height);
         width: 190px;
-        height: 156px;
+        height: 178px;
         Rectangle {
             background: Theme.panel;
             border-width: 1px;
@@ -580,6 +581,7 @@ component BinPanel inherits Panel {
                 MenuItem { text: "Open in the source monitor"; clicked => { root.open(root.menu-for); menu.close(); } }
                 MenuItem { text: "Insert at the playhead"; key: ","; clicked => { root.insert(root.menu-for); menu.close(); } }
                 MenuItem { text: "Overwrite at the playhead"; key: "."; clicked => { root.overwrite(root.menu-for); menu.close(); } }
+                MenuItem { text: "New sequence from this"; clicked => { root.sequence(root.menu-for); menu.close(); } }
                 MenuItem { text: "Rename"; clicked => { root.renaming = root.menu-for; menu.close(); } }
                 MenuItem { text: "Show the file's folder"; clicked => { root.reveal(root.menu-for); menu.close(); } }
                 MenuItem { text: "New folder with the selected"; clicked => { root.folder(root.menu-for, true); menu.close(); } }
@@ -1507,8 +1509,9 @@ export component MainWindow inherits Window {
     callback reset-shortcuts();
     callback rename-sequence(string);
     // Frame size of the current sequence, e.g. "1920×1080"; typed as WIDTHxHEIGHT.
-    in property <string> sequence-size;
-    callback set-sequence-size(string);
+    in property <string> sequence-format;
+    callback sequence-settings();
+    callback sequence-from(int);
     callback sequence-to-bin();
     callback duplicate-sequence();
     callback nest-selection();
@@ -1677,6 +1680,7 @@ export component MainWindow inherits Window {
                             rename(i, n) => { root.rename-asset(i, n); keys.focus(); }
                             remove(i) => { root.remove-asset(i); keys.focus(); }
                             reveal(i) => { root.reveal-asset(i); keys.focus(); }
+                            sequence(i) => { root.sequence-from(i); keys.focus(); }
                             done => { keys.focus(); }
                         }
                         Splitter {
@@ -1787,12 +1791,10 @@ export component MainWindow inherits Window {
                                 accepted(t) => { root.rename-sequence(t); }
                                 done => { keys.focus(); }
                             }
-                            Field {
-                                width: 90px;
-                                value: root.sequence-size;
-                                label: "Frame size of the current sequence: type WIDTHxHEIGHT (even numbers), Enter";
-                                accepted(t) => { root.set-sequence-size(t); }
-                                done => { keys.focus(); }
+                            TextButton {
+                                text: root.sequence-format;
+                                tip: "Settings of this sequence: resolution and frames per second";
+                                clicked => { root.sequence-settings(); }
                             }
                         }
                         Timeline {

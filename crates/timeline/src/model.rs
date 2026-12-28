@@ -1208,6 +1208,13 @@ impl Clip {
             self.source_in = self.source_in.min(l - 1).max(0);
             self.duration = self.duration.min(l - self.source_in).max(1);
         }
+        self.stretch_keys(r);
+        self.speed = speed;
+    }
+
+    /// Moves keyframes and tracked places from source frame `f` to `f` × `r`.
+    fn stretch_keys(&mut self, r: f64) {
+        let scale = |v: i64| (v as f64 * r).round() as i64;
         self.map_keys(scale);
         for t in &mut self.trackers {
             let (a, b) = t.span();
@@ -1217,7 +1224,30 @@ impl Clip {
             t.samples = (first..=scale(b)).filter_map(at).collect();
             t.start = first;
         }
-        self.speed = speed;
+    }
+
+    /// Counts everything in frames of `to` instead of `from`, to the nearest one: the clip plays the same part of its
+    /// media at the same time. Clips that touch still do.
+    pub fn change_rate(&mut self, from: FrameRate, to: FrameRate) {
+        let r = to.to_f64() / from.to_f64();
+        let scale = |v: i64| (v as f64 * r).round() as i64;
+        let end = scale(self.end());
+        self.start = scale(self.start);
+        self.duration = (end - self.start).max(1);
+        self.source_in = scale(self.source_in);
+        // A frame that begins before the media ends counts, so what fitted still does.
+        self.source_len = self.source_len.map(|l| ((l as f64 * r - 1e-6).ceil() as i64).max(1));
+        if let Some(l) = self.source_len {
+            self.duration = self.duration.min(l);
+            self.source_in = self.source_in.min(l - self.duration);
+        }
+        for v in [&mut self.fade_in, &mut self.fade_out, &mut self.dissolve_in] {
+            *v = scale(*v);
+        }
+        if let Some(t) = &mut self.layer.time {
+            t.step = scale(t.step as i64).clamp(1, 60) as u8;
+        }
+        self.stretch_keys(r);
     }
 
     /// Value of `prop` at sequence frame `frame`.
@@ -1736,6 +1766,33 @@ impl Sequence {
     }
 
     /// Checks structural invariants; used by tests and debug builds after every edit.
+    /// Changes the frame rate; everything stays where it is in time, to the nearest frame.
+    pub fn change_rate(&mut self, to: FrameRate) {
+        let from = self.rate;
+        let r = to.to_f64() / from.to_f64();
+        let scale = |v: i64| (v as f64 * r).round() as i64;
+        for t in &mut self.tracks {
+            let mut free = 0;
+            for c in &mut t.clips {
+                c.change_rate(from, to);
+                // Clips of less than a new frame still get one, which pushes those right behind them.
+                c.start = c.start.max(free);
+                free = c.end();
+            }
+        }
+        for m in &mut self.markers {
+            m.frame = scale(m.frame);
+        }
+        for p in [&mut self.in_point, &mut self.out_point].into_iter().flatten() {
+            *p = scale(*p);
+        }
+        if let Some(c) = &mut self.comp {
+            c.duration = scale(c.duration).max(1);
+            c.hold = c.hold.map(scale);
+        }
+        self.rate = to;
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         for t in &self.tracks {
             for c in &t.clips {

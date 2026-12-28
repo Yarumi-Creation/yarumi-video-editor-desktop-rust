@@ -138,8 +138,10 @@ pub enum EditCommand {
         clips: Vec<ClipId>,
         label: u8,
     },
-    /// Changes the frame size (even, 16–8192 per side). Clips keep their pixel offsets and are refitted.
-    SetSequenceSize {
+    /// Changes the frame size (even, 16–8192 per side) and rate. Clips keep their pixel offsets and are refitted, and
+    /// stay where they are in time. The caller checks that nested sequences have the same rate.
+    SetFormat {
+        rate: yarumi_core::FrameRate,
         width: u32,
         height: u32,
     },
@@ -487,7 +489,7 @@ impl EditCommand {
             SetLight { .. } => "Light",
             SetLabel { .. } => "Layer Label",
             RenameSequence { .. } => "Rename Sequence",
-            SetSequenceSize { .. } => "Sequence Size",
+            SetFormat { .. } => "Sequence Settings",
             SetTrackFlags { .. } => "Track Settings",
             SetTrackMix { .. } => "Track Mix",
             SetTrackEq { .. } => "Track EQ",
@@ -601,17 +603,20 @@ impl EditCommand {
                     t.targeted = true;
                 }
             }
-            SetSequenceSize { width, height } => {
+            SetFormat { rate, width, height } => {
                 let ok = |v: u32| (16..=8192).contains(&v) && v.is_multiple_of(2);
                 if !ok(*width) || !ok(*height) {
                     return Err(EditError::Invalid(format!(
                         "{width}×{height}: each side must be even and between 16 and 8192"
                     )));
                 }
-                if (seq.width, seq.height) == (*width, *height) {
+                if (seq.rate, seq.width, seq.height) == (*rate, *width, *height) {
                     return Err(EditError::NoOp);
                 }
                 (seq.width, seq.height) = (*width, *height);
+                if seq.rate != *rate {
+                    seq.change_rate(*rate);
+                }
             }
             RenameSequence { name } => {
                 if seq.name == *name {
