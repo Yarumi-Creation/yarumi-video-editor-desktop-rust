@@ -132,7 +132,7 @@ pub const VARIABLES: [(&str, &str); 14] = [
 ];
 
 /// Names of the parameters after `this.`, `parent.` and `layer("name").`.
-pub const PROPS: [(&str, Prop); 52] = [
+pub const PROPS: [(&str, Prop); 56] = [
     ("x", Prop::PosX),
     ("y", Prop::PosY),
     ("scale", Prop::Scale),
@@ -146,6 +146,10 @@ pub const PROPS: [(&str, Prop); 52] = [
     ("saturation", Prop::Saturation),
     ("blur", Prop::Blur),
     ("sharpen", Prop::Sharpen),
+    ("crop_left", Prop::CropLeft),
+    ("crop_top", Prop::CropTop),
+    ("crop_right", Prop::CropRight),
+    ("crop_bottom", Prop::CropBottom),
     ("mask_x", Prop::MaskX),
     ("mask_y", Prop::MaskY),
     ("mask_width", Prop::MaskWidth),
@@ -660,6 +664,13 @@ impl Sequence {
                 .eval_expr(clip, prop, text, frame)
                 .unwrap_or_else(|_| clip.param(prop, frame)),
         }
+    }
+
+    /// What is cut off the picture at sequence frame `frame`, as shares of its size (0..1): left, top, right, bottom.
+    /// `None` when the clip is not cropped at any time.
+    pub fn crop_at(&self, clip: &Clip, frame: i64) -> Option<[f64; 4]> {
+        let used = Prop::CROP.iter().any(|p| !clip.params.get(*p).is_zero());
+        used.then(|| Prop::CROP.map(|p| self.param(clip, p, frame) / 100.0))
     }
 
     /// All masks of the clip as drawn at sequence frame `frame`, in order.

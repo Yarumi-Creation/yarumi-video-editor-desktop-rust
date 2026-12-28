@@ -219,6 +219,26 @@ impl Wipe {
     }
 }
 
+/// What a crop leaves, as a mask whose edge is one pixel of the sequence soft.
+fn crop_mask([left, top, right, bottom]: [f64; 4], scale: f32, height: u32) -> yarumi_timeline::Mask {
+    // Where nothing is cut the mask ends well outside, so that the picture's own edge stays as it is.
+    let out = |v: f64| if v <= 0.0 { -0.05 } else { v };
+    let (left, top, right, bottom) = (out(left), out(top), 1.0 - out(right), 1.0 - out(bottom));
+    let nothing = right <= left || bottom <= top;
+    yarumi_timeline::Mask {
+        x: if nothing {
+            -1000.0
+        } else {
+            ((left + right) * 50.0) as f32
+        },
+        y: ((top + bottom) * 50.0) as f32,
+        width: ((right - left).max(0.0) * 100.0) as f32,
+        height: ((bottom - top).max(0.0) * 100.0) as f32,
+        feather: 100.0 / height.max(1) as f32 / scale.max(0.01),
+        ..yarumi_timeline::Mask::new(yarumi_timeline::MaskShape::Rectangle)
+    }
+}
+
 /// Coverage 0..1 of all masks of `layer` at (u, v), see `mask_coverage`.
 fn masks_coverage(layer: &Layer, u: f32, v: f32, size: (f32, f32)) -> f32 {
     let Some(first) = &layer.mask else { return 1.0 };
@@ -875,7 +895,9 @@ fn dressed(
         time: time as f32,
     });
     let shaders = shaders.collect();
-    let mut masks = seq.masks_at(c, frame).into_iter();
+    let crop = seq.crop_at(c, frame).map(|c| crop_mask(c, xform.scale, seq.height));
+    let crop = crop.map(|m| (MaskOp::Intersect, m));
+    let mut masks = seq.masks_at(c, frame).into_iter().chain(crop);
     // Nothing is before the first one, so taking its inside away is the same as turning it inside out.
     let mask = masks.next().map(|(op, m)| yarumi_timeline::Mask {
         invert: m.invert != (op == MaskOp::Subtract),

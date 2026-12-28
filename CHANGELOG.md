@@ -18,6 +18,8 @@
   playback (Shift+K), label colours.
 - Track headers: volume, height, rename, duplicate, reorder and delete.
 - Move, scale and turn clips directly in the program monitor; clicking the picture selects its clip. Safe areas to show.
+- Crop: drag the middle of an edge in the program monitor, or set it in the Inspector. It can have keyframes and
+  formulas. The ring is the anchor the picture turns and scales around; dragging it leaves the picture in place.
 - Bin: find, sort, select several with Ctrl+click and drag them together, and a right-click menu to rename, show the
   file's folder or remove. Items that clips use are not removed.
 - "Find missing…" in Media looks for all missing files in a folder by name.

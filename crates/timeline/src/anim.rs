@@ -89,7 +89,7 @@ impl Param {
         self.keys.is_empty() && self.expr.is_none()
     }
 
-    fn is_zero(&self) -> bool {
+    pub(crate) fn is_zero(&self) -> bool {
         self.is_still() && self.value == 0.0
     }
 
@@ -231,6 +231,11 @@ pub enum Prop {
     Blur,
     /// Unsharp-mask amount in percent (0 = off, 100 = edges overshoot by their full contrast).
     Sharpen,
+    /// Cut off each side, in percent of the picture's width or height.
+    CropLeft,
+    CropTop,
+    CropRight,
+    CropBottom,
     /// Shape mask centre, size and feather, in percent of the clip frame (see `Mask`).
     MaskX,
     MaskY,
@@ -302,6 +307,8 @@ impl Prop {
         Prop::Sharpen,
     ];
 
+    pub const CROP: [Prop; 4] = [Prop::CropLeft, Prop::CropTop, Prop::CropRight, Prop::CropBottom];
+
     /// Shape mask parameters; shown and used only while the clip has a mask.
     pub const MASK: [Prop; 5] = [
         Prop::MaskX,
@@ -345,7 +352,7 @@ impl Prop {
     /// Every parameter there is.
     pub fn all() -> impl Iterator<Item = Prop> {
         let video = Self::VIDEO.into_iter().chain([Prop::Volume, Prop::Ramp]);
-        let made = Self::MASK.into_iter().chain(Self::PATTERN);
+        let made = Self::CROP.into_iter().chain(Self::MASK).chain(Self::PATTERN);
         let space = Self::SPACE.into_iter().chain(Self::CAMERA).chain(Self::LIGHT);
         let space = space.chain(Self::PARTICLES).chain(Self::TIED);
         video.chain(made).chain(space)
@@ -366,6 +373,10 @@ impl Prop {
             Prop::Saturation => "Saturation",
             Prop::Blur => "Blur",
             Prop::Sharpen => "Sharpen",
+            Prop::CropLeft => "Crop left",
+            Prop::CropTop => "Crop top",
+            Prop::CropRight => "Crop right",
+            Prop::CropBottom => "Crop bottom",
             Prop::MaskX => "Mask X",
             Prop::MaskY => "Mask Y",
             Prop::MaskWidth => "Mask width",
@@ -407,6 +418,7 @@ impl Prop {
             Prop::Contrast | Prop::Saturation => (0.0, 400.0),
             Prop::Blur => (0.0, 500.0),
             Prop::Sharpen => (0.0, 500.0),
+            Prop::CropLeft | Prop::CropTop | Prop::CropRight | Prop::CropBottom => (0.0, 100.0),
             Prop::MaskX | Prop::MaskY => (0.0, 100.0),
             Prop::MaskWidth | Prop::MaskHeight => (0.0, 200.0),
             Prop::MaskFeather => (0.0, 50.0),
@@ -450,6 +462,14 @@ pub struct ClipParams {
     pub saturation: Param,
     pub blur: Param,
     pub sharpen: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub crop_left: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub crop_top: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub crop_right: Param,
+    #[serde(skip_serializing_if = "Param::is_zero")]
+    pub crop_bottom: Param,
     // Keyframes of the shape mask; while one is not keyframed its value lives in `Clip::mask`.
     #[serde(skip_serializing_if = "Param::is_still")]
     pub mask_x: Param,
@@ -520,6 +540,10 @@ impl Default for ClipParams {
             saturation: Param::constant(100.0),
             blur: Param::constant(0.0),
             sharpen: Param::constant(0.0),
+            crop_left: Param::constant(0.0),
+            crop_top: Param::constant(0.0),
+            crop_right: Param::constant(0.0),
+            crop_bottom: Param::constant(0.0),
             mask_x: Param::constant(50.0),
             mask_y: Param::constant(50.0),
             mask_width: Param::constant(60.0),
@@ -564,6 +588,10 @@ impl ClipParams {
             Prop::Saturation => &self.saturation,
             Prop::Blur => &self.blur,
             Prop::Sharpen => &self.sharpen,
+            Prop::CropLeft => &self.crop_left,
+            Prop::CropTop => &self.crop_top,
+            Prop::CropRight => &self.crop_right,
+            Prop::CropBottom => &self.crop_bottom,
             Prop::MaskX => &self.mask_x,
             Prop::MaskY => &self.mask_y,
             Prop::MaskWidth => &self.mask_width,
@@ -610,6 +638,10 @@ impl ClipParams {
             Prop::Saturation => &mut self.saturation,
             Prop::Blur => &mut self.blur,
             Prop::Sharpen => &mut self.sharpen,
+            Prop::CropLeft => &mut self.crop_left,
+            Prop::CropTop => &mut self.crop_top,
+            Prop::CropRight => &mut self.crop_right,
+            Prop::CropBottom => &mut self.crop_bottom,
             Prop::MaskX => &mut self.mask_x,
             Prop::MaskY => &mut self.mask_y,
             Prop::MaskWidth => &mut self.mask_width,

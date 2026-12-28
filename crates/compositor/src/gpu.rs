@@ -10,6 +10,8 @@ use crate::{
 };
 use yarumi_timeline::{BlendMode, Look, MaskOp, MaskStack, MatteMode};
 
+/// Masks of one layer: the clip's own and its crop.
+const SHAPES: usize = MaskStack::MAX + 1;
 /// Numbers of a mask outline.
 const POLY: usize = 2 * yarumi_timeline::Outline::MAX_POLYGON;
 
@@ -1139,7 +1141,7 @@ impl GpuCompositor {
             let first = layer.mask.map(|m| (MaskOp::Add, m));
             let masks = first.into_iter().chain(layer.more_masks.iter().copied());
             let mut shapes = Vec::with_capacity(8 + POLY);
-            for (op, m) in masks.take(MaskStack::MAX) {
+            for (op, m) in masks.take(SHAPES) {
                 let mut poly = [0.0f32; POLY];
                 let (shape, n) = match m.shape {
                     yarumi_timeline::MaskShape::Rectangle => (1.0, 0),
@@ -1164,7 +1166,7 @@ impl GpuCompositor {
                 ]);
                 shapes.extend(poly);
             }
-            shapes.resize(MaskStack::MAX * (8 + POLY), 0.0);
+            shapes.resize(SHAPES * (8 + POLY), 0.0);
             let head: [f32; 16] = [
                 w as f32 / 2.0 + x.x * w as f32,
                 h as f32 / 2.0 + x.y * h as f32,

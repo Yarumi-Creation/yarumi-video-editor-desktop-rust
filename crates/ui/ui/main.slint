@@ -861,7 +861,8 @@ export global TransformOverlay {
     in property <bool> active;
     // As in MaskOverlay.
     in property <string> path;
-    // Corners from the top left clockwise, then the turning handle, as x, y fractions of the frame.
+    // Corners from the top left clockwise, the turning handle, the crop's left, top, right and bottom, and the anchor,
+    // as x, y fractions of the frame.
     in property <[float]> points;
     callback pressed(float, float);
     // The last argument: Shift.
@@ -1017,15 +1018,15 @@ component Monitor inherits Panel {
                         stroke-width: 1.5px;
                     }
                     for n in floor(TransformOverlay.points.length / 2): Rectangle {
-                        x: TransformOverlay.points[n * 2] * parent.width - 4px;
-                        y: TransformOverlay.points[n * 2 + 1] * parent.height - 4px;
-                        width: 8px;
-                        height: 8px;
-                        // The round one turns.
-                        border-radius: n == 4 ? 4px : 0px;
+                        x: TransformOverlay.points[n * 2] * parent.width - self.width / 2;
+                        y: TransformOverlay.points[n * 2 + 1] * parent.height - self.height / 2;
+                        // Corners scale, the round one turns, bars crop, the ring is the anchor.
+                        width: n == 6 || n == 8 ? 16px : n == 5 || n == 7 ? 5px : n == 9 ? 10px : 8px;
+                        height: n == 5 || n == 7 ? 16px : n == 6 || n == 8 ? 5px : n == 9 ? 10px : 8px;
+                        border-radius: n == 4 ? 4px : n == 9 ? 5px : 0px;
                         border-width: 1.5px;
                         border-color: Theme.accent;
-                        background: Theme.text;
+                        background: n == 9 ? transparent : Theme.text;
                     }
                     // Reaches past the frame: a clip that fills it has its handles on the edge.
                     TouchArea {

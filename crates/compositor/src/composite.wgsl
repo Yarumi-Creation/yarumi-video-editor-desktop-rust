@@ -58,7 +58,7 @@ struct Layer {
     down: vec4f,     // along the left edge
     normal: vec4f,   // out of the side seen
     lights: array<Light, 8>, // space::MAX_LIGHTS
-    masks: array<Shape, 8>, // MaskStack::MAX; the first of kind 0 ends the list
+    masks: array<Shape, 9>, // gpu.rs::SHAPES; the first of kind 0 ends the list
 };
 
 fn corner(m: i32, i: i32) -> vec2f {
@@ -220,7 +220,7 @@ fn shade(pos: vec4f) -> vec4f {
     let cov = clamp((layer.wipe.w * (1.0 + layer.soft) - s) / layer.soft, 0.0, 1.0);
     // Same maths as lib.rs::masks_coverage.
     var masked = 1.0;
-    for (var k = 0; k < 8 && layer.masks[k].b.x > 0.5; k++) {
+    for (var k = 0; k < 9 && layer.masks[k].b.x > 0.5; k++) {
         let ma = layer.masks[k].a;
         let mb = layer.masks[k].b;
         let dd = abs(uv - ma.xy);

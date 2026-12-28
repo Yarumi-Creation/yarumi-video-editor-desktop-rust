@@ -1000,3 +1000,83 @@ fn gpu_keeps_transparency_like_the_cpu() {
     let off = cpu.iter().zip(&got).filter(|(a, b)| a.abs_diff(**b) > 4).count();
     assert!(off * 200 < cpu.len(), "{off} of {} values differ", cpu.len());
 }
+
+/// Both compositors cut off the same, from media-like pictures that are turned, and after as many masks as a clip can have.
+#[test]
+fn crops_are_the_same_on_both() {
+    use yarumi_core::{AssetId, FrameRate};
+    use yarumi_project::{Asset, AssetSource, Project};
+    use yarumi_timeline::{Clip, Mask, MaskShape, MaskStack, Prop, Sequence};
+    let asset = Asset {
+        id: AssetId::new(),
+        name: "a".into(),
+        source: AssetSource::ColorMatte {
+            rgba: [250, 180, 20, 255],
+        },
+    };
+    let draw = |c: &Clip| {
+        let mut seq = Sequence::new("s", FrameRate::new(30, 1).unwrap(), 640, 360);
+        seq.tracks[0].clips = vec![c.clone()];
+        let project = Project {
+            assets: vec![asset.clone()],
+            ..Project::new("p")
+        };
+        yarumi_compositor::plan(&project, &seq, 0)
+    };
+    let mut c = Clip::new(asset.id, "p", 0, 90, None);
+    let whole = render(&draw(&c), &mut Gradient, 640, 360).0;
+    for (p, v) in Prop::CROP.into_iter().zip([25.0, 50.0, 0.0, 10.0]) {
+        c.params.get_mut(p).value = v;
+    }
+    let px = |b: &[u8], x: usize, y: usize| b[(y * 640 + x) * 4];
+    let cut = render(&draw(&c), &mut Gradient, 640, 360).0;
+    let seen = [
+        (158, 200),
+        (162, 200),
+        (300, 178),
+        (300, 182),
+        (639, 200),
+        (300, 322),
+        (300, 326),
+    ];
+    let lit = seen.map(|(x, y)| px(&cut, x, y) > 100);
+    assert_eq!(lit, [false, true, false, true, true, true, false]);
+    assert_eq!(
+        px(&cut, 639, 200),
+        px(&whole, 639, 200),
+        "an edge that is not cut stays"
+    );
+    let mut gpu = match GpuCompositor::new() {
+        Ok(g) => g,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let mut turned = c.clone();
+    turned.params.get_mut(Prop::Rotation).value = 20.0;
+    turned.params.get_mut(Prop::Scale).value = 70.0;
+    let mut masked = turned.clone();
+    let whole_mask = Mask {
+        width: 200.0,
+        height: 200.0,
+        ..Mask::new(MaskShape::Rectangle)
+    };
+    masked.mask = Some(whole_mask);
+    let mut all = c.clone();
+    for p in Prop::CROP {
+        all.params.get_mut(p).value = 100.0;
+    }
+    for (what, c) in [("plain", &c), ("turned", &turned), ("masked", &masked), ("all", &all)] {
+        let mut layers = draw(c);
+        if what == "masked" {
+            let spare = MaskStack::MAX - 1;
+            let more = &mut layers[0].more_masks;
+            more.splice(0..0, vec![(yarumi_timeline::MaskOp::Intersect, whole_mask); spare]);
+            assert_eq!(more.len(), MaskStack::MAX);
+        }
+        let (cpu, _) = render(&layers, &mut Gradient, 640, 360);
+        let (got, _) = gpu.render(&layers, &mut Gradient, 640, 360, false).unwrap();
+        let worst = cpu.iter().zip(&got).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(worst <= 4, "{what}: {worst} apart");
+        let lit = cpu.as_chunks::<4>().0.iter().filter(|p| p[0] > 100).count();
+        assert_eq!(lit == 0, what == "all", "{what}: {lit} lit");
+    }
+}

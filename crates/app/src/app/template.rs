@@ -299,7 +299,7 @@ fn fields(c: &Clip, source: &AssetSource) -> Vec<Field> {
     let props = pattern.then_some(Prop::PATTERN).into_iter().flatten();
     let particles = matches!(source, AssetSource::Particles {}).then_some(Prop::PARTICLES);
     let props = props.chain(particles.into_iter().flatten());
-    let props = props.chain(Prop::VIDEO);
+    let props = props.chain(Prop::VIDEO).chain(Prop::CROP);
     let props = props.chain(c.mask.is_some().then_some(Prop::MASK).into_iter().flatten());
     let props = props.chain(c.layer.space.then_some(Prop::SPACE).into_iter().flatten());
     let camera = matches!(source, AssetSource::Camera {}).then_some(Prop::CAMERA);
@@ -313,7 +313,10 @@ fn fields(c: &Clip, source: &AssetSource) -> Vec<Field> {
     );
     out.extend(
         props
-            .filter(|p| !placed_only || !Prop::VIDEO.contains(p) || Prop::TRANSFORM_3D.contains(p))
+            .filter(|p| {
+                let look = Prop::VIDEO.contains(p) || Prop::CROP.contains(p);
+                !placed_only || !look || Prop::TRANSFORM_3D.contains(p)
+            })
             .map(Field::Param),
     );
     for (i, e) in c.effects.iter().enumerate() {

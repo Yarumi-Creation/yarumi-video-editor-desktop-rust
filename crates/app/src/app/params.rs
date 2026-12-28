@@ -17,6 +17,7 @@ pub(super) fn unit(p: Prop) -> (&'static str, f32, i32) {
         Prop::Volume => ("dB", 0.1, 1),
         Prop::Blur => ("px", 0.5, 1),
         Prop::Sharpen => ("%", 1.0, 0),
+        Prop::CropLeft | Prop::CropTop | Prop::CropRight | Prop::CropBottom => ("%", 0.25, 1),
         Prop::MaskX | Prop::MaskY | Prop::MaskWidth | Prop::MaskHeight | Prop::MaskFeather => ("%", 0.25, 1),
         Prop::Ramp => ("%", 1.0, 0),
         Prop::PatternSize | Prop::PatternSoft => ("%", 0.25, 1),
@@ -95,6 +96,7 @@ impl App {
                     .flat_map(|p| match p {
                         Prop::PosY if space => vec![p, Prop::PosZ],
                         Prop::Rotation if space => vec![p, Prop::Tilt, Prop::Turn],
+                        Prop::AnchorY => [vec![p], Prop::CROP.to_vec()].concat(),
                         _ => vec![p],
                     })
                     .map(|p| (v, p)),

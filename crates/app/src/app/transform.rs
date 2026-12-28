@@ -1,6 +1,7 @@
-//! Moving, scaling and turning the selected clip on the program monitor, with the selection tool.
+//! Moving, scaling, turning and cropping the selected clip on the program monitor, and moving its anchor, with the
+//! selection tool.
 
-use super::{App, mask_tool::Placement};
+use super::App;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,6 +21,10 @@ enum Mode {
     Move,
     Scale,
     Turn,
+    /// The point it turns and scales around; the picture stays.
+    Anchor,
+    /// An edge, in the order of `Prop::CROP`.
+    Crop(usize),
 }
 
 pub struct Drag {
@@ -69,21 +74,79 @@ fn dragged(mode: Mode, old: [f64; 4], size: (f64, f64), from: (f64, f64), to: (f
             };
             [x, y, scale, turned]
         }
+        Mode::Anchor | Mode::Crop(_) => old,
     }
+}
+
+/// The sides of what a crop leaves of the picture (0..1): left, top, right, bottom.
+fn left_by_crop(crop: Option<[f64; 4]>) -> [f32; 4] {
+    let [l, t, r, b] = crop.unwrap_or_default().map(|v| v as f32);
+    [l, t, 1.0 - r, 1.0 - b]
+}
+
+/// The crop of `side` after dragging by `by` (shares of the picture) from `old`, all in percent.
+fn cropped(old: [f64; 4], side: usize, by: (f64, f64)) -> f64 {
+    let by = [by.0, by.1, -by.0, -by.1][side] * 100.0;
+    let v = (old[side] + by).clamp(0.0, (99.0 - old[(side + 2) % 4]).max(0.0));
+    // Near the edge nothing is cut.
+    if v < 1.0 { 0.0 } else { (v * 10.0).round() / 10.0 }
+}
+
+/// Moves the anchor of `params` by (dx, dy) sequence pixels of the frame, and the position with it, so that the
+/// picture stays where it is. `size`: the picture's size in sequence pixels before scaling, whose middle, corners and
+/// edges hold the anchor.
+fn anchored(params: &mut ClipParams, f: i64, (dx, dy): (f64, f64), size: (f64, f64)) {
+    let old = [Prop::AnchorX, Prop::AnchorY].map(|p| params.value(p, f));
+    let (scale, turn) = (params.value(Prop::Scale, f) / 100.0, params.value(Prop::Rotation, f));
+    if scale <= 0.0 {
+        return;
+    }
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let held = |v: f64, half: f64| {
+        let near = |to: &f64| (v - to).abs() * scale < 2.0 * CENTRE * size.1;
+        [0.0, -half, half].into_iter().find(near).unwrap_or(v.round())
+    };
+    let new = [
+        held(old[0] + (dx * cos + dy * sin) / scale, size.0 / 2.0),
+        held(old[1] + (dy * cos - dx * sin) / scale, size.1 / 2.0),
+    ];
+    let (ax, ay) = (new[0] - old[0], new[1] - old[1]);
+    let still = !params.anchor_x.animated() && !params.anchor_y.animated();
+    let before = params.clone();
+    // How far that moves the picture at a frame.
+    let by = |f: i64| {
+        let scale = before.value(Prop::Scale, f) / 100.0;
+        let (sin, cos) = before.value(Prop::Rotation, f).to_radians().sin_cos();
+        [(ax * cos - ay * sin) * scale, (ax * sin + ay * cos) * scale]
+    };
+    for (i, p) in [Prop::PosX, Prop::PosY].into_iter().enumerate() {
+        let pos = params.get_mut(p);
+        if still && pos.animated() {
+            // The anchor changes for the whole clip, so every key follows.
+            for k in &mut pos.keys {
+                k.value += by(k.frame)[i];
+            }
+        } else {
+            pos.set(f, pos.at(f) + by(f)[i]);
+        }
+    }
+    params.anchor_x.set(f, new[0]);
+    params.anchor_y.set(f, new[1]);
 }
 
 const PROPS: [Prop; 4] = [Prop::PosX, Prop::PosY, Prop::Scale, Prop::Rotation];
 
 impl App {
-    /// The clip's corners from the top left clockwise, then the turning handle, as fractions of the frame.
-    fn handles(p: &Placement) -> [(f32, f32); 5] {
-        let c = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|uv| p.to_canvas(uv));
+    /// As fractions of the frame: the clip's corners from the top left clockwise, the turning handle, the middles of
+    /// the left, top, right and bottom edge of what the crop leaves, and the anchor.
+    fn handles(&self, c: &Clip, at: i64) -> [(f32, f32); 10] {
+        let p = self.placed(c, at);
+        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|uv| p.to_canvas(uv));
+        let [l, t, r, b] = left_by_crop(self.seq().crop_at(c, at));
+        let (x, y) = ((l + r) / 2.0, (t + b) / 2.0);
+        let [left, top, right, bottom] = [(l, y), (x, t), (r, y), (x, b)].map(|uv| p.to_canvas(uv));
         let aspect = p.w as f32 / p.h as f32;
-        let top = ((c[0].0 + c[1].0) / 2.0, (c[0].1 + c[1].1) / 2.0);
-        let up = (
-            (top.0 - (c[2].0 + c[3].0) / 2.0) * aspect,
-            top.1 - (c[2].1 + c[3].1) / 2.0,
-        );
+        let up = ((corners[0].0 - corners[3].0) * aspect, corners[0].1 - corners[3].1);
         let long = up.0.hypot(up.1).max(1e-4);
         // Inside when there is no room above.
         let away = if top.1 + up.1 / long * STALK < 0.0 {
@@ -91,8 +154,33 @@ impl App {
         } else {
             STALK
         };
-        let handle = (top.0 + up.0 / long * away / aspect, top.1 + up.1 / long * away);
-        [c[0], c[1], c[2], c[3], handle]
+        let turn = (top.0 + up.0 / long * away / aspect, top.1 + up.1 / long * away);
+        // The anchor is drawn at the clip's position.
+        let anchor = (
+            (0.5 + c.param(Prop::PosX, at) / p.w as f64) as f32,
+            (0.5 + c.param(Prop::PosY, at) / p.h as f64) as f32,
+        );
+        let [a, b, c, d] = corners;
+        [a, b, c, d, turn, left, top, right, bottom, anchor]
+    }
+
+    /// What is held at a point of the frame.
+    fn grabbed(points: &[(f32, f32); 10], aspect: f32, (fx, fy): (f32, f32)) -> Option<Mode> {
+        let away = |p: (f32, f32), q: (f32, f32)| ((p.0 - q.0) * aspect).hypot(p.1 - q.1);
+        // Small pictures keep some room between their handles, to be moved by.
+        let small = away(points[5], points[7]).min(away(points[6], points[8])) / 4.0;
+        let near = points.iter().enumerate().filter_map(|(i, p)| {
+            let (mode, reach) = match i {
+                0..4 => (Mode::Scale, GRAB),
+                4 => (Mode::Turn, GRAB),
+                // Its middle is also where one takes a picture to move it.
+                9 => (Mode::Anchor, small.min(GRAB / 2.0)),
+                _ => (Mode::Crop(i - 5), small.min(GRAB)),
+            };
+            let d = away(*p, (fx, fy));
+            (d < reach).then_some((mode, d))
+        });
+        near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|n| n.0)
     }
 
     fn can_transform(&self, c: &Clip) -> bool {
@@ -129,7 +217,8 @@ impl App {
         let on = ui.get_tool() == 0 && ui.get_workspace() == 2 && !self.transport.is_playing();
         g.set_active(on);
         let pts: Vec<f32> = match self.transformed().filter(|_| on) {
-            Some(c) => Self::handles(&self.placed(&c, self.playhead))
+            Some(c) => self
+                .handles(&c, self.playhead)
                 .iter()
                 .flat_map(|p| [p.0, p.1])
                 .collect(),
@@ -144,6 +233,18 @@ impl App {
         if !path.is_empty() {
             path += "Z";
         }
+        // What a crop leaves.
+        if let Some(c) = self.transformed().filter(|_| on)
+            && let crop @ Some(_) = self.seq().crop_at(&c, self.playhead)
+        {
+            let ([l, t, r, b], p) = (left_by_crop(crop), self.placed(&c, self.playhead));
+            for (i, uv) in [(l, t), (r, t), (r, b), (l, b)].into_iter().enumerate() {
+                let (x, y) = p.to_canvas(uv);
+                let step = if i == 0 { " M" } else { " L" };
+                path += &format!("{step} {:.1} {:.1}", x * 1000.0 * aspect, y * 1000.0);
+            }
+            path += " Z";
+        }
         g.set_path(path.into());
         g.set_points(ModelRc::new(VecModel::from(pts)));
     }
@@ -152,18 +253,14 @@ impl App {
         self.focus_program();
         let (w, h) = (self.seq().width as f64, self.seq().height as f64);
         let from = (fx as f64 * w, fy as f64 * h);
-        let near = |p: (f32, f32)| ((p.0 - fx) * (w / h) as f32).hypot(p.1 - fy) < GRAB;
         let held = self.transformed().and_then(|c| {
-            let points = Self::handles(&self.placed(&c, self.playhead));
-            if near(points[4]) {
-                Some((c.id, Mode::Turn))
-            } else {
-                points[..4].iter().any(|p| near(*p)).then_some((c.id, Mode::Scale))
-            }
+            let points = self.handles(&c, self.playhead);
+            Some((c.id, Self::grabbed(&points, (w / h) as f32, (fx, fy))?))
         });
         let inside = |c: &Clip| {
             let at = self.placed(c, self.playhead).to_layer((fx, fy));
-            at.is_some_and(|(u, v)| (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v))
+            let [l, t, r, b] = left_by_crop(self.seq().crop_at(c, self.playhead));
+            at.is_some_and(|(u, v)| (l..=r).contains(&u) && (t..=b).contains(&v))
         };
         // The picture that is seen there: the topmost.
         let hit = || {
@@ -200,14 +297,33 @@ impl App {
             return;
         }
         let at = self.playhead.clamp(c.start, c.end() - 1);
+        let f = c.source_frame(at);
         let old = PROPS.map(|p| c.param(p, at));
         let new = dragged(d.mode, old, size, d.from, to, steady);
         let mut params: ClipParams = c.params.clone();
         for (i, p) in PROPS.into_iter().enumerate() {
             if new[i] != old[i] {
                 let (lo, hi) = p.range();
-                params.get_mut(p).set(c.source_frame(at), new[i].clamp(lo, hi));
+                params.get_mut(p).set(f, new[i].clamp(lo, hi));
             }
+        }
+        let place = self.placed(c, at);
+        match d.mode {
+            Mode::Anchor => {
+                // `base` is in pixels of the sequence.
+                let picture = (place.base.0 as f64, place.base.1 as f64);
+                anchored(&mut params, f, (to.0 - d.from.0, to.1 - d.from.1), picture);
+            }
+            Mode::Crop(side) => {
+                let uv = |p: (f64, f64)| place.to_layer(((p.0 / size.0) as f32, (p.1 / size.1) as f32));
+                let (Some(a), Some(b)) = (uv(d.from), uv(to)) else {
+                    return;
+                };
+                let now = Prop::CROP.map(|p| c.param(p, at));
+                let by = ((b.0 - a.0) as f64, (b.1 - a.1) as f64);
+                params.get_mut(Prop::CROP[side]).set(f, cropped(now, side, by));
+            }
+            _ => {}
         }
         let cmd = EditCommand::SetParams {
             clip: d.clip,
@@ -270,5 +386,53 @@ mod tests {
             90.0,
             "in steps of 15"
         );
+    }
+
+    #[test]
+    fn edges_crop_and_hold_at_nothing() {
+        let old = [10.0, 0.0, 20.0, 0.0];
+        assert_eq!(cropped(old, 0, (0.15, 0.4)), 25.0);
+        assert_eq!(cropped(old, 2, (0.15, 0.0)), 5.0);
+        assert_eq!(cropped(old, 0, (-0.095, 0.0)), 0.0, "holds at the edge");
+        assert_eq!(cropped(old, 0, (2.0, 0.0)), 79.0, "something stays");
+        assert_eq!(cropped(old, 3, (0.0, -0.3)), 30.0);
+    }
+
+    #[test]
+    fn moving_the_anchor_leaves_the_picture() {
+        let mut p = ClipParams::default();
+        for (prop, v) in [
+            (Prop::PosX, 100.0),
+            (Prop::PosY, -40.0),
+            (Prop::Scale, 150.0),
+            (Prop::Rotation, 30.0),
+        ] {
+            p.get_mut(prop).value = v;
+        }
+        // Where the middle of the picture is drawn, as the timeline works it out.
+        let middle = |p: &ClipParams, f| {
+            let mut seq = yarumi_timeline::Sequence::new("s", yarumi_core::FrameRate::fps(25), 1920, 1080);
+            let mut c = Clip::new(yarumi_core::AssetId::new(), "c", 0, 100, None);
+            c.params = p.clone();
+            seq.tracks[0].clips.push(c);
+            let at = seq.placement(&seq.tracks[0].clips[0], f);
+            (at.x, at.y)
+        };
+        let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6;
+        let was = middle(&p, 0);
+        anchored(&mut p, 0, (333.0, 120.0), (1920.0, 1080.0));
+        assert!(p.anchor_x.value > 100.0 && same(was, middle(&p, 0)));
+        // It lands under the pointer.
+        assert!((p.pos_x.value - 433.0).abs() < 2.0 && (p.pos_y.value - 80.0).abs() < 2.0);
+        // With position keys the picture stays at each of them.
+        p.pos_x.set_animated(0, true);
+        p.pos_x.set(50, 900.0);
+        let was = (middle(&p, 0), middle(&p, 50));
+        anchored(&mut p, 50, (-200.0, 90.0), (1920.0, 1080.0));
+        assert!(same(was.0, middle(&p, 0)) && same(was.1, middle(&p, 50)));
+        // Near a corner it goes there.
+        let mut p = ClipParams::default();
+        anchored(&mut p, 0, (-950.0, -545.0), (1920.0, 1080.0));
+        assert_eq!((p.anchor_x.value, p.pos_y.value), (-960.0, -540.0));
     }
 }
