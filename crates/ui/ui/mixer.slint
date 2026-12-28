@@ -50,6 +50,11 @@ export global MixerUi {
     callback set-fx(int, int, float);
     in-out property <bool> show-fx;
     callback next-device();
+    // Voice recording: the input it uses, and whether it runs.
+    in property <string> input;
+    in property <bool> recording;
+    callback record();
+    callback next-input();
     in property <bool> limiter;
     callback set-limiter(bool);
     // Submix buses (pan, solo and EQ unused).
@@ -273,7 +278,10 @@ export component MixerWorkspace inherits Panel {
             if MixerUi.rows.length == 0: Text { text: "The sequence has no audio tracks."; color: Theme.text-faint; font-size: Theme.fs; }
             HorizontalLayout {
                 alignment: start;
+                spacing: 8px;
                 Chip { text: "Filters, gate, echo and reverb"; on: MixerUi.show-fx; clicked => { MixerUi.show-fx = !MixerUi.show-fx; } }
+                TextButton { text: MixerUi.recording ? "■ Stop recording" : "● Record"; primary: MixerUi.recording; tip: "Records from the playhead while the sequence plays, onto a free audio track; use headphones so that it is not recorded too"; clicked => { MixerUi.record(); root.done(); } }
+                if !MixerUi.recording: Chip { text: "Input: " + MixerUi.input; clicked => { MixerUi.next-input(); } }
             }
             HorizontalLayout {
                 spacing: 10px;

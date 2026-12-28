@@ -42,6 +42,7 @@ mod particles;
 mod pointer;
 mod puppet;
 pub mod quality;
+mod record;
 mod rig;
 mod scene;
 mod sequences;
@@ -228,6 +229,9 @@ pub struct App {
     /// A drag of the picture on the program monitor.
     transforming: Option<transform::Drag>,
     bin: bin::State,
+    /// Typed into the search of the effects, in small letters.
+    find_effect: String,
+    take: Option<record::Take>,
     /// The sequence as a drag or a moved control would leave it; the timeline, picture and sound follow it.
     shown: Option<Sequence>,
     /// Things from the bin or the system held over the lanes.
@@ -480,6 +484,8 @@ impl App {
             drag: None,
             transforming: None,
             bin: bin::State::default(),
+            find_effect: String::new(),
+            take: None,
             shown: None,
             hovering: None,
             ghosts: HashSet::new(),
@@ -902,6 +908,7 @@ impl App {
                     offline,
                     index: index as i32,
                     selected: self.bin.selected.contains(&a.id),
+                    ..Default::default()
                 }
             })
             .collect();
@@ -1134,6 +1141,7 @@ impl App {
         self.hover_tick();
         self.files_tick();
         self.source_tick();
+        self.record_tick();
         if let Some(ui) = self.ui.upgrade()
             && ui.get_workspace() != self.shown_workspace
         {
@@ -1210,6 +1218,9 @@ impl App {
 
     /// Transport of the monitor that the keys are for.
     fn transport(&mut self, action: &str) {
+        if self.recording() && matches!(action, "toggle" | "stop") {
+            return self.end_recording();
+        }
         if self.source.focused {
             return self.source_transport(action);
         }
@@ -1621,14 +1632,8 @@ impl App {
     fn on_imported(&mut self, path: PathBuf, result: Result<yarumi_media::MediaInfo, String>, thumb: Option<Thumb>) {
         match result {
             Ok(info) => {
-                let name = path
-                    .file_name()
-                    .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                let asset = Asset {
-                    id: AssetId::new(),
-                    name: name.clone(),
-                    source: AssetSource::Media { path, info },
-                };
+                let asset = media_asset(path, info);
+                let name = asset.name.clone();
                 if let Some(t) = thumb {
                     self.thumbs.insert(asset.id, t.image());
                 }
@@ -2133,6 +2138,16 @@ fn open_project(app: &Rc<RefCell<App>>, path: &std::path::Path) {
     }
 }
 
+fn media_asset(path: PathBuf, info: yarumi_media::MediaInfo) -> Asset {
+    Asset {
+        id: AssetId::new(),
+        name: path
+            .file_name()
+            .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()),
+        source: AssetSource::Media { path, info },
+    }
+}
+
 fn import_paths(app: &Rc<RefCell<App>>, paths: Vec<PathBuf>) {
     let existing: HashSet<PathBuf> = app
         .borrow()
@@ -2356,6 +2371,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     clips::wire(ui, app);
     bin::wire(ui, app);
     transform::wire(ui, app);
+    record::wire(ui, app);
     source::wire(ui, app);
     os_drop::wire(ui, app);
     effects::wire(ui, app);

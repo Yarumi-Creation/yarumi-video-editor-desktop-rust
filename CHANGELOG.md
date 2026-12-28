@@ -23,6 +23,11 @@
 - "Find missing…" in Media looks for all missing files in a folder by name.
 - Export at a constant quality instead of a bitrate, with x264, x265, SVT-AV1, libaom and VP9.
 - Audio tracks have low and high cut, a gate, a de-esser, echo and reverb, and the output device can be chosen.
+- "Keep pitch" for clips at another speed (not for speed ramps).
+- Record a voice onto the timeline: "Record" in the mixer or in an audio track's menu. The input can be chosen, and
+  recordings are saved in Music/Yarumi.
+- Effects on a clip can be switched off, moved up and down and duplicated. The effect lists have a search.
+- Folders in the bin: select items, right-click, "New folder with the selected", or drag them onto a folder.
 - Nested sequences sound as they do on their own, with their tracks' EQ, compressors, buses and transitions.
 
 ## 0.6.0 — 2026-12-27

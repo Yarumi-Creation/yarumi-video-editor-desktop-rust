@@ -68,7 +68,7 @@ export component ShaderEditor inherits HorizontalLayout {
                     spacing: 6px;
                     Text { text: e.name; color: ei == ShaderUi.index ? Theme.accent : Theme.text; font-size: Theme.fs; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                     if e.shader: Chip { height: 20px; text: "Code"; on: ei == ShaderUi.index; clicked => { ShaderUi.open(ei); root.done(); } }
-                    Chip { height: 20px; text: "Remove"; clicked => { EffectsUi.remove-plugin(ei); root.done(); } }
+                    Chip { height: 20px; text: "Remove"; clicked => { EffectsUi.effect-action(ei, "remove"); root.done(); } }
                 }
                 for prm[pi] in e.params: HorizontalLayout {
                     spacing: 8px;
@@ -86,7 +86,7 @@ export component ShaderEditor inherits HorizontalLayout {
                     height: 20px;
                     visible: n < EffectsUi.plugins.length;
                     text: self.visible ? EffectsUi.plugins[n].name : "";
-                    clicked => { EffectsUi.add-plugin(n); root.done(); }
+                    clicked => { EffectsUi.add-plugin(EffectsUi.plugins[n].index); root.done(); }
                 }
             }
         }

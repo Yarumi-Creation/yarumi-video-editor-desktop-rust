@@ -296,6 +296,14 @@ fn dragged(data: &slint::DataTransfer) -> Option<Dragged> {
     data.user_data()?.downcast_ref::<Dragged>().cloned()
 }
 
+/// The bin's item in what is dragged.
+pub(super) fn bin_item(data: &slint::DataTransfer) -> Option<yarumi_core::AssetId> {
+    match dragged(data)? {
+        Dragged::Asset(id, _, true) => Some(id),
+        _ => None,
+    }
+}
+
 pub(super) fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     ui.on_drag_data(move |kind, i| {

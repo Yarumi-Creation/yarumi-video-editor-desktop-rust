@@ -23,6 +23,7 @@ pub struct SoundChange {
     pub fade_in: Option<i64>,
     pub fade_out: Option<i64>,
     pub shape: Option<crate::FadeShape>,
+    pub keep_pitch: Option<bool>,
 }
 
 /// Lowest and highest clip gain, in dB.
@@ -526,6 +527,9 @@ impl EditCommand {
                 SoundChange { gain: Some(_), .. } => "Clip Gain",
                 SoundChange { muted: Some(true), .. } => "Mute Clip",
                 SoundChange { muted: Some(false), .. } => "Unmute Clip",
+                SoundChange {
+                    keep_pitch: Some(_), ..
+                } => "Keep Pitch",
                 _ => "Fade",
             },
             SetMaster { .. } => "Master Volume",
@@ -994,11 +998,13 @@ impl EditCommand {
                 let mut changed = false;
                 for id in clips {
                     let c = unlocked_clip(seq, *id)?;
-                    let before = (c.gain, c.muted, c.fade_in, c.fade_out, c.fade_shape);
+                    let of = |c: &Clip| (c.gain, c.muted, c.keep_pitch, c.fade_in, c.fade_out, c.fade_shape);
+                    let before = of(c);
                     if let Some(g) = change.gain.filter(|g| g.is_finite()) {
                         c.gain = g.clamp(GAIN_RANGE_DB.0, GAIN_RANGE_DB.1);
                     }
                     c.muted = change.muted.unwrap_or(c.muted);
+                    c.keep_pitch = change.keep_pitch.unwrap_or(c.keep_pitch);
                     c.fade_shape = change.shape.unwrap_or(c.fade_shape);
                     // The fade being changed stops where the other one begins.
                     if let Some(f) = change.fade_in {
@@ -1007,7 +1013,7 @@ impl EditCommand {
                     if let Some(f) = change.fade_out {
                         c.fade_out = f.clamp(0, (c.duration - c.fade_in).max(0));
                     }
-                    changed |= before != (c.gain, c.muted, c.fade_in, c.fade_out, c.fade_shape);
+                    changed |= before != of(c);
                 }
                 if !changed {
                     return Err(EditError::NoOp);

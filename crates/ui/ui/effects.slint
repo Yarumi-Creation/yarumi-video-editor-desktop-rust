@@ -4,6 +4,8 @@ import { Field } from "widgets.slint";
 import { KeyButton } from "params.slint";
 
 export struct EffectItem {
+    // Its place among all, whatever is shown.
+    index: int,
     // Non-empty on the first item of a group.
     heading: string,
     name: string,
@@ -16,6 +18,7 @@ export struct EffectItem {
 }
 
 export struct PluginRow {
+    index: int,
     name: string,
     detail: string,
 }
@@ -35,6 +38,7 @@ export struct AppliedPlugin {
     name: string,
     // Its code can be edited in the VFX Studio.
     shader: bool,
+    off: bool,
     params: [PluginParamRow],
 }
 
@@ -52,7 +56,11 @@ export global EffectsUi {
     in property <bool> can-add-plugin;
     in property <string> plugin-note;
     callback add-plugin(int);
-    callback remove-plugin(int);
+    // "off", "up", "down", "copy" or "remove"
+    callback effect-action(int, string);
+    // The search is in two places, with one text.
+    in-out property <string> finding;
+    callback find(string);
     callback set-plugin-param(int, int, string);
     // "key", "prev", "next"
     callback key-plugin-param(int, int, string);
@@ -60,9 +68,66 @@ export global EffectsUi {
     callback reload-plugins();
 }
 
+// The effects of the selected clip, in order, with their settings.
+export component AppliedEffects inherits VerticalLayout {
+    callback done;
+    spacing: 6px;
+    if EffectsUi.applied.length > 0: Text { text: "ON THE SELECTED CLIP — in order, before the colour tools"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
+    for e[ei] in EffectsUi.applied: VerticalLayout {
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 3px;
+            Text { text: e.name; color: e.off ? Theme.text-faint : Theme.accent; overflow: elide; font-size: Theme.fs; horizontal-stretch: 1; vertical-alignment: center; }
+            KeyButton { y: 3px; glyph: "●"; on: !e.off; tip: e.off ? "Off: turn it on" : "On: turn it off, keeping its settings"; clicked => { EffectsUi.effect-action(ei, "off"); } }
+            KeyButton { y: 3px; glyph: "▲"; enabled: ei > 0; tip: "Apply it earlier"; clicked => { EffectsUi.effect-action(ei, "up"); } }
+            KeyButton { y: 3px; glyph: "▼"; enabled: ei < EffectsUi.applied.length - 1; tip: "Apply it later"; clicked => { EffectsUi.effect-action(ei, "down"); } }
+            KeyButton { y: 3px; glyph: "+"; tip: "Add a second one with the same settings"; clicked => { EffectsUi.effect-action(ei, "copy"); } }
+            KeyButton { y: 3px; glyph: "×"; tip: "Remove it from the clip"; clicked => { EffectsUi.effect-action(ei, "remove"); } }
+        }
+        for prm[pi] in e.params: HorizontalLayout {
+            spacing: 3px;
+            Text { text: prm.label; color: Theme.text-dim; font-size: Theme.fs; width: 90px; overflow: elide; vertical-alignment: center; }
+            Field { width: 58px; value: prm.value; label: prm.label + " (" + prm.range + ")"; accepted(t) => { EffectsUi.set-plugin-param(ei, pi, t); } done => { root.done(); } }
+            KeyButton { glyph: "◀"; enabled: prm.has-prev; tip: "Go to previous keyframe"; clicked => { EffectsUi.key-plugin-param(ei, pi, "prev"); } }
+            KeyButton { glyph: prm.has-key ? "◆" : "◇"; on: prm.animated; tip: prm.has-key ? "Remove the keyframe at the playhead" : "Add a keyframe at the playhead"; clicked => { EffectsUi.key-plugin-param(ei, pi, "key"); } }
+            KeyButton { glyph: "▶"; enabled: prm.has-next; tip: "Go to next keyframe"; clicked => { EffectsUi.key-plugin-param(ei, pi, "next"); } }
+            Text { text: prm.range; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
+        }
+    }
+}
+
+export component EffectSearch inherits Rectangle {
+    callback done;
+    height: 22px;
+    border-radius: 2px;
+    border-width: 1px;
+    border-color: search.has-focus ? Theme.accent : Theme.border;
+    background: Theme.panel-alt;
+    clip: true;
+    if search.text == "": Text { x: 5px; text: "Find an effect or transition"; color: Theme.text-faint; font-size: Theme.fs-small; }
+    search := TextInput {
+        x: 5px;
+        width: parent.width - 10px;
+        vertical-alignment: center;
+        single-line: true;
+        text <=> EffectsUi.finding;
+        color: Theme.text;
+        font-size: Theme.fs-small;
+        accessible-label: "Find an effect or transition";
+        edited => { EffectsUi.find(self.text); }
+        accepted => { root.done(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { self.text = ""; EffectsUi.find(""); root.done(); return accept; }
+            reject
+        }
+    }
+}
+
 export component EffectsBrowser inherits Panel {
+    callback done;
     VerticalLayout {
         PanelHeader { title: "EFFECTS & TRANSITIONS"; }
+        HorizontalLayout { padding: 6px; EffectSearch { done => { root.done(); } } }
         Flickable {
             vertical-stretch: 1;
             content-width: self.width;
@@ -72,24 +137,6 @@ export component EffectsBrowser inherits Panel {
                 padding: 8px;
                 spacing: 6px;
                 alignment: start;
-                if EffectsUi.applied.length > 0: Text { text: "ON THE SELECTED CLIP — in order, before the colour tools"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
-                for e[ei] in EffectsUi.applied: VerticalLayout {
-                    spacing: 3px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "● " + e.name; color: Theme.accent; font-size: Theme.fs; horizontal-stretch: 1; vertical-alignment: center; }
-                        TextButton { text: "Remove"; tip: "Remove this plugin effect from the clip"; clicked => { EffectsUi.remove-plugin(ei); } }
-                    }
-                    for prm[pi] in e.params: HorizontalLayout {
-                        spacing: 3px;
-                        Text { text: prm.label; color: Theme.text-dim; font-size: Theme.fs; width: 90px; overflow: elide; vertical-alignment: center; }
-                        Field { width: 58px; value: prm.value; label: prm.label + " (" + prm.range + ")"; accepted(t) => { EffectsUi.set-plugin-param(ei, pi, t); } }
-                        KeyButton { glyph: "◀"; enabled: prm.has-prev; tip: "Go to previous keyframe"; clicked => { EffectsUi.key-plugin-param(ei, pi, "prev"); } }
-                        KeyButton { glyph: prm.has-key ? "◆" : "◇"; on: prm.animated; tip: prm.has-key ? "Remove the keyframe at the playhead" : "Add a keyframe at the playhead"; clicked => { EffectsUi.key-plugin-param(ei, pi, "key"); } }
-                        KeyButton { glyph: "▶"; enabled: prm.has-next; tip: "Go to next keyframe"; clicked => { EffectsUi.key-plugin-param(ei, pi, "next"); } }
-                        Text { text: prm.range; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; }
-                    }
-                }
                 Text { text: "GREEN SCREEN"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
                 HorizontalLayout {
                     spacing: 8px;
@@ -122,7 +169,7 @@ export component EffectsBrowser inherits Panel {
                             text: "Add";
                             enabled: EffectsUi.can-add-plugin;
                             tip: EffectsUi.can-add-plugin ? "Add to the selected clip (one undo step)" : "Select one video clip first";
-                            clicked => { EffectsUi.add-plugin(i); }
+                            clicked => { EffectsUi.add-plugin(p.index); }
                         }
                     }
                 }
@@ -162,7 +209,7 @@ export component EffectsBrowser inherits Panel {
                             TextButton {
                                 text: item.action;
                                 enabled: item.enabled;
-                                clicked => { EffectsUi.apply(i); }
+                                clicked => { EffectsUi.apply(item.index); }
                             }
                         }
                     }

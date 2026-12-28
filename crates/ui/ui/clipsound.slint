@@ -17,6 +17,10 @@ export global ClipSoundUi {
     callback set-fade(bool, string);
     callback set-shape(int);
     callback mute();
+    // Some play at another speed; whether they keep their pitch then.
+    in property <bool> retimed;
+    in property <bool> keep-pitch;
+    callback toggle-pitch();
     // To a peak (true) or a loudness.
     callback normalise(bool);
     callback reset();
@@ -61,6 +65,10 @@ export component ClipSound inherits VerticalLayout {
         value: ClipSoundUi.shape;
         choices: ClipSoundUi.shapes;
         picked(i) => { ClipSoundUi.set-shape(i); root.done(); }
+    }
+    if ClipSoundUi.retimed: HorizontalLayout {
+        alignment: start;
+        Chip { text: "Keep pitch"; on: ClipSoundUi.keep-pitch; clicked => { ClipSoundUi.toggle-pitch(); root.done(); } }
     }
     HorizontalLayout {
         alignment: start;

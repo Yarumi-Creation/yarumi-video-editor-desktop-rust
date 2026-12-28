@@ -292,6 +292,9 @@ pub struct Clip {
     /// Sound: silent, while its volume and fades stay.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
+    /// Sound: played faster or slower, it keeps its pitch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_pitch: bool,
     /// Sound: frames from silence at the clip's start, and to silence at its end.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub fade_in: i64,
@@ -951,6 +954,7 @@ impl Clip {
             fade_in: 0,
             fade_out: 0,
             fade_shape: FadeShape::default(),
+            keep_pitch: false,
             params: ClipParams::default(),
             dissolve_in: 0,
             transition: Transition::CrossDissolve,
@@ -1766,6 +1770,9 @@ pub struct PluginEffect {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub shader: String,
     pub params: Vec<PluginParam>,
+    /// Kept with its settings, but not applied.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1829,6 +1836,7 @@ mod tests {
         );
         let mut c = Clip::new(AssetId::new(), "c", 0, 40, Some(100));
         c.effects.push(PluginEffect {
+            off: false,
             id: "blur".into(),
             name: "Blur".into(),
             filter: "gblur={r}".into(),

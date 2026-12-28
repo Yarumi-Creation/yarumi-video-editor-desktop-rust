@@ -34,7 +34,7 @@ buses, sends, limiter), export, project files, autosave. Sources: `crates/timeli
 | P8 | A drag holds a row number of the visible clips, and the view cannot scroll during it | Drag to the window's edge | Stable ids; the view scrolls at the edges | `timeline.slint`, `app.rs` `visible` | done |
 | P9 | Dropping from the bin shows a line, not the length or tracks | Drag media to the timeline | The clips show where they will land | `drag.rs` | done |
 | P10 | A transition's length can only be typed | Look at a transition on the timeline | Its edge can be dragged | `params.rs` `dissolve_row` | done |
-| P11 | The bin is one list: no search, multiple selection, renaming, removing or sorting | Import ten files | Each works, removal asks when clips use the file | `bin.rs`, `BinPanel` | done, except nested bins and views |
+| P11 | The bin is one list: no search, multiple selection, renaming, removing or sorting | Import ten files | Each works, removal asks when clips use the file | `bin.rs`, `BinPanel` | done, with folders one level deep; other views open |
 | P12 | Double-clicking media overwrites the timeline at the playhead | Double-click an item in the bin | It opens for viewing, the timeline is untouched | `main.slint` `BinPanel` | done |
 | P13 | Encoders come from a fixed list | Compare with `ffmpeg -encoders` | Found by asking FFmpeg | `registry.rs` | open: each listed one is still opened before it is offered; constant quality added for the CPU encoders |
 
@@ -50,7 +50,7 @@ buses, sends, limiter), export, project files, autosave. Sources: `crates/timeli
 | M6 | Linking, unlinking and grouping | Commands with undo, in the menu and on keys | done, tested |
 | M7 | Clip gain, normalising, master fader | Separate stages, the same in preview and export | done, tested against an export |
 | M8 | Moving, scaling and rotating in the program monitor | Handles that edit the clip's transform | done for flat layers; not for 3D, pinned and parented ones, nor anchor and crop |
-| M9 | Recording, device choice, scrubbing sound, pitch-keeping speed, filters, gate, de-esser, reverb, delay, noise reduction | Each heard in preview and export alike | partly: cuts, gate, de-esser, echo, reverb and output device done; recording, scrubbing sound, pitch-keeping speed and noise reduction open |
+| M9 | Recording, device choice, scrubbing sound, pitch-keeping speed, filters, gate, de-esser, reverb, delay, noise reduction | Each heard in preview and export alike | partly: cuts, gate, de-esser, echo, reverb, output device, pitch-keeping speed (not on ramps) and recording done, recording not yet tried with a real microphone; scrubbing sound and noise reduction open |
 | M10 | Tests of whole workflows through the app's own state (all tests stop at the crates below it) | Workflows A–D run in `cargo test` | partly: sound from edit to exported file; not through the window |
 
 ## Known bugs from outside

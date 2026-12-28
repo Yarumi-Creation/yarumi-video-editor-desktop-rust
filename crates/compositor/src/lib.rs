@@ -861,13 +861,13 @@ fn dressed(
     let wheels = Some(c.wheels).filter(|w| !w.is_identity() && source.has_pixels());
     let lut = c.lut.clone().filter(|_| source.has_pixels());
     let filters = if source.has_pixels() && !adjustment {
-        let chains = c.effects.iter().filter(|e| e.shader.is_empty());
+        let chains = c.effects.iter().filter(|e| e.shader.is_empty() && !e.off);
         chains.map(|e| e.chain(c.source_frame(frame))).collect()
     } else {
         Vec::new()
     };
     let time = (frame - c.start) as f64 / seq.rate.to_f64();
-    let shaders = c.effects.iter().filter(|e| !e.shader.is_empty());
+    let shaders = c.effects.iter().filter(|e| !e.shader.is_empty() && !e.off);
     let shaders = shaders.map(|e| shader::ShaderPass {
         name: e.name.clone(),
         code: e.shader.clone(),

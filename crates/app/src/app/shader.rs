@@ -84,6 +84,7 @@ impl Draft {
 
 /// `new` with the values `old` has for parameters of the same name.
 fn keep_values(mut new: PluginEffect, old: &PluginEffect) -> PluginEffect {
+    new.off = old.off;
     for p in &mut new.params {
         if let Some(q) = old.params.iter().find(|q| q.id == p.id) {
             // Values outside the new limits are held to them when drawn.

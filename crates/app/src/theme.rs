@@ -121,6 +121,9 @@ pub struct Settings {
     /// Output device by name; `None` = the system's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_device: Option<String>,
+    /// Device to record from, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_input: Option<String>,
     /// Projects opened or saved last, newest first.
     #[serde(default)]
     pub recent: Vec<PathBuf>,

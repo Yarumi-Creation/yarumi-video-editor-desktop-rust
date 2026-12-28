@@ -55,6 +55,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             end: 72_000,
             source_offset: 0,
             speed: 1.0,
+            keep_pitch: false,
             gain: 1.0,
             envelope: None,
             balance: [1.0, 1.0],
@@ -71,6 +72,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             end: 72_000,
             source_offset: 0,
             speed: 1.0,
+            keep_pitch: false,
             gain: 0.5,
             envelope: None,
             balance: [1.0, 1.0],
@@ -104,6 +106,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             end: 48_000,
             source_offset: 0,
             speed: 1.0,
+            keep_pitch: false,
             gain: 1.0,
             envelope: None,
             balance: [1.0, 1.0],
@@ -179,6 +182,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
             end: 48_000,
             source_offset: 0,
             speed: 1.0,
+            keep_pitch: false,
             gain: 1.0,
             envelope: None,
             balance: [1.0, 1.0],
@@ -207,6 +211,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
         end: 48_000,
         source_offset: 0,
         speed: 1.0,
+        keep_pitch: false,
         gain: 1.0,
         envelope: None,
         balance: [1.0, 1.0],
@@ -254,6 +259,7 @@ fn mixer_places_segments_in_time_and_sums_overlaps() {
         end: 100,
         source_offset: 0,
         speed: 1.0,
+        keep_pitch: false,
         gain: 1.0,
         envelope: None,
         balance: [1.0, 1.0],
@@ -314,6 +320,7 @@ fn double_speed_plays_the_source_twice_as_fast_an_octave_up() {
         end: 48_000,
         source_offset: 0,
         speed: 2.0,
+        keep_pitch: false,
         gain: 1.0,
         envelope: None,
         balance: [1.0, 1.0],
@@ -360,6 +367,7 @@ fn reversed_segments_play_the_source_backwards() {
         end: 96_000,
         source_offset: 96_000,
         speed: -1.0,
+        keep_pitch: false,
         gain: 1.0,
         envelope: None,
         balance: [1.0, 1.0],
@@ -728,6 +736,7 @@ fn tone_plan(path: &std::path::Path, track: yarumi_core::TrackId) -> Segment {
         end: 48_000,
         source_offset: 0,
         speed: 1.0,
+        keep_pitch: false,
         gain: 1.0,
         envelope: None,
         balance: [1.0, 1.0],
@@ -738,4 +747,31 @@ fn tone_plan(path: &std::path::Path, track: yarumi_core::TrackId) -> Segment {
         bus: None,
         send: None,
     }
+}
+
+#[test]
+fn sound_at_another_speed_can_keep_its_pitch() {
+    let Some(p) = tone("pitch") else { return };
+    let track = yarumi_core::TrackId::new();
+    // Rising edges of the 500 Hz tone in the second half of a second.
+    let pitch = |speed: f64, keep_pitch, offset| {
+        let mut m = Mixer::new(48_000);
+        m.set_plan(vec![Segment {
+            speed,
+            keep_pitch,
+            source_offset: offset,
+            ..tone_plan(&p, track)
+        }]);
+        let mut heard = Vec::new();
+        for block in 0..48 {
+            let mut o = vec![0.0; 1000 * 2];
+            assert!(m.render(block * 1000, 1000, &mut o).is_empty());
+            heard.extend(o.into_iter().step_by(2));
+        }
+        heard[24_000..].windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count() as i32
+    };
+    let near = |a: i32, b: i32| (a - b).abs() <= 2;
+    assert!(near(pitch(0.5, false, 0), 125) && near(pitch(0.5, true, 0), 250));
+    assert!(near(pitch(0.8, true, 0), 250));
+    assert!(near(pitch(-0.8, true, 47_000), 250), "backwards too");
 }

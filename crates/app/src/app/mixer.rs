@@ -176,6 +176,7 @@ impl App {
         if let Some(buses) = sync_rows(&g.get_buses(), buses) {
             g.set_buses(ModelRc::from(Rc::new(VecModel::from(buses))));
         }
+        self.refresh_record(&g);
         g.set_limiter(self.seq().limiter);
         g.set_master(self.seq().master.max(-60.0) as f32);
         g.set_master_muted(self.seq().master_muted);

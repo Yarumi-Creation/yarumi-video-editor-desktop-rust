@@ -77,6 +77,8 @@ const EMPTY: [Entry; 10] = [
     ("fit", "Zoom to fit", "@view.fit"),
 ];
 
+const RECORD: Entry = ("record", "Record here from the playhead", "");
+
 const TRACK: [Entry; 8] = [
     ("rename", "Rename", ""),
     ("duplicate", "Duplicate track", ""),
@@ -93,12 +95,16 @@ impl App {
         let Some(track) = self.rows.get(row).map(|r| r.track) else {
             return;
         };
-        self.show_menu(&TRACK);
+        let mut entries = TRACK.to_vec();
+        if self.seq().tracks[track].kind == TrackKind::Audio {
+            entries.insert(0, RECORD);
+        }
+        self.show_menu(&entries);
         self.menu = Some(At {
             clip: None,
             track: Some(track),
             frame: 0,
-            ids: TRACK.iter().map(|e| e.0).collect(),
+            ids: entries.iter().map(|e| e.0).collect(),
         });
     }
 
@@ -211,6 +217,10 @@ impl App {
                     TrackKind::Audio
                 };
                 self.exec(EditCommand::AddTrack { kind });
+            }
+            "record" => {
+                let track = at.track.and_then(|t| self.seq().tracks.get(t)).map(|t| t.id);
+                return self.toggle_record(track);
             }
             "snapping" => {
                 self.run_action("snap.toggle");

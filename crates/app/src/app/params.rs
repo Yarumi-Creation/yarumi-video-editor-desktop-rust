@@ -433,7 +433,7 @@ impl App {
                 clip,
                 speed: value / 100.0,
             }) {
-                self.status(format!("Speed {value:.1} % (pitch follows the speed)"), false);
+                self.status(format!("Speed {value:.1} %"), false);
             }
             self.refresh();
             return;

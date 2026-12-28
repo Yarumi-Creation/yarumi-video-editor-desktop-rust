@@ -16,6 +16,8 @@ pub struct Segment {
     /// Source samples per timeline sample (clip speed; 1 = normal; negative = reversed, reading down from
     /// `source_offset`). Retimed audio is resampled, so its pitch changes with the speed.
     pub speed: f64,
+    /// At another speed the sound keeps its pitch.
+    pub keep_pitch: bool,
     /// Linear gain when the clip volume is constant.
     pub gain: f32,
     /// Keyframed volume: linear gain at the start of each clip frame, interpolated per sample.
@@ -233,6 +235,8 @@ fn clip_at(
             (s(c.source_frame(first)) as f64 * c.speed).round() as i64
         },
         speed: if c.reversed { -c.speed } else { c.speed },
+        // Along a ramp the speed changes too often for that.
+        keep_pitch: c.keep_pitch && !c.ramped(),
         gain: db_to_gain(seq.param(c, Prop::Volume, c.start)) * clip_gain,
         balance: [1.0; 2],
         track: t.id,
@@ -427,6 +431,7 @@ mod envelope_tests {
             end: 1300,
             source_offset: 0,
             speed: 1.0,
+            keep_pitch: false,
             gain: 1.0,
             envelope: Some(Envelope {
                 gains: vec![0.0, 1.0, 1.0].into(),

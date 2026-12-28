@@ -7,7 +7,7 @@ import { Timeline, TrackRow, ClipView, KeyMark, Tick, Tools, MenuRow } from "tim
 import { ExportWorkspace, ExportUi, OptionRow } from "export.slint";
 import { ParamsPanel, ParamsUi, ParamRow, GraphKey, GraphLever } from "params.slint";
 import { MixerWorkspace, MixerUi, MixRow } from "mixer.slint";
-import { EffectsBrowser, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin } from "effects.slint";
+import { EffectsBrowser, AppliedEffects, EffectSearch, EffectsUi, EffectItem, PluginRow, PluginParamRow, AppliedPlugin } from "effects.slint";
 import { CueList, SubtitlesUi, CueRow } from "subtitles.slint";
 import { MediaWorkspace, MediaUi, MediaRow } from "media.slint";
 import { WebUi, WebRow } from "web.slint";
@@ -466,8 +466,11 @@ component Scope inherits Panel {
 }
 
 export struct AssetRow {
-    // Place among the project's assets, whatever the order shown.
+    // Place among the project's assets, whatever the order shown; for a folder -2, -3 …
     index: int,
+    // In a folder. A folder is a row itself, with a count in `info`, open or not.
+    inside: bool,
+    open: bool,
     selected: bool,
     name: string,
     swatch: color,
@@ -554,6 +557,9 @@ component BinPanel inherits Panel {
     callback rename(int, string);
     callback remove(int);
     callback reveal(int);
+    callback folder(int, bool);
+    pure callback can-file(data-transfer) -> bool;
+    callback file(int, data-transfer);
     callback done();
     // Item whose name is being typed, and the one its menu is for.
     property <int> renaming: -1;
@@ -564,7 +570,7 @@ component BinPanel inherits Panel {
         x: min(root.menu-x, root.width - self.width);
         y: min(root.menu-y, root.height - self.height);
         width: 190px;
-        height: 134px;
+        height: 156px;
         Rectangle {
             background: Theme.panel;
             border-width: 1px;
@@ -576,7 +582,24 @@ component BinPanel inherits Panel {
                 MenuItem { text: "Overwrite at the playhead"; key: "."; clicked => { root.overwrite(root.menu-for); menu.close(); } }
                 MenuItem { text: "Rename"; clicked => { root.renaming = root.menu-for; menu.close(); } }
                 MenuItem { text: "Show the file's folder"; clicked => { root.reveal(root.menu-for); menu.close(); } }
+                MenuItem { text: "New folder with the selected"; clicked => { root.folder(root.menu-for, true); menu.close(); } }
                 MenuItem { text: "Remove from the project"; clicked => { root.remove(root.menu-for); menu.close(); } }
+            }
+        }
+    }
+    folder-menu := PopupWindow {
+        x: min(root.menu-x, root.width - self.width);
+        y: min(root.menu-y, root.height - self.height);
+        width: 190px;
+        height: 46px;
+        Rectangle {
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.accent;
+            VerticalLayout {
+                padding: 1px;
+                MenuItem { text: "Rename"; clicked => { root.renaming = root.menu-for; folder-menu.close(); } }
+                MenuItem { text: "Take the items out"; clicked => { root.folder(root.menu-for, false); folder-menu.close(); } }
             }
         }
     }
@@ -590,6 +613,7 @@ component BinPanel inherits Panel {
             Chip { text: "Media"; on: root.tab == 0; clicked => { root.tab = 0; } }
             Chip { text: "Effects"; on: root.tab == 1; clicked => { root.tab = 1; } }
         }
+        if root.tab == 1: HorizontalLayout { padding: 6px; EffectSearch { done => { root.done(); } } }
         if root.tab == 1: Text {
             text: "Drag one onto a clip. A transition goes at the clip's start.";
             color: Theme.text-faint;
@@ -602,10 +626,10 @@ component BinPanel inherits Panel {
             interactive: false;
             VerticalLayout {
                 alignment: start;
-                for e[i] in EffectsUi.items: VerticalLayout {
-                    if e.action != "": EffectRow { text: e.name; data: root.drag-data("transition", i); }
+                for e in EffectsUi.items: VerticalLayout {
+                    if e.action != "": EffectRow { text: e.name; data: root.drag-data("transition", e.index); }
                 }
-                for p[i] in EffectsUi.plugins: EffectRow { text: p.name; plugin: true; data: root.drag-data("plugin", i); }
+                for p in EffectsUi.plugins: EffectRow { text: p.name; plugin: true; data: root.drag-data("plugin", p.index); }
             }
         }
         if root.tab == 0: HorizontalLayout {
@@ -660,10 +684,11 @@ component BinPanel inherits Panel {
             VerticalLayout {
                 alignment: start;
                 for a[i] in root.assets: Rectangle {
-                    height: 40px;
-                    background: a.selected || root.selected == a.index ? Theme.accent-dim : (ta.has-hover ? Theme.panel-alt : transparent);
-                    HorizontalLayout {
-                        padding-left: 8px;
+                    height: a.index < 0 ? 26px : 40px;
+                    background: (a.index < 0 && filed.has-drag) || a.selected || root.selected == a.index ? Theme.accent-dim : (ta.has-hover ? Theme.panel-alt : transparent);
+                    if a.index < 0: Text { x: 8px; width: parent.width - 16px; text: (a.open ? "▼  " : "▶  ") + a.name + "   " + a.info; color: Theme.text; font-size: Theme.fs; overflow: elide; }
+                    if a.index >= 0: HorizontalLayout {
+                        padding-left: a.inside ? 22px : 8px;
                         padding-right: 8px;
                         spacing: 8px;
                         Rectangle {
@@ -683,7 +708,13 @@ component BinPanel inherits Panel {
                             Text { text: a.info; color: root.selected == a.index ? Theme.text-dim : Theme.text-faint; font-size: 10px; overflow: elide; }
                         }
                     }
+                    filed := DropArea {
+                        enabled: a.index < 0;
+                        can-drop(e) => { return root.can-file(e.data) ? e.proposed-action : DragAction.none; }
+                        dropped(e) => { root.file(a.index, e.data); return e.proposed-action; }
+                    }
                     DragArea {
+                        enabled: a.index >= 0;
                         allow-copy: true;
                         allow-move: true;
                         data: root.drag-data("asset", a.index);
@@ -692,7 +723,7 @@ component BinPanel inherits Panel {
                             property <duration> last: -1s;
                             clicked => {
                                 let now = animation-tick();
-                                if root.selected == a.index && now - self.last < 500ms { root.open(a.index); }
+                                if a.index >= 0 && root.selected == a.index && now - self.last < 500ms { root.open(a.index); }
                                 self.last = now;
                                 root.pick(a.index, self.add);
                             }
@@ -700,11 +731,11 @@ component BinPanel inherits Panel {
                             pointer-event(e) => {
                                 if e.kind == PointerEventKind.down { self.add = e.modifiers.control || e.modifiers.meta; }
                                 if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
-                                    if !a.selected { root.pick(a.index, false); }
+                                    if a.index >= 0 && !a.selected { root.pick(a.index, false); }
                                     root.menu-for = a.index;
                                     root.menu-x = self.absolute-position.x - root.absolute-position.x + self.mouse-x;
                                     root.menu-y = self.absolute-position.y - root.absolute-position.y + self.mouse-y;
-                                    menu.show();
+                                    if a.index < 0 { folder-menu.show(); } else { menu.show(); }
                                 }
                             }
                         }
@@ -1173,6 +1204,7 @@ component Inspector inherits Panel {
             if ManimUi.has-clip: ClipScene { done => { root.params-done(); } }
             if root.show-key && ColorUi.lut-target: Text { text: "GREEN SCREEN"; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; }
             if root.show-key && ColorUi.lut-target: KeyControls { done => { root.params-done(); } }
+            AppliedEffects { done => { root.params-done(); } }
             ParamsPanel { done => { root.params-done(); } }
             }
         }
@@ -1443,6 +1475,11 @@ export component MainWindow inherits Window {
     // Selects one item, or adds it to those selected.
     callback pick-asset(int, bool);
     callback find-asset(string);
+    // Puts the selected items into a new folder (true), or takes those of a folder out.
+    callback folder-asset(int, bool);
+    pure callback can-file(data-transfer) -> bool;
+    // Drops dragged items into a folder.
+    callback file-asset(int, data-transfer);
     in property <string> bin-sort;
     callback next-bin-sort();
     callback rename-asset(int, string);
@@ -1631,6 +1668,9 @@ export component MainWindow inherits Window {
                             open(i) => { root.open-asset(i); keys.focus(); }
                             pick(i, add) => { root.pick-asset(i, add); }
                             find(t) => { root.find-asset(t); }
+                            folder(i, new) => { root.folder-asset(i, new); }
+                            can-file(d) => { return root.can-file(d); }
+                            file(i, d) => { root.file-asset(i, d); keys.focus(); }
                             sort: root.bin-sort;
                             next-sort => { root.next-bin-sort(); keys.focus(); }
                             rename(i, n) => { root.rename-asset(i, n); keys.focus(); }
@@ -1809,7 +1849,7 @@ export component MainWindow inherits Window {
                 if root.workspace == 3: HorizontalLayout {
                     padding: 3px;
                     spacing: 3px;
-                    EffectsBrowser { width: 320px; }
+                    EffectsBrowser { width: 320px; done => { keys.focus(); } }
                     Monitor {
                         title: "PROGRAM — " + root.sequence-name;
                         frame: root.frame;

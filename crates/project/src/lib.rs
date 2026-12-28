@@ -98,6 +98,9 @@ pub struct Project {
     /// What was marked in assets before using them.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub marks: std::collections::BTreeMap<AssetId, Marks>,
+    /// Folder of the bin an asset is in, by name; the others are in none.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub folders: std::collections::BTreeMap<AssetId, String>,
 }
 
 /// In, Out and markers of an asset, in seconds from its start.
@@ -121,6 +124,7 @@ impl Project {
             active_sequence: 0,
             manim_links: Vec::new(),
             marks: Default::default(),
+            folders: Default::default(),
         }
     }
 

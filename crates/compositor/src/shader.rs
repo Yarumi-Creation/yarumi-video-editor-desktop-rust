@@ -92,6 +92,7 @@ pub fn parse(id: &str, code: &str) -> Result<(PluginEffect, String), String> {
     let ids: Vec<&str> = params.iter().map(|p| p.id.as_str()).collect();
     checked(code, &ids)?;
     let effect = PluginEffect {
+        off: false,
         id: id.into(),
         name,
         filter: String::new(),

@@ -70,6 +70,12 @@ fn item(heading: &str, name: &str, detail: &str) -> EffectItem {
 }
 
 impl App {
+    /// Whether a row of the effect lists is found by what was typed.
+    fn finds(&self, name: &str, detail: &str) -> bool {
+        let has = |s: &str| s.to_lowercase().contains(&self.find_effect);
+        has(name) || has(detail)
+    }
+
     pub(super) fn refresh_effects(&self, ui: &MainWindow) {
         let targets = self.dissolvable(self.selection.iter().copied());
         let clips: Vec<_> = targets.iter().filter_map(|id| self.clip(*id)).collect();
@@ -121,6 +127,10 @@ impl App {
             )
         });
         items.extend(BUILT_IN.iter().map(|(h, n, d)| item(h, n, d)));
+        for (i, item) in items.iter_mut().enumerate() {
+            item.index = i as i32;
+        }
+        items.retain(|i| self.finds(&i.name, &i.detail));
         let g = ui.global::<EffectsUi>();
         g.set_keyed(self.key_on());
         g.set_can_key(!self.lut_targets().is_empty());
@@ -152,7 +162,10 @@ impl App {
             self.plugins
                 .0
                 .iter()
-                .map(|p| PluginRow {
+                .enumerate()
+                .filter(|(_, p)| self.finds(&p.name, &p.description))
+                .map(|(i, p)| PluginRow {
+                    index: i as i32,
                     name: p.name.as_str().into(),
                     detail: format!(
                         "{}{}",
@@ -207,7 +220,10 @@ impl App {
         });
         let shown = g.get_applied();
         let same = |(a, e, r): (AppliedPlugin, &yarumi_timeline::PluginEffect, &Vec<PluginParamRow>)| {
-            a.name == e.name.as_str() && a.shader != e.shader.is_empty() && a.params.row_count() == r.len()
+            a.name == e.name.as_str()
+                && a.off == e.off
+                && a.shader != e.shader.is_empty()
+                && a.params.row_count() == r.len()
         };
         let all = || shown.iter().zip(effects).zip(&rows).map(|((a, e), r)| (a, e, r));
         if shown.row_count() == effects.len() && all().all(same) {
@@ -224,6 +240,7 @@ impl App {
         let list = effects.iter().zip(rows).map(|(e, r)| AppliedPlugin {
             name: e.name.as_str().into(),
             shader: !e.shader.is_empty(),
+            off: e.off,
             params: ModelRc::new(VecModel::from(r)),
         });
         g.set_applied(ModelRc::new(VecModel::from_iter(list)));
@@ -261,6 +278,48 @@ impl App {
         }
         self.exec(EditCommand::SetEffects { clip: id, effects });
         self.refresh();
+    }
+
+    /// Changes the clip's effect `i` as a whole: "off", "up", "down", "copy" or "remove".
+    fn effect_action(&mut self, i: i32, what: &str) {
+        let Ok(i) = usize::try_from(i) else { return };
+        // Settings a template offers name an effect by its place.
+        let offered = self.plugin_target().is_some_and(|id| {
+            let mut fields = self.seq().controls.iter().filter(|c| c.layer == id);
+            fields.any(|c| matches!(c.field, yarumi_timeline::Field::Effect(..)))
+        });
+        if offered && what != "off" {
+            return self.status(
+                "A setting of an effect on this layer is offered by the composition; take it off its list first",
+                true,
+            );
+        }
+        self.edit_effects(|list| {
+            let effect = list.get_mut(i).ok_or("no such effect")?;
+            let to = match what {
+                "off" => {
+                    effect.off = !effect.off;
+                    return Ok(());
+                }
+                "copy" => {
+                    let copy = effect.clone();
+                    list.insert(i + 1, copy);
+                    return Ok(());
+                }
+                "remove" => {
+                    list.remove(i);
+                    return Ok(());
+                }
+                "up" => i.checked_sub(1),
+                _ => Some(i + 1),
+            };
+            let to = to.filter(|t| *t < list.len()).ok_or("It is at the end already")?;
+            if list[to].shader.is_empty() != list[i].shader.is_empty() {
+                return Err("Filters always run before shaders".into());
+            }
+            list.swap(i, to);
+            Ok(())
+        });
     }
 
     /// A setting of the target clip's effects, and the source frame at the playhead (held to the clip).
@@ -406,15 +465,14 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     let a = app.clone();
     g.on_add_plugin(move |i| a.borrow_mut().add_plugin(i));
     let a = app.clone();
-    g.on_remove_plugin(move |i| {
-        a.borrow_mut().edit_effects(|list| {
-            let i = usize::try_from(i)
-                .ok()
-                .filter(|i| *i < list.len())
-                .ok_or("no such effect")?;
-            list.remove(i);
-            Ok(())
-        });
+    g.on_effect_action(move |i, what| a.borrow_mut().effect_action(i, &what));
+    let a = app.clone();
+    g.on_find(move |text| {
+        let mut a = a.borrow_mut();
+        a.find_effect = text.trim().to_lowercase();
+        if let Some(ui) = a.ui.upgrade() {
+            a.refresh_effects(&ui);
+        }
     });
     let a = app.clone();
     g.on_set_plugin_param(move |e, p, text| {

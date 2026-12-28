@@ -181,6 +181,7 @@ impl App {
                 fade_in: Some(0),
                 fade_out: Some(0),
                 shape: None,
+                keep_pitch: None,
             },
             true,
         );
@@ -234,6 +235,8 @@ impl App {
         let Some((_, c)) = clips.first() else { return };
         let seconds = |f: i64| slint::format!("{:.2} s", f as f64 / self.seq().rate.to_f64());
         g.set_gain(c.gain as f32);
+        g.set_retimed(clips.iter().any(|(_, c)| c.speed != 1.0 && !c.ramped()));
+        g.set_keep_pitch(clips.iter().all(|(_, c)| c.keep_pitch));
         g.set_muted(clips.iter().all(|(_, c)| c.muted));
         g.set_fade_in(seconds(c.fade_in));
         g.set_fade_out(seconds(c.fade_out));
@@ -288,6 +291,16 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
             ..Default::default()
         };
         a.borrow_mut().clip_sound(change, done);
+    });
+    let a = app.clone();
+    g.on_toggle_pitch(move || {
+        let mut a = a.borrow_mut();
+        let on = a.selected_sounds().iter().all(|(_, c)| c.keep_pitch);
+        let change = SoundChange {
+            keep_pitch: Some(!on),
+            ..Default::default()
+        };
+        a.clip_sound(change, true);
     });
     let a = app.clone();
     g.on_set_fade(move |start, seconds| {

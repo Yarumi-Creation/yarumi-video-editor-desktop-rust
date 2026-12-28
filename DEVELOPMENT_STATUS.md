@@ -143,6 +143,10 @@ What was found and what is still open: [CORE_EDITING_AUDIT.md](CORE_EDITING_AUDI
 | Constant-quality export | ✅ | test: smaller files at each level with x264, x265, SVT-AV1, libaom and VP9. No hardware encoders: none opens on the test machine |
 | Track filters, gate, de-esser, echo, reverb | ✅ / 🟡 | tests: each turns down only what it is for, echoes go on after the clip, the exported file is what plays (cuts, gate, echo, reverb). GUI verified: entering values. Not judged by ear. A tail ends with the sequence |
 | Choice of output device | 🟡 | GUI verified with the one device of the test machine |
+| Speed that keeps the pitch | ✅ / 🟡 | tests: a tone at 50 % and 80 %, also reversed, keeps its frequency; playback and export share the mixer. GUI verified: the switch. Not on speed ramps. Not judged by ear |
+| Voice recording onto the timeline | 🟡 | tests: the WAV file that is written, choosing a free track. **Not yet tried with a real microphone** |
+| Effects on a clip: off, order, duplicate, search | ✅ / 🟡 | export test: an effect that is off leaves the picture alone. GUI verified: off, duplicate, order, search in both lists. Filters always run before shaders |
+| Folders in the bin | ✅ / 🟡 | one level, saved with the project; making, filling and removing one is not undoable. GUI verified: new folder, dropping an item on it |
 | Linking, grouping, duplicate, replace, labels, track menu, loop playback | ✅ / 🟡 | links, groups and track commands tested; menu GUI verified, its entries not all tried by hand |
 
 ## Phases 3–8

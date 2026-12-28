@@ -129,6 +129,7 @@ fn parse(id: &str, text: &str, builtin: bool) -> Result<Plugin, String> {
         description: m.description,
         builtin,
         effect: PluginEffect {
+            off: false,
             id: id.into(),
             name: m.name,
             filter: m.filter,

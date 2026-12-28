@@ -1,4 +1,5 @@
 use crate::fx::{Effects, TAIL_S};
+use crate::stretch::{Pieces, stretch};
 use crate::{BusMix, CompSettings, Compressor, Limiter, Plan, Segment, Sound, TrackEq};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,6 +14,8 @@ struct Memory {
     /// Per track and bus.
     comps: HashMap<TrackId, Compressor>,
     limiter: Option<Limiter>,
+    /// Of clips that keep their pitch, by track and start.
+    pieces: HashMap<(TrackId, i64), Option<Pieces>>,
     /// Of the nested sequences, by track and start.
     nests: HashMap<(TrackId, i64), Memory>,
 }
@@ -327,6 +330,21 @@ fn read(
     };
     let samples = if seg.speed == 1.0 {
         dec.read(seg.source_offset + (from - seg.start), n)
+    } else if seg.keep_pitch {
+        let state = memory.pieces.entry((seg.track, seg.start)).or_default();
+        let second = cx.rate as i64;
+        // Counted along the direction of play.
+        let source = |at: i64, n: usize| {
+            if seg.speed > 0.0 {
+                return dec.read(seg.source_offset + at, n);
+            }
+            let first = seg.source_offset - at - n as i64 + 1;
+            let lo = first.div_euclid(second) * second;
+            let all = dec.read(lo, (first - lo) as usize + n)?;
+            let frames = all.as_chunks::<2>().0;
+            Ok(frames[frames.len() - n..].iter().rev().flatten().copied().collect())
+        };
+        stretch(source, state, seg.speed.abs(), (from - seg.start, n), cx.rate)
     } else if seg.speed > 0.0 {
         let a = (from - seg.start) as f64 * seg.speed;
         let base = a.floor() as i64;

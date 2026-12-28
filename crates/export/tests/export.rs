@@ -773,6 +773,7 @@ fn a_composition_goes_from_tracking_to_the_exported_video() {
     ed.execute(EditCommand::SetEffects {
         clip: tag_id,
         effects: vec![PluginEffect {
+            off: false,
             id: "negate".into(),
             name: "Negate".into(),
             filter: "negate".into(),
@@ -925,6 +926,7 @@ fn animated_effect_settings_are_exported() {
         value.set(40, 220.0);
         let clip = seq.tracks.iter_mut().flat_map(|t| &mut t.clips).next().unwrap();
         clip.effects.push(yarumi_timeline::PluginEffect {
+            off: false,
             id: "grey".into(),
             name: "Grey".into(),
             filter: filter.into(),
@@ -953,6 +955,13 @@ fn animated_effect_settings_are_exported() {
                 "frame {frame}: {px:?}, not {grey}"
             );
         }
+        // Turned off, it leaves the red picture alone.
+        let clip = seq.tracks.iter_mut().flat_map(|t| &mut t.clips).next().unwrap();
+        clip.effects[0].off = true;
+        export(&p, &seq, &Settings::for_sequence(&seq, out.clone()), |_| true).unwrap();
+        let mut v = VideoDecoder::open(&out).unwrap();
+        let px = center(&v.frame_at(Rational::new(0, 25).unwrap(), 320, 240).unwrap());
+        assert!(px[0] > 200 && px[1] < 60, "off: {px:?}");
     }
 }
 

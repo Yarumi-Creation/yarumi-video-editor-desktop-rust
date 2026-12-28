@@ -201,10 +201,10 @@ impl Drop for AudioEngine {
     }
 }
 
-fn name(device: &cpal::Device) -> String {
+pub(crate) fn name(device: &cpal::Device) -> String {
     device
         .description()
-        .map_or_else(|_| "Unnamed output".into(), |d| d.name().to_string())
+        .map_or_else(|_| "Unnamed device".into(), |d| d.name().to_string())
 }
 
 /// Names of the devices sound can be played on.
