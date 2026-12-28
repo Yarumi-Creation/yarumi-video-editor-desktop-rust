@@ -28,6 +28,11 @@
   recordings are saved in Music/Yarumi.
 - Effects on a clip can be switched off, moved up and down and duplicated. The effect lists have a search.
 - Folders in the bin: select items, right-click, "New folder with the selected", or drag them onto a folder.
+- Export and File Converter offer every other encoder of the FFmpeg in use that opens and fits an MP4, MOV, MKV or WebM
+  file, among them CineForm, HAP, H.266, PNG, Vorbis and ALAC, and show which files each one fits. A combination that
+  cannot work is refused before the export starts.
+- Export: faster or slower encoding, distance of key frames, and the bitrate of the sound.
+- Converting several files now keeps the chosen loudness for each; it was ignored.
 - Nested sequences sound as they do on their own, with their tracks' EQ, compressors, buses and transitions.
 
 ## 0.6.0 — 2026-12-27

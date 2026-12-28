@@ -21,6 +21,9 @@ const BITRATES_MBPS: [usize; 5] = [4, 8, 16, 32, 64];
 /// Offered after the bitrates, in the order of `Settings::quality`.
 const QUALITIES: [&str; 3] = ["Best quality", "Good quality", "Small file"];
 
+/// Sound bitrates of the panel; its first choice is the usual one.
+const AUDIO_KBPS: [usize; 4] = [192, 256, 320, 128];
+
 const TRANSPARENT: &str = "Transparent: ProRes 4444 .mov";
 
 /// Export presets: (label, video encoder, audio encoder, container extension).
@@ -83,28 +86,49 @@ fn batch_output(
         .expect("an unused name exists")
 }
 
-/// Encoder and size choices of the converter, applied to each file of a batch.
+/// Choices of the converter, applied to each file of a batch.
 struct Choices {
-    video: String,
+    /// As made for the first file.
+    first: Settings,
     audio: Option<String>,
     half: bool,
-    bitrate: Option<usize>,
-    quality: Option<usize>,
+    auto_bitrate: bool,
+    keys: i32,
 }
 
 impl Choices {
     fn settings(&self, seq: &Sequence, path: PathBuf, has_audio: bool) -> Settings {
-        let mut s = Settings::for_sequence(seq, path);
-        s.video_encoder = self.video.clone();
-        s.audio_encoder = self.audio.clone().filter(|_| has_audio);
-        if self.half {
-            (s.width, s.height) = ((seq.width / 2) & !1, (seq.height / 2) & !1);
+        let own = Settings::for_sequence(seq, path);
+        let (width, height) = if self.half {
+            ((seq.width / 2) & !1, (seq.height / 2) & !1)
+        } else {
+            (own.width, own.height)
+        };
+        Settings {
+            path: own.path,
+            range: own.range,
+            width,
+            height,
+            video_bitrate: if self.auto_bitrate {
+                default_bitrate(width, height, seq.rate.to_f64())
+            } else {
+                self.first.video_bitrate
+            },
+            gop: gop(self.keys, seq.rate.to_f64()),
+            audio_encoder: self.audio.clone().filter(|_| has_audio),
+            ..self.first.clone()
         }
-        s.video_bitrate = self
-            .bitrate
-            .unwrap_or_else(|| default_bitrate(s.width, s.height, seq.rate.to_f64()));
-        s.quality = self.quality;
-        s
+    }
+}
+
+/// Frames between key frames for the choices of the panel: every two seconds (the default), every second,
+/// twice a second, every frame.
+fn gop(choice: i32, fps: f64) -> Option<u32> {
+    match choice {
+        1 => Some(fps.round().max(1.0) as u32),
+        2 => Some((fps / 2.0).round().max(1.0) as u32),
+        3 => Some(1),
+        _ => None,
     }
 }
 
@@ -129,9 +153,9 @@ pub(super) fn spawn_probe() {
 
 fn row(e: &EncoderInfo) -> OptionRow {
     OptionRow {
-        label: e.label.into(),
+        label: e.label.as_str().into(),
         detail: if e.usable {
-            e.name.to_string()
+            format!("{} · {}", e.name, yarumi_export::containers(e.name).join(" "))
         } else {
             format!("{} — {}", e.name, e.note)
         }
@@ -329,6 +353,20 @@ impl App {
         s.quality = (g.get_bitrate_index() as usize)
             .checked_sub(1 + BITRATES_MBPS.len())
             .filter(|_| yarumi_export::supports_quality(&s.video_encoder));
+        if yarumi_export::output_kind(&s.path) == yarumi_export::Output::Av {
+            let ext = s.path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+            for name in std::iter::once(&s.video_encoder).chain(&s.audio_encoder) {
+                if !yarumi_export::fits(name, &ext) {
+                    let others = yarumi_export::containers(name).join(", .");
+                    return Err(format!("A .{ext} file cannot hold {name}; it fits .{others}"));
+                }
+            }
+        }
+        s.gop = gop(g.get_keys_index(), seq.rate.to_f64());
+        s.effort = usize::try_from(g.get_effort_index() - 1)
+            .ok()
+            .filter(|_| yarumi_export::supports_effort(&s.video_encoder));
+        s.audio_bitrate = AUDIO_KBPS[(g.get_sound_index() as usize).min(AUDIO_KBPS.len() - 1)] * 1000;
         s.two_pass = s.quality.is_none()
             && !self.export.converter
             && g.get_two_pass()
@@ -428,6 +466,7 @@ impl App {
         let video = usize::try_from(g.get_video_index())
             .ok()
             .and_then(|i| self.export.video.get(i));
+        g.set_effort_ok(video.is_some_and(|v| yarumi_export::supports_effort(v.name)));
         g.set_two_pass_ok(video.is_some_and(|v| yarumi_export::supports_two_pass(v.name)));
         g.set_hdr_ok(video.is_some_and(|v| yarumi_export::supports_hdr(v.name)));
         g.set_alpha_ok(
@@ -838,7 +877,7 @@ impl App {
     fn start_batch(&mut self, g: &ExportUi, first: &Settings) {
         let Some(seq) = self.job_seq() else { return };
         let choices = Choices {
-            video: first.video_encoder.clone(),
+            first: first.clone(),
             audio: first.audio_encoder.clone().or_else(|| {
                 // The first file may simply have no audio; keep the chosen encoder for the others.
                 usize::try_from(g.get_audio_index() - 1)
@@ -848,8 +887,8 @@ impl App {
                     .map(|e| e.name.to_string())
             }),
             half: first.width < seq.width & !1,
-            bitrate: (g.get_bitrate_index() > 0 && first.quality.is_none()).then_some(first.video_bitrate),
-            quality: first.quality,
+            auto_bitrate: g.get_bitrate_index() == 0,
+            keys: g.get_keys_index(),
         };
         let dir = first.path.parent().map(PathBuf::from).unwrap_or_default();
         let ext = first
@@ -1252,6 +1291,28 @@ pub(super) fn wire(ui: &MainWindow, app: &std::rc::Rc<std::cell::RefCell<App>>) 
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn a_batch_keeps_every_choice_and_fits_each_file() {
+        let mut first = Settings::for_sequence(
+            &Sequence::new("a", yarumi_core::FrameRate::fps(25), 640, 360),
+            "a.mp4".into(),
+        );
+        (first.loudness, first.effort, first.audio_bitrate) = (Some(-14.0), Some(1), 320_000);
+        let choices = Choices {
+            first,
+            audio: Some("aac".into()),
+            half: true,
+            auto_bitrate: true,
+            keys: 1,
+        };
+        let seq = Sequence::new("b", yarumi_core::FrameRate::fps(50), 1920, 1080);
+        let s = choices.settings(&seq, "b.mp4".into(), false);
+        assert_eq!((s.loudness, s.effort, s.audio_bitrate), (Some(-14.0), Some(1), 320_000));
+        assert_eq!((s.width, s.height, s.gop), (960, 540, Some(50)));
+        assert_eq!((s.path, s.audio_encoder), ("b.mp4".into(), None));
+        assert_eq!(s.video_bitrate, default_bitrate(960, 540, 50.0));
+    }
 
     #[test]
     fn batch_outputs_never_overwrite() {

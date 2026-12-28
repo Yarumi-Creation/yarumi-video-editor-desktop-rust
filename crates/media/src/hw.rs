@@ -9,7 +9,8 @@
 
 use ffmpeg_next::ffi::{
     AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX, AVBufferRef, AVCodec, AVCodecContext, AVHWDeviceType, AVPixelFormat,
-    av_buffer_ref, av_hwdevice_ctx_create, avcodec_get_hw_config,
+    FF_COMPLIANCE_NORMAL, av_buffer_ref, av_codec_is_encoder, av_codec_iterate, av_guess_format,
+    av_hwdevice_ctx_create, avcodec_get_hw_config, avformat_query_codec,
 };
 use std::sync::{Mutex, OnceLock};
 
@@ -49,6 +50,31 @@ pub fn vaapi_libraries() -> bool {
 #[cfg(not(all(unix, not(target_os = "macos"))))]
 pub fn vaapi_libraries() -> bool {
     true
+}
+
+/// Names of all encoders in the linked FFmpeg.
+pub fn encoder_names() -> Vec<&'static str> {
+    let mut at = std::ptr::null_mut();
+    // SAFETY: `at` belongs to this walk alone; the codecs and their names live as long as the program.
+    std::iter::from_fn(|| unsafe { av_codec_iterate(&mut at).as_ref() })
+        .filter(|c| unsafe { av_codec_is_encoder(*c) } != 0)
+        .filter_map(|c| unsafe { std::ffi::CStr::from_ptr(c.name) }.to_str().ok())
+        .collect()
+}
+
+/// Whether a file with the extension `ext` can hold what `encoder` writes, as far as FFmpeg knows.
+pub fn fits(encoder: &str, ext: &str) -> bool {
+    let (Some(codec), Ok(name)) = (
+        ffmpeg_next::encoder::find_by_name(encoder),
+        std::ffi::CString::new(format!("a.{ext}")),
+    ) else {
+        return false;
+    };
+    // SAFETY: valid C strings, and a format that was found is static.
+    unsafe {
+        let format = av_guess_format(std::ptr::null(), name.as_ptr(), std::ptr::null());
+        !format.is_null() && avformat_query_codec(format, codec.id().into(), FF_COMPLIANCE_NORMAL) != 0
+    }
 }
 
 fn disabled() -> bool {

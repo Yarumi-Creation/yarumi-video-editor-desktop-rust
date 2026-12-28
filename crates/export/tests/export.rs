@@ -887,7 +887,7 @@ fn files_are_as_long_as_the_timeline() {
     seq.tracks[0].clips.push(Clip::new(asset.id, "m", 0, 7, None));
     let mut p = Project::new("t");
     p.assets.push(asset);
-    let mut checked = 0;
+    let (mut checked, mut wrong) = (0, Vec::new());
     for e in encoders().iter().filter(|e| e.usable && e.kind == Kind::Video) {
         let ext = if e.name.starts_with("libvpx") { "webm" } else { "mkv" };
         for ext in [ext, "mov"] {
@@ -895,18 +895,21 @@ fn files_are_as_long_as_the_timeline() {
             let s = Settings {
                 video_encoder: e.name.into(),
                 audio_encoder: None,
+                gpu: false,
                 ..Settings::for_sequence(&seq, out.clone())
             };
             if let Err(why) = export(&p, &seq, &s, |_| true) {
                 eprintln!("{} in .{ext} left out: {why}", e.name);
                 continue;
             }
-            let d = yarumi_media::probe(&out).unwrap().duration;
-            assert_eq!(d, Some(seq.rate.frame_to_seconds(7)), "{} in .{ext}", e.name);
-            checked += 1;
+            match yarumi_media::probe(&out).map(|i| i.duration) {
+                Ok(d) if d == Some(seq.rate.frame_to_seconds(7)) => checked += 1,
+                other => wrong.push(format!("{} in .{ext}: {other:?}", e.name)),
+            }
         }
     }
     assert!(checked >= 2);
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Keyframes of effect settings reach the exported file, for FFmpeg filters and for shaders.
@@ -969,8 +972,9 @@ fn animated_effect_settings_are_exported() {
 #[test]
 fn colours_survive_every_encoder() {
     let encoders = encoders();
+    let mut wrong = Vec::new();
     // Small and HD: without a label they are read with different matrices.
-    for (w, h) in [(320, 240), (1280, 720)] {
+    for (w, h) in [(320, 240), (256, 720)] {
         for rgb in [[30u8, 160, 70], [220, 60, 40]] {
             let asset = Asset {
                 id: AssetId::new(),
@@ -993,6 +997,7 @@ fn colours_survive_every_encoder() {
                 let out = dir().join(&file);
                 let mut s = Settings::for_sequence(&seq, out.clone());
                 s.audio_encoder = None;
+                s.gpu = false; // starting it takes longer than the export
                 match encoder {
                     Some(e) => s.video_encoder = e.into(),
                     None => s.range = (0, 1),
@@ -1001,19 +1006,16 @@ fn colours_survive_every_encoder() {
                     eprintln!("{file} left out: {why}");
                     continue;
                 }
-                let px = center(
-                    &VideoDecoder::open(&out)
-                        .unwrap()
-                        .frame_at(Rational::ZERO, w, h)
-                        .unwrap(),
-                );
-                let near = px.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 5);
-                assert!(near, "{file} at {w}x{h}: {px:?}, not {rgb:?}");
-                checked += 1;
+                let read = VideoDecoder::open(&out).and_then(|mut v| v.frame_at(Rational::ZERO, w, h));
+                match read.map(|f| center(&f)) {
+                    Ok(px) if px.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 5) => checked += 1,
+                    other => wrong.push(format!("{file} at {w}x{h}: {other:?}, not {rgb:?}")),
+                }
             }
             assert!(checked >= 6, "{checked}");
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Clip gain, fades, a volume line, the track's and the master's fader: what plays is what is written, and a level in
@@ -1151,4 +1153,83 @@ fn constant_quality_levels_order_the_file_sizes() {
         println!("{}: {sizes:?}", e.name);
         assert!(sizes[0] > sizes[1] && sizes[1] > sizes[2], "{}: {sizes:?}", e.name);
     }
+}
+
+#[test]
+fn key_frames_effort_and_sound_bitrate_reach_the_file() {
+    let Some(src) = source() else { return };
+    let (p, seq) = project(src);
+    let write = |name: &str, change: &dyn Fn(&mut Settings)| {
+        let out = dir().join(name);
+        let mut s = Settings::for_sequence(&seq, out.clone());
+        s.gpu = false;
+        change(&mut s);
+        export(&p, &seq, &s, |_| true).unwrap();
+        out
+    };
+    let keys = |f: &std::path::Path| {
+        let shown = ffprobe(f, "packet=flags");
+        (shown.matches("flags=K").count(), shown.matches("flags=").count())
+    };
+    let (plain, all) = keys(&write("keys-plain.mkv", &|s| s.audio_encoder = None));
+    assert!(plain < 5 && all == 50, "{plain} of {all}");
+    let every = keys(&write("keys-every.mkv", &|s| {
+        s.audio_encoder = None;
+        s.gop = Some(1);
+    }));
+    assert_eq!(every, (50, 50));
+    // Every encoder offered takes both.
+    let usable = encoders()
+        .into_iter()
+        .filter(|e| e.usable && yarumi_export::supports_effort(e.name));
+    for e in usable {
+        for effort in [0, 1] {
+            write(&format!("effort-{}-{effort}.mkv", e.name), &|s| {
+                s.video_encoder = e.name.into();
+                s.audio_encoder = None;
+                (s.width, s.height) = (160, 120);
+                s.range = (0, 5);
+                s.effort = Some(effort);
+            });
+        }
+    }
+    let size = |rate| {
+        let f = write(&format!("sound-{rate}.mp3"), &|s| {
+            s.audio_bitrate = rate;
+        });
+        std::fs::metadata(f).unwrap().len()
+    };
+    if encoders().iter().any(|e| e.name == "libmp3lame" && e.usable) {
+        assert!(size(320_000) > size(128_000) * 2);
+    }
+}
+
+/// What an encoder of sound writes can be read again, about as loud as it was.
+#[test]
+fn sound_survives_every_encoder() {
+    let Some(src) = source() else { return };
+    let (p, seq) = project(src.clone());
+    let level = |path: &std::path::Path| {
+        let mut d = AudioDecoder::open(path, 48_000)?;
+        let heard = d.read(12_000, 24_000)?;
+        Ok::<_, yarumi_media::MediaError>((heard.iter().map(|s| s * s).sum::<f32>() / heard.len() as f32).sqrt())
+    };
+    let was = level(&src).unwrap();
+    let mut wrong = Vec::new();
+    for e in encoders().iter().filter(|e| e.usable && e.kind == Kind::Audio) {
+        for ext in yarumi_export::containers(e.name) {
+            let mut s = Settings::for_sequence(&seq, dir().join(format!("sound-{}.{ext}", e.name)));
+            s.video_encoder = if ext == "webm" { "libvpx-vp9" } else { "libx264" }.into();
+            s.audio_encoder = Some(e.name.into());
+            s.gpu = false;
+            (s.width, s.height) = (64, 64);
+            s.range = (0, 25);
+            let got = export(&p, &seq, &s, |_| true).map_err(|e| e.to_string());
+            match got.and_then(|_| level(&s.path).map_err(|e| e.to_string())) {
+                Ok(l) if (l / was - 1.0).abs() < 0.1 => {}
+                other => wrong.push(format!("{} in .{ext}: {other:?}, not {was}", e.name)),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

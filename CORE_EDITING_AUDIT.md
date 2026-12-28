@@ -36,7 +36,7 @@ buses, sends, limiter), export, project files, autosave. Sources: `crates/timeli
 | P10 | A transition's length can only be typed | Look at a transition on the timeline | Its edge can be dragged | `params.rs` `dissolve_row` | done |
 | P11 | The bin is one list: no search, multiple selection, renaming, removing or sorting | Import ten files | Each works, removal asks when clips use the file | `bin.rs`, `BinPanel` | done, with folders one level deep; other views open |
 | P12 | Double-clicking media overwrites the timeline at the playhead | Double-click an item in the bin | It opens for viewing, the timeline is untouched | `main.slint` `BinPanel` | done |
-| P13 | Encoders come from a fixed list | Compare with `ffmpeg -encoders` | Found by asking FFmpeg | `registry.rs` | open: each listed one is still opened before it is offered; constant quality added for the CPU encoders |
+| P13 | Encoders come from a fixed list | Compare with `ffmpeg -encoders` | Found by asking FFmpeg | `registry.rs` | done: found by asking FFmpeg, opened before they are offered; those that write bad files are left out by name |
 
 ## Missing
 

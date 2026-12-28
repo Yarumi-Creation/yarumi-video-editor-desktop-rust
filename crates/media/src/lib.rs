@@ -17,7 +17,7 @@ pub use audio::AudioDecoder;
 pub use colour::{Yuv, set_yuv};
 pub use filter::{apply_chain, validate_chain};
 pub use hw::available as hardware_decoding;
-pub use hw::vaapi_libraries;
+pub use hw::{encoder_names, fits, vaapi_libraries};
 pub use loudness::{Loudness, LoudnessMeter};
 pub use numbered::{Numbered, present};
 pub use probe::{AudioInfo, MediaInfo, VideoInfo, probe};

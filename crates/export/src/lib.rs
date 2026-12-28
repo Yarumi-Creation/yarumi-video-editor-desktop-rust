@@ -10,7 +10,9 @@ mod subs;
 pub use alpha::supports as supports_alpha;
 pub use convert::{check as check_conversion, conversion_project};
 pub use hdr::{Hdr, format_for as hdr_format, supports as supports_hdr};
-pub use registry::{EncoderInfo, Kind, encoders, supports_quality, supports_two_pass};
+pub use registry::{
+    EncoderInfo, Kind, containers, encoders, fits, supports_effort, supports_quality, supports_two_pass,
+};
 pub use subs::codec_for as subtitle_codec;
 
 use ffmpeg_next::{Packet, encoder, format, frame, software::scaling};
@@ -36,6 +38,8 @@ pub struct Settings {
     pub video_bitrate: usize,
     /// Constant quality instead of the bitrate: 0 best, 1 good, 2 small (only where `supports_quality`).
     pub quality: Option<usize>,
+    /// 0 encodes faster, 1 slower for a smaller or better file (only where `supports_effort`).
+    pub effort: Option<usize>,
     /// Use the GPU compositor when available (otherwise the CPU reference renderer).
     pub gpu: bool,
     /// `None` exports video only.
@@ -127,6 +131,7 @@ impl Settings {
             height,
             video_bitrate: default_bitrate(width, height, seq.rate.to_f64()),
             quality: None,
+            effort: None,
             gpu: true,
             audio_encoder: Some("aac".into()),
             audio_bitrate: 192_000,
@@ -437,6 +442,7 @@ fn run(
             vtb,
             s.video_bitrate,
             s.quality,
+            s.effort,
             global,
             s.gop,
             pass,

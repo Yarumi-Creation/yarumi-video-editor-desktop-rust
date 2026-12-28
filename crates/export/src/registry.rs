@@ -12,7 +12,7 @@ pub enum Kind {
 #[derive(Debug, Clone)]
 pub struct EncoderInfo {
     pub name: &'static str,
-    pub label: &'static str,
+    pub label: String,
     pub kind: Kind,
     /// Uses a GPU/fixed-function backend (AMF, NVENC, Quick Sync, Media Foundation, VA-API, VideoToolbox).
     pub hardware: bool,
@@ -69,6 +69,12 @@ pub(crate) fn is_hardware(name: &str) -> bool {
 /// Probes every candidate encoder. Takes up to a few seconds (hardware sessions are opened), so call it
 /// off the UI thread.
 pub fn encoders() -> Vec<EncoderInfo> {
+    // Once: the answer stays the same, and some drivers do not like to be opened by several threads.
+    static FOUND: std::sync::OnceLock<Vec<EncoderInfo>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(probe_all).clone()
+}
+
+fn probe_all() -> Vec<EncoderInfo> {
     use ffmpeg_next::util::log;
     yarumi_media::init();
     // Failed opens are expected here and reported through `note`; keep libav from printing them.
@@ -77,16 +83,82 @@ pub fn encoders() -> Vec<EncoderInfo> {
         .iter()
         .map(|&(n, l)| probe(n, l, Kind::Video))
         .chain(AUDIO.iter().map(|&(n, l)| probe(n, l, Kind::Audio)))
+        .chain(others())
         .collect();
     log::set_level(log::Level::Error);
     list
 }
 
-fn probe(name: &'static str, label: &'static str, kind: Kind) -> EncoderInfo {
+/// Whether a file with the extension `ext` can hold what `encoder` writes.
+pub fn fits(encoder: &str, ext: &str) -> bool {
+    use codec::Id;
+    let refused: &[Id] = match ext {
+        // FFmpeg lists these as possible and then refuses to write them.
+        "mov" => &[Id::OPUS, Id::FLAC, Id::AV1, Id::VP9],
+        "mp4" => &[Id::VORBIS],
+        _ => &[],
+    };
+    encoder::find_by_name(encoder).is_some_and(|c| !refused.contains(&c.id())) && yarumi_media::fits(encoder, ext)
+}
+
+/// Extensions of the video files that can hold what `encoder` writes.
+pub fn containers(encoder: &str) -> Vec<&'static str> {
+    let all = ["mp4", "mov", "mkv", "webm"].into_iter();
+    all.filter(|ext| fits(encoder, ext)).collect()
+}
+
+/// Encoders whose files came out broken, in wrong colours or not at all in this crate's tests.
+const BROKEN: &[&str] = &[
+    "qtrle",
+    "vc2",
+    "libvpx",
+    "libtheora",
+    "rv10",
+    "rv20",
+    "libxavs2",
+    "rawvideo",
+    "libshine",
+];
+
+/// What else the linked FFmpeg can write and opens here, under FFmpeg's own names. Left out: what FFmpeg
+/// calls experimental, formats without full colour, such as palettes, and what no usual video file can hold.
+fn others() -> Vec<EncoderInfo> {
+    // Media Foundation's others double what is there, and its AV1 can lock up while it opens.
+    let known = |n: &str| n.ends_with("_mf") || BROKEN.contains(&n) || VIDEO.iter().chain(AUDIO).any(|(k, _)| *k == n);
+    let names = yarumi_media::encoder_names().into_iter().filter(|n| !known(n));
+    let found = names.filter_map(|name| {
+        let codec = encoder::find_by_name(name)?;
+        if codec.capabilities().contains(codec::Capabilities::EXPERIMENTAL) {
+            return None;
+        }
+        let kind = match codec.medium() {
+            ffmpeg_next::media::Type::Video => Kind::Video,
+            ffmpeg_next::media::Type::Audio => Kind::Audio,
+            _ => return None,
+        };
+        let colour = || {
+            let pix = pixel_format(codec).descriptor().map_or("", |d| d.name());
+            [
+                "yuv", "nv12", "gbr", "rgb24", "bgr24", "rgb48", "rgba", "bgra", "argb", "rgb0", "bgr0", "0rgb",
+                "x2rgb",
+            ]
+            .iter()
+            .any(|n| pix.starts_with(n))
+        };
+        if kind == Kind::Video && !colour() || containers(name).is_empty() {
+            return None;
+        }
+        let label = Some(codec.description()).filter(|d| !d.is_empty()).unwrap_or(name);
+        Some(probe(name, label, kind)).filter(|e| e.usable)
+    });
+    found.collect()
+}
+
+fn probe(name: &'static str, label: &str, kind: Kind) -> EncoderInfo {
     let hardware = is_hardware(name);
     let mut info = EncoderInfo {
         name,
-        label,
+        label: label.into(),
         kind,
         hardware,
         compiled: false,
@@ -103,7 +175,21 @@ fn probe(name: &'static str, label: &'static str, kind: Kind) -> EncoderInfo {
         return info;
     }
     let opened = match kind {
-        Kind::Video => open_video(codec, 256, 144, (1, 30), 1_000_000, None, false, None, None, None, None).map(|_| ()),
+        Kind::Video => open_video(
+            codec,
+            256,
+            144,
+            (1, 30),
+            1_000_000,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map(|_| ()),
         Kind::Audio => open_audio(codec, 48_000, 128_000, false).map(|_| ()),
     };
     match opened {
@@ -192,6 +278,24 @@ pub fn supports_quality(encoder: &str) -> bool {
     quality(encoder, 0).is_some()
 }
 
+/// Options that make `encoder` faster (0) or more thorough, for a smaller file (1).
+// shortcut: no hardware encoders, as for `quality`.
+pub(crate) fn effort(encoder: &str, level: usize) -> Option<(&'static str, &'static str)> {
+    let (key, values) = match encoder {
+        "libx264" | "libx265" => ("preset", ["veryfast", "slow"]),
+        "libsvtav1" => ("preset", ["12", "5"]),
+        "libvpx-vp9" => ("cpu-used", ["5", "0"]),
+        // Already as thorough as is bearable without it.
+        "libaom-av1" => ("cpu-used", ["8", "1"]),
+        _ => return None,
+    };
+    values.get(level).map(|v| (key, *v))
+}
+
+pub fn supports_effort(encoder: &str) -> bool {
+    effort(encoder, 0).is_some()
+}
+
 #[allow(clippy::too_many_arguments)] // plain encoder parameters, one call site each
 pub(crate) fn open_video(
     codec: ffmpeg_next::Codec,
@@ -200,6 +304,7 @@ pub(crate) fn open_video(
     time_base: (i32, i32),
     bit_rate: usize,
     level: Option<usize>,
+    effort: Option<usize>,
     global_header: bool,
     gop: Option<u32>,
     pass: Option<(u8, &std::path::Path)>,
@@ -261,6 +366,9 @@ pub(crate) fn open_video(
     enc.set_flags(flags);
     if let Some(crf) = quality {
         opts.set("crf", &crf.to_string());
+    }
+    if let Some((key, value)) = effort.and_then(|l| self::effort(codec.name(), l)) {
+        opts.set(key, value);
     }
     if codec.name() == "dnxhd" {
         opts.set("profile", "dnxhr_hq");

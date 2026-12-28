@@ -47,6 +47,13 @@ export global ExportUi {
     // HDR output: 0 off, 1 PQ (HDR10), 2 HLG; offered only for encoders with 10-bit input.
     in-out property <int> hdr-index;
     in property <bool> hdr-ok;
+    // 0 normal, 1 faster, 2 slower.
+    in-out property <int> effort-index;
+    in property <bool> effort-ok;
+    // Key frames: 0 every 2 s, 1 every second, 2 twice a second, 3 every frame.
+    in-out property <int> keys-index;
+    // 192, 256, 320, 128 kb/s
+    in-out property <int> sound-index;
     in-out property <bool> alpha;
     // The encoder and file type can keep transparency.
     in property <bool> alpha-ok;
@@ -247,6 +254,30 @@ export component ExportWorkspace inherits HorizontalLayout {
                 Segmented { items: ExportUi.sizes; index <=> ExportUi.size-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
                 Label { text: "VIDEO BITRATE OR QUALITY"; }
                 Segmented { items: ExportUi.bitrates; index <=> ExportUi.bitrate-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                HorizontalLayout {
+                    alignment: start;
+                    TextButton {
+                        text: !ExportUi.effort-ok || ExportUi.effort-index == 0 ? "Encoding: normal" : ExportUi.effort-index == 1 ? "Encoding: faster" : "Encoding: slower";
+                        primary: ExportUi.effort-ok && ExportUi.effort-index != 0;
+                        enabled: ExportUi.effort-ok && !ExportUi.running;
+                        tip: ExportUi.effort-ok ? "Faster: less waiting, but a larger file or a slightly worse picture. Slower: the other way round" : "Only for x264, x265, SVT-AV1, libaom and VP9";
+                        clicked => { ExportUi.effort-index = Math.mod(ExportUi.effort-index + 1, 3); ExportUi.changed(); }
+                    }
+                    TextButton {
+                        text: "Key frames: " + (ExportUi.keys-index == 0 ? "every 2 s" : ExportUi.keys-index == 1 ? "every second" : ExportUi.keys-index == 2 ? "twice a second" : "every frame");
+                        primary: ExportUi.keys-index != 0;
+                        enabled: !ExportUi.running;
+                        tip: "More key frames make jumping and later editing easier, and the file larger";
+                        clicked => { ExportUi.keys-index = Math.mod(ExportUi.keys-index + 1, 4); ExportUi.changed(); }
+                    }
+                    if ExportUi.audio-index != 0: TextButton {
+                        text: "Sound: " + (ExportUi.sound-index == 0 ? "192" : ExportUi.sound-index == 1 ? "256" : ExportUi.sound-index == 2 ? "320" : "128") + " kb/s";
+                        primary: ExportUi.sound-index != 0;
+                        enabled: !ExportUi.running;
+                        tip: "Bitrate of AAC, Opus, MP3 and the like; PCM and FLAC ignore it";
+                        clicked => { ExportUi.sound-index = Math.mod(ExportUi.sound-index + 1, 4); ExportUi.changed(); }
+                    }
+                }
                 if !root.converter: HorizontalLayout {
                     alignment: start;
                     TextButton {
