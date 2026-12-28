@@ -41,7 +41,7 @@ impl Piece {
 /// What a drag carries. It never leaves this process, so other applications cannot send one.
 #[derive(Clone)]
 enum Dragged {
-    /// One of the bin's, by id: rows can change while it is dragged. With what the source monitor marked, or not.
+    /// By id: rows can change while it is dragged. From the bin (with all selected there), or from the source monitor.
     Asset(yarumi_core::AssetId, Streams, bool),
     /// Row in the effects list: a transition, or the row that removes it.
     Transition(i32),
@@ -216,22 +216,30 @@ impl App {
         self.end_shown();
     }
 
-    fn piece(&self, id: yarumi_core::AssetId, streams: Streams, marked: bool) -> Option<Piece> {
-        Some(Piece {
-            asset: self.project.asset(id)?.clone(),
+    /// The item, with all that are selected with it when it comes from the bin.
+    fn pieces(&self, id: yarumi_core::AssetId, streams: Streams, from_bin: bool) -> Vec<Piece> {
+        let assets = if from_bin {
+            self.picked_with(id)
+        } else {
+            self.project.asset(id).cloned().into_iter().collect()
+        };
+        let piece = |asset: Asset| Piece {
             streams,
-            range: if marked { self.marked_range(id) } else { None },
-        })
+            range: self.marked_range(asset.id),
+            asset,
+        };
+        assets.into_iter().map(piece).collect()
     }
 
     fn can_drop(&mut self, d: Dragged, x: f64, y: f64, insert: bool) -> bool {
         match d {
-            Dragged::Asset(id, streams, marked) => {
-                let Some(p) = self.piece(id, streams, marked) else {
+            Dragged::Asset(id, streams, from_bin) => {
+                let pieces = self.pieces(id, streams, from_bin);
+                if pieces.is_empty() {
                     return false;
-                };
+                }
                 self.hover(Hover {
-                    pieces: vec![p],
+                    pieces,
                     at: (x, y),
                     insert,
                 })
@@ -244,15 +252,13 @@ impl App {
     }
 
     fn drop_at(&mut self, d: Dragged, x: f64, y: f64, insert: bool) {
-        if let Dragged::Asset(id, streams, marked) = d {
-            if let Some(p) = self.piece(id, streams, marked) {
-                self.drop_pieces(Hover {
-                    pieces: vec![p],
-                    at: (x, y),
-                    insert,
-                });
-            }
-            return;
+        if let Dragged::Asset(id, streams, from_bin) = d {
+            let pieces = self.pieces(id, streams, from_bin);
+            return self.drop_pieces(Hover {
+                pieces,
+                at: (x, y),
+                insert,
+            });
         }
         if !self.can_drop(d.clone(), x, y, insert) {
             return;
@@ -305,9 +311,9 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         let what = match kind.as_str() {
             "transition" => Some(Dragged::Transition(i)),
             "plugin" => Some(Dragged::Plugin(i)),
-            "source" => a.source.asset.map(|id| Dragged::Asset(id, Streams::Both, true)),
-            "source-video" => a.source.asset.map(|id| Dragged::Asset(id, Streams::Video, true)),
-            "source-audio" => a.source.asset.map(|id| Dragged::Asset(id, Streams::Audio, true)),
+            "source" => a.source.asset.map(|id| Dragged::Asset(id, Streams::Both, false)),
+            "source-video" => a.source.asset.map(|id| Dragged::Asset(id, Streams::Video, false)),
+            "source-audio" => a.source.asset.map(|id| Dragged::Asset(id, Streams::Audio, false)),
             _ => of_row().map(|id| Dragged::Asset(id, Streams::Both, true)),
         };
         if let Some(what) = what {

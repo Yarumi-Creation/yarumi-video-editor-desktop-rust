@@ -15,6 +15,7 @@ use yarumi_project::{Asset, AssetSource, EXTENSION, Project};
 use yarumi_timeline::{Clip, EditCommand, EditError, Editor, PlaceMode, Sequence, TrackKind, snap};
 use yarumi_ui::{AssetRow, Choice, ClipView, ColorUi, InfoRow, KeyMark, MainWindow, Tick, TrackRow};
 
+mod bin;
 mod clipboard;
 mod clips;
 mod color;
@@ -50,6 +51,7 @@ mod subtitles;
 mod template;
 mod time_fx;
 mod track;
+mod transform;
 mod update;
 mod vfx;
 mod web;
@@ -223,6 +225,9 @@ pub struct App {
     /// The user's own templates: name and project file.
     templates: Vec<(String, PathBuf)>,
     drag: Option<pointer::Drag>,
+    /// A drag of the picture on the program monitor.
+    transforming: Option<transform::Drag>,
+    bin: bin::State,
     /// The sequence as a drag or a moved control would leave it; the timeline, picture and sound follow it.
     shown: Option<Sequence>,
     /// Things from the bin or the system held over the lanes.
@@ -473,6 +478,8 @@ impl App {
             scene: scene::State::default(),
             templates: template::load(),
             drag: None,
+            transforming: None,
+            bin: bin::State::default(),
             shown: None,
             hovering: None,
             ghosts: HashSet::new(),
@@ -806,97 +813,99 @@ impl App {
     /// Everything of the window but the timeline.
     fn refresh_rest(&mut self, ui: &MainWindow) {
         let seq = self.editor.sequence();
-        sync(
-            &self.m.assets,
-            self.project
-                .assets
-                .iter()
-                .map(|a| {
-                    let thumb = self.thumbs.get(&a.id).cloned();
-                    let (swatch, info, offline) = match &a.source {
-                        AssetSource::ColorMatte { rgba } => (
-                            slint::Color::from_rgb_u8(rgba[0], rgba[1], rgba[2]),
-                            format!("Colour matte · #{:02X}{:02X}{:02X}", rgba[0], rgba[1], rgba[2]),
-                            false,
-                        ),
-                        AssetSource::Media { path, info } => {
-                            let offline = self.offline.contains(&a.id);
-                            let text = if offline {
-                                format!("Offline: {}", path.display())
-                            } else {
-                                info.summary()
-                            };
-                            (slint::Color::from_rgb_u8(20, 20, 26), text, offline)
-                        }
-                        AssetSource::Title {} => (
-                            slint::Color::from_rgb_u8(235, 235, 235),
-                            "Title · text is edited per clip in the Inspector".into(),
-                            false,
-                        ),
-                        AssetSource::Adjustment {} => (
-                            slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
-                            "Adjustment layer · changes the tracks below it".into(),
-                            false,
-                        ),
-                        AssetSource::Particles {} => (
-                            slint::Color::from_rgb_u8(255, 160, 60),
-                            "Particles · their look is edited per clip in the Inspector".into(),
-                            false,
-                        ),
-                        AssetSource::Pattern {} => (
-                            slint::Color::from_rgb_u8(0x8B, 0x5C, 0xF6),
-                            "Pattern · its look is edited per clip in the Inspector".into(),
-                            false,
-                        ),
-                        AssetSource::Camera {} => (
-                            slint::Color::from_rgb_u8(60, 60, 70),
-                            "Camera · 3D layers are seen through it".into(),
-                            false,
-                        ),
-                        AssetSource::Light {} => (
-                            slint::Color::from_rgb_u8(60, 60, 70),
-                            "Light · lights the 3D layers".into(),
-                            false,
-                        ),
-                        AssetSource::Null {} => (
-                            slint::Color::from_rgb_u8(60, 60, 70),
-                            "Null object · an invisible layer for others to follow".into(),
-                            false,
-                        ),
-                        AssetSource::Sequence { id } => match self.sequence_by_id(*id) {
-                            Some(s) => (
-                                slint::Color::from_rgb_u8(0x5B, 0x3D, 0xB8),
-                                format!(
-                                    "{} · {}×{} · {}",
-                                    if s.comp.is_some() {
-                                        "Composition"
-                                    } else {
-                                        "Nested sequence"
-                                    },
-                                    s.width,
-                                    s.height,
-                                    yarumi_core::format_timecode(s.duration(), s.rate)
-                                ),
-                                false,
-                            ),
-                            None => (
-                                slint::Color::from_rgb_u8(20, 20, 26),
-                                "Sequence no longer exists".into(),
-                                true,
-                            ),
-                        },
-                    };
-                    AssetRow {
-                        name: a.name.as_str().into(),
-                        swatch,
-                        has_thumb: thumb.is_some(),
-                        thumb: thumb.unwrap_or_default(),
-                        info: info.into(),
-                        offline,
+        let rows = self
+            .project
+            .assets
+            .iter()
+            .enumerate()
+            .map(|(index, a)| {
+                let thumb = self.thumbs.get(&a.id).cloned();
+                let (swatch, info, offline) = match &a.source {
+                    AssetSource::ColorMatte { rgba } => (
+                        slint::Color::from_rgb_u8(rgba[0], rgba[1], rgba[2]),
+                        format!("Colour matte · #{:02X}{:02X}{:02X}", rgba[0], rgba[1], rgba[2]),
+                        false,
+                    ),
+                    AssetSource::Media { path, info } => {
+                        let offline = self.offline.contains(&a.id);
+                        let text = if offline {
+                            format!("Offline: {}", path.display())
+                        } else {
+                            info.summary()
+                        };
+                        (slint::Color::from_rgb_u8(20, 20, 26), text, offline)
                     }
-                })
-                .collect(),
-        );
+                    AssetSource::Title {} => (
+                        slint::Color::from_rgb_u8(235, 235, 235),
+                        "Title · text is edited per clip in the Inspector".into(),
+                        false,
+                    ),
+                    AssetSource::Adjustment {} => (
+                        slint::Color::from_rgb_u8(0x3A, 0x5A, 0x8C),
+                        "Adjustment layer · changes the tracks below it".into(),
+                        false,
+                    ),
+                    AssetSource::Particles {} => (
+                        slint::Color::from_rgb_u8(255, 160, 60),
+                        "Particles · their look is edited per clip in the Inspector".into(),
+                        false,
+                    ),
+                    AssetSource::Pattern {} => (
+                        slint::Color::from_rgb_u8(0x8B, 0x5C, 0xF6),
+                        "Pattern · its look is edited per clip in the Inspector".into(),
+                        false,
+                    ),
+                    AssetSource::Camera {} => (
+                        slint::Color::from_rgb_u8(60, 60, 70),
+                        "Camera · 3D layers are seen through it".into(),
+                        false,
+                    ),
+                    AssetSource::Light {} => (
+                        slint::Color::from_rgb_u8(60, 60, 70),
+                        "Light · lights the 3D layers".into(),
+                        false,
+                    ),
+                    AssetSource::Null {} => (
+                        slint::Color::from_rgb_u8(60, 60, 70),
+                        "Null object · an invisible layer for others to follow".into(),
+                        false,
+                    ),
+                    AssetSource::Sequence { id } => match self.sequence_by_id(*id) {
+                        Some(s) => (
+                            slint::Color::from_rgb_u8(0x5B, 0x3D, 0xB8),
+                            format!(
+                                "{} · {}×{} · {}",
+                                if s.comp.is_some() {
+                                    "Composition"
+                                } else {
+                                    "Nested sequence"
+                                },
+                                s.width,
+                                s.height,
+                                yarumi_core::format_timecode(s.duration(), s.rate)
+                            ),
+                            false,
+                        ),
+                        None => (
+                            slint::Color::from_rgb_u8(20, 20, 26),
+                            "Sequence no longer exists".into(),
+                            true,
+                        ),
+                    },
+                };
+                AssetRow {
+                    name: a.name.as_str().into(),
+                    swatch,
+                    has_thumb: thumb.is_some(),
+                    thumb: thumb.unwrap_or_default(),
+                    info: info.into(),
+                    offline,
+                    index: index as i32,
+                    selected: self.bin.selected.contains(&a.id),
+                }
+            })
+            .collect();
+        sync(&self.m.assets, self.bin_rows(rows));
 
         ui.set_snapping(self.snapping);
         ui.set_sequence_name(seq.name.as_str().into());
@@ -927,6 +936,7 @@ impl App {
         self.refresh_applied(ui);
         self.refresh_mask_values(ui);
         self.refresh_mask_overlay(ui);
+        self.refresh_transform(ui);
         self.refresh_track(ui);
         self.refresh_puppet(ui);
         self.refresh_vfx_playhead(ui);
@@ -2344,6 +2354,8 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     drag::wire(ui, app);
     pointer::wire(ui, app);
     clips::wire(ui, app);
+    bin::wire(ui, app);
+    transform::wire(ui, app);
     source::wire(ui, app);
     os_drop::wire(ui, app);
     effects::wire(ui, app);

@@ -29,6 +29,7 @@ export global MediaUi {
     callback relink(int);
     callback edit-manim(int);
     callback rescan();
+    callback relink-folder();
     // Copy the project with all its media and LUTs into a folder (the originals are only read).
     callback collect();
     // Percent done while collecting (the button then cancels); "" = idle.
@@ -56,6 +57,7 @@ export component MediaWorkspace inherits VerticalLayout {
                 TextButton { text: "Image sequence…"; tip: "Import numbered pictures (shot_0001.exr, shot_0002.exr, …) as one video at the sequence's frame rate: choose any of them"; clicked => { MediaUi.import-sequence(); } }
                 Chip { text: "From the web…"; on: WebUi.open; clicked => { WebUi.open = !WebUi.open; } }
                 TextButton { text: "Check files"; tip: "Look for moved or deleted media files again"; clicked => { MediaUi.rescan(); } }
+                TextButton { text: "Find missing…"; tip: "Choose a folder; every missing file is looked for in it by name"; clicked => { MediaUi.relink-folder(); } }
                 TextButton { text: MediaUi.collecting == "" ? "Collect files…" : "Cancel collecting · " + MediaUi.collecting; tip: MediaUi.collecting != "" ? "Stop and remove the copies made so far" : "Copy the project, every media file and LUT it uses into one folder that can be moved or handed on; the originals are only read"; clicked => { MediaUi.collect(); } }
                 Chip {
                     text: "Use proxies in preview";

@@ -17,7 +17,7 @@ import { ShaderUi } from "shader.slint";
 import { TemplateUi, ControlRow, SettingRow } from "template.slint";
 import { ManimWorkspace, ManimUi, SceneSetting, ClipScene } from "manim.slint";
 import { TitleStylePanel, MotionUi } from "motion.slint";
-import { Field } from "widgets.slint";
+import { Field, MenuItem } from "widgets.slint";
 import { CompositionPanel, LayersPanel, VfxUi, SequenceRow, LayerRow, LayerKey, TimeTick } from "vfx.slint";
 import { NodesUi, NodeRow, WireRow } from "nodes.slint";
 import { TrackUi, TrackBar, TrackOverlay } from "track.slint";
@@ -466,6 +466,9 @@ component Scope inherits Panel {
 }
 
 export struct AssetRow {
+    // Place among the project's assets, whatever the order shown.
+    index: int,
+    selected: bool,
     name: string,
     swatch: color,
     thumb: image,
@@ -544,6 +547,39 @@ component BinPanel inherits Panel {
     callback insert(int);
     callback overwrite(int);
     callback open(int);
+    callback pick(int, bool);
+    callback find(string);
+    in property <string> sort;
+    callback next-sort();
+    callback rename(int, string);
+    callback remove(int);
+    callback reveal(int);
+    callback done();
+    // Item whose name is being typed, and the one its menu is for.
+    property <int> renaming: -1;
+    property <int> menu-for: -1;
+    property <length> menu-x;
+    property <length> menu-y;
+    menu := PopupWindow {
+        x: min(root.menu-x, root.width - self.width);
+        y: min(root.menu-y, root.height - self.height);
+        width: 190px;
+        height: 134px;
+        Rectangle {
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.accent;
+            VerticalLayout {
+                padding: 1px;
+                MenuItem { text: "Open in the source monitor"; clicked => { root.open(root.menu-for); menu.close(); } }
+                MenuItem { text: "Insert at the playhead"; key: ","; clicked => { root.insert(root.menu-for); menu.close(); } }
+                MenuItem { text: "Overwrite at the playhead"; key: "."; clicked => { root.overwrite(root.menu-for); menu.close(); } }
+                MenuItem { text: "Rename"; clicked => { root.renaming = root.menu-for; menu.close(); } }
+                MenuItem { text: "Show the file's folder"; clicked => { root.reveal(root.menu-for); menu.close(); } }
+                MenuItem { text: "Remove from the project"; clicked => { root.remove(root.menu-for); menu.close(); } }
+            }
+        }
+    }
     VerticalLayout {
         PanelHeader { title: "PROJECT"; }
         HorizontalLayout {
@@ -586,6 +622,38 @@ component BinPanel inherits Panel {
             TextButton { text: "Title"; tip: "Create a title generator; edit the text of a placed title in the Inspector"; clicked => { root.new-title(); } }
             TextButton { text: "Adjustment"; tip: "Create an adjustment layer: its colour, blur and sharpen settings change every track below it"; clicked => { root.new-adjustment(); } }
         }
+        if root.tab == 0: HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            padding-bottom: 4px;
+            spacing: 4px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 22px;
+                border-radius: 2px;
+                border-width: 1px;
+                border-color: search.has-focus ? Theme.accent : Theme.border;
+                background: Theme.panel-alt;
+                clip: true;
+                if search.text == "": Text { x: 5px; text: "Find"; color: Theme.text-faint; font-size: Theme.fs-small; }
+                search := TextInput {
+                    x: 5px;
+                    width: parent.width - 10px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    color: Theme.text;
+                    font-size: Theme.fs-small;
+                    accessible-label: "Find in the project";
+                    edited => { root.find(self.text); }
+                    accepted => { root.done(); }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape { self.text = ""; root.find(""); root.done(); return accept; }
+                        reject
+                    }
+                }
+            }
+            Chip { height: 22px; text: "Sort: " + root.sort; clicked => { root.next-sort(); } }
+        }
         if root.tab == 0: Flickable {
             // Wheel scrolling only: dragging an item takes it to the timeline.
             interactive: false;
@@ -593,7 +661,7 @@ component BinPanel inherits Panel {
                 alignment: start;
                 for a[i] in root.assets: Rectangle {
                     height: 40px;
-                    background: root.selected == i ? Theme.accent-dim : (ta.has-hover ? Theme.panel-alt : transparent);
+                    background: a.selected || root.selected == a.index ? Theme.accent-dim : (ta.has-hover ? Theme.panel-alt : transparent);
                     HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 8px;
@@ -612,21 +680,55 @@ component BinPanel inherits Panel {
                         VerticalLayout {
                             alignment: center;
                             Text { text: a.name; color: a.offline ? Theme.danger : Theme.text; font-size: Theme.fs; overflow: elide; }
-                            Text { text: a.info; color: root.selected == i ? Theme.text-dim : Theme.text-faint; font-size: 10px; overflow: elide; }
+                            Text { text: a.info; color: root.selected == a.index ? Theme.text-dim : Theme.text-faint; font-size: 10px; overflow: elide; }
                         }
                     }
                     DragArea {
                         allow-copy: true;
                         allow-move: true;
-                        data: root.drag-data("asset", i);
+                        data: root.drag-data("asset", a.index);
                         ta := TouchArea {
                             // The drag area holds presses back, so two of them never count as a double click by themselves.
                             property <duration> last: -1s;
                             clicked => {
                                 let now = animation-tick();
-                                if root.selected == i && now - self.last < 500ms { root.open(i); }
+                                if root.selected == a.index && now - self.last < 500ms { root.open(a.index); }
                                 self.last = now;
-                                root.selected = i;
+                                root.pick(a.index, self.add);
+                            }
+                            property <bool> add;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down { self.add = e.modifiers.control || e.modifiers.meta; }
+                                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                                    if !a.selected { root.pick(a.index, false); }
+                                    root.menu-for = a.index;
+                                    root.menu-x = self.absolute-position.x - root.absolute-position.x + self.mouse-x;
+                                    root.menu-y = self.absolute-position.y - root.absolute-position.y + self.mouse-y;
+                                    menu.show();
+                                }
+                            }
+                        }
+                    }
+                    if root.renaming == a.index: Rectangle {
+                        x: 68px;
+                        width: parent.width - 74px;
+                        height: 24px;
+                        background: Theme.raised;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        TextInput {
+                            x: 5px;
+                            width: parent.width - 10px;
+                            vertical-alignment: center;
+                            single-line: true;
+                            color: Theme.text;
+                            font-size: Theme.fs;
+                            accessible-label: "Name of the item";
+                            init => { self.text = a.name; self.focus(); self.select-all(); }
+                            accepted => { root.renaming = -1; root.rename(a.index, self.text); }
+                            key-pressed(e) => {
+                                if e.text == Key.Escape { root.renaming = -1; root.done(); return accept; }
+                                reject
                             }
                         }
                     }
@@ -723,6 +825,20 @@ export global MaskOverlay {
     callback released();
 }
 
+// Handles of the selected clip on the program monitor (crates/app/src/app/transform.rs).
+export global TransformOverlay {
+    in property <bool> active;
+    // As in MaskOverlay.
+    in property <string> path;
+    // Corners from the top left clockwise, then the turning handle, as x, y fractions of the frame.
+    in property <[float]> points;
+    callback pressed(float, float);
+    // The last argument: Shift.
+    callback moved(float, float, bool);
+    callback released();
+    in-out property <bool> safe-areas;
+}
+
 // Resolution of the program monitor; driven from Rust (crates/app/src/app/quality.rs).
 export global PreviewUi {
     in property <string> quality;
@@ -752,6 +868,16 @@ component Monitor inherits Panel {
                 on: MulticamUi.show;
                 clicked => { MulticamUi.toggle(); }
             }
+            Chip {
+                x: quality.x - self.width - (MulticamUi.available ? 68px : 6px);
+                y: (parent.height - self.height) / 2;
+                height: 18px;
+                width: 44px;
+                text: "Safe";
+                accessible-label: "Show the safe areas: 93 % for action, 90 % for titles";
+                on: TransformOverlay.safe-areas;
+                clicked => { TransformOverlay.safe-areas = !TransformOverlay.safe-areas; }
+            }
             quality := Chip {
                 x: parent.width - self.width - note.width - 16px;
                 y: (parent.height - self.height) / 2;
@@ -772,6 +898,7 @@ component Monitor inherits Panel {
         }
         Rectangle {
             background: #000;
+            clip: true;
             property <length> fit-w: min(self.width - 16px, (self.height - 16px) * root.aspect);
             Rectangle {
                 width: parent.fit-w;
@@ -843,6 +970,49 @@ component Monitor inherits Panel {
                 if root.tracking && SpaceUi.open && VfxUi.is-comp: SpaceOverlay {
                     width: parent.width - 2px;
                     height: parent.height - 2px;
+                }
+                if TransformOverlay.safe-areas: Rectangle { width: parent.width * 0.93; height: parent.height * 0.93; border-width: 1px; border-color: #ffffff80; }
+                if TransformOverlay.safe-areas: Rectangle { width: parent.width * 0.9; height: parent.height * 0.9; border-width: 1px; border-color: #ffffff50; }
+                if TransformOverlay.active && !(MulticamUi.available && MulticamUi.show): Rectangle {
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    if TransformOverlay.path != "": Path {
+                        width: parent.width;
+                        height: parent.height;
+                        viewbox-width: 1000 * root.aspect;
+                        viewbox-height: 1000;
+                        commands: TransformOverlay.path;
+                        stroke: Theme.accent;
+                        stroke-width: 1.5px;
+                    }
+                    for n in floor(TransformOverlay.points.length / 2): Rectangle {
+                        x: TransformOverlay.points[n * 2] * parent.width - 4px;
+                        y: TransformOverlay.points[n * 2 + 1] * parent.height - 4px;
+                        width: 8px;
+                        height: 8px;
+                        // The round one turns.
+                        border-radius: n == 4 ? 4px : 0px;
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+                        background: Theme.text;
+                    }
+                    // Reaches past the frame: a clip that fills it has its handles on the edge.
+                    TouchArea {
+                        x: -40px;
+                        y: -40px;
+                        width: parent.width + 80px;
+                        height: parent.height + 80px;
+                        property <bool> steady;
+                        pointer-event(e) => {
+                            self.steady = e.modifiers.shift;
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                TransformOverlay.pressed((self.mouse-x - 40px) / parent.width, (self.mouse-y - 40px) / parent.height);
+                            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                TransformOverlay.released();
+                            }
+                        }
+                        moved => { if self.pressed { TransformOverlay.moved((self.mouse-x - 40px) / parent.width, (self.mouse-y - 40px) / parent.height, self.steady); } }
+                    }
                 }
                 if MaskOverlay.active: Rectangle {
                     width: parent.width - 2px;
@@ -1270,6 +1440,14 @@ export component MainWindow inherits Window {
     // Project bin
     in property <[AssetRow]> assets;
     in-out property <int> selected-asset: -1;
+    // Selects one item, or adds it to those selected.
+    callback pick-asset(int, bool);
+    callback find-asset(string);
+    in property <string> bin-sort;
+    callback next-bin-sort();
+    callback rename-asset(int, string);
+    callback remove-asset(int);
+    callback reveal-asset(int);
     in property <bool> media-import-available;
     in property <string> media-import-reason;
 
@@ -1451,6 +1629,14 @@ export component MainWindow inherits Window {
                             insert(i) => { root.insert-asset(i); keys.focus(); }
                             overwrite(i) => { root.overwrite-asset(i); keys.focus(); }
                             open(i) => { root.open-asset(i); keys.focus(); }
+                            pick(i, add) => { root.pick-asset(i, add); }
+                            find(t) => { root.find-asset(t); }
+                            sort: root.bin-sort;
+                            next-sort => { root.next-bin-sort(); keys.focus(); }
+                            rename(i, n) => { root.rename-asset(i, n); keys.focus(); }
+                            remove(i) => { root.remove-asset(i); keys.focus(); }
+                            reveal(i) => { root.reveal-asset(i); keys.focus(); }
+                            done => { keys.focus(); }
                         }
                         Splitter {
                             width: 5px;

@@ -381,6 +381,66 @@ impl App {
         });
     }
 
+    /// Looks for all missing files, by name, in one folder and the folders in it.
+    fn relink_folder(&mut self) {
+        self.scan_media();
+        let missing = |a: &&yarumi_project::Asset| self.offline.contains(&a.id);
+        let lost: Vec<_> = self.project.assets.iter().filter(missing).cloned().collect();
+        if lost.is_empty() {
+            return self.status("No media file is missing", false);
+        }
+        let Some(folder) = rfd::FileDialog::new()
+            .set_title(format!("Folder to look in for {} missing file(s)", lost.len()))
+            .pick_folder()
+        else {
+            return;
+        };
+        self.status(format!("Looking in {}…", folder.display()), false);
+        std::thread::spawn(move || {
+            let files = files_in(&folder);
+            let mut found = Vec::new();
+            let mut not = Vec::new();
+            for a in lost {
+                let AssetSource::Media { path, .. } = &a.source else {
+                    continue;
+                };
+                match best_match(path, &files) {
+                    Some(new) => found.push((
+                        a.id,
+                        a.name,
+                        new.clone(),
+                        yarumi_media::probe(new).map_err(|e| e.to_string()),
+                    )),
+                    None => not.push(a.name),
+                }
+            }
+            super::post(move |app| {
+                let mut linked = 0;
+                for (id, name, path, info) in found {
+                    match info.and_then(|info| app.project.relink(id, path, info)) {
+                        Ok(()) => {
+                            app.thumbs.remove(&id);
+                            linked += 1;
+                        }
+                        Err(e) => not.push(format!("{name} ({e})")),
+                    }
+                }
+                if linked > 0 {
+                    app.assets_dirty = true;
+                    app.scan_media();
+                    app.sync_audio();
+                }
+                let rest = if not.is_empty() {
+                    String::new()
+                } else {
+                    format!("; still missing: {}", not.join(", "))
+                };
+                app.status(format!("Relinked {linked} file(s){rest}"), !not.is_empty());
+                app.refresh();
+            });
+        });
+    }
+
     /// The asset is found by its id, so a project opened meanwhile is left alone.
     fn on_relink(
         &mut self,
@@ -402,6 +462,44 @@ impl App {
         }
         self.refresh();
     }
+}
+
+fn files_in(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(dir) = folders.pop() {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            // Links are not followed: they can lead round in circles.
+            match e.file_type() {
+                Ok(t) if t.is_dir() => folders.push(e.path()),
+                Ok(t) if t.is_file() => files.push(e.path()),
+                _ => {}
+            }
+        }
+    }
+    files
+}
+
+/// The file with the name of `lost`; of several, the one whose folders are named most alike.
+fn best_match<'a>(lost: &std::path::Path, files: &'a [std::path::PathBuf]) -> Option<&'a std::path::PathBuf> {
+    let names = |p: &std::path::Path| -> Vec<String> {
+        // Projects can come from another system, where the other slash is used.
+        let text = p.to_string_lossy().to_lowercase().replace('\\', "/");
+        text.rsplit('/').map(String::from).collect()
+    };
+    let want = names(lost);
+    let alike = |p: &std::path::Path| names(p).iter().zip(&want).take_while(|(a, b)| a == b).count();
+    files.iter().filter(|p| alike(p) > 0).max_by_key(|p| alike(p))
+}
+
+#[cfg(test)]
+#[test]
+fn missing_files_are_found_by_name_and_folder() {
+    let files = ["/new/b/take.mp4", "/new/a/take.mp4", "/new/a/other.mp4"].map(std::path::PathBuf::from);
+    let find = |p: &str| best_match(std::path::Path::new(p), &files);
+    assert_eq!(find("D:\\old\\a\\Take.mp4"), Some(&files[1]));
+    assert_eq!(find("/old/c/other.mp4"), Some(&files[2]));
+    assert_eq!(find("/old/take.mov"), None);
 }
 
 pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
@@ -439,6 +537,8 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
         );
         a.refresh();
     });
+    let a = app.clone();
+    g.on_relink_folder(move || a.borrow_mut().relink_folder());
     let a = app.clone();
     g.on_rescan(move || {
         let mut a = a.borrow_mut();

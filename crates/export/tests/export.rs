@@ -1094,3 +1094,41 @@ fn exported_sound_is_the_sound_that_plays() {
     while ed.undo().is_some() {}
     assert_eq!(render(ed.sequence()), plain);
 }
+
+#[test]
+fn constant_quality_levels_order_the_file_sizes() {
+    // Flat colours take the same room at any quality.
+    let src = dir().join("detail.mp4");
+    let made = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=s=320x240:r=25:d=2,noise=alls=20:allf=t")
+        .args([
+            "-f", "lavfi", "-i", "sine=d=2", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        ])
+        .arg(&src)
+        .status();
+    if !made.is_ok_and(|s| s.success()) {
+        return eprintln!("SKIPPED: ffmpeg CLI not available");
+    }
+    let (p, seq) = project(src);
+    for e in yarumi_export::encoders() {
+        if !e.usable || !yarumi_export::supports_quality(e.name) {
+            continue;
+        }
+        let size = |level| {
+            let ext = if e.name.starts_with("libvpx") { "webm" } else { "mp4" };
+            let mut s = Settings::for_sequence(&seq, dir().join(format!("quality-{}-{level}.{ext}", e.name)));
+            s.video_encoder = e.name.into();
+            s.audio_encoder = None;
+            s.gpu = false;
+            (s.width, s.height) = (160, 120);
+            s.range = (0, 5);
+            s.quality = Some(level);
+            export(&p, &seq, &s, |_| true).unwrap();
+            std::fs::metadata(&s.path).unwrap().len()
+        };
+        let sizes = [size(0), size(1), size(2)];
+        println!("{}: {sizes:?}", e.name);
+        assert!(sizes[0] > sizes[1] && sizes[1] > sizes[2], "{}: {sizes:?}", e.name);
+    }
+}

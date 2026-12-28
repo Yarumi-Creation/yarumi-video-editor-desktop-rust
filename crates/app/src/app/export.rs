@@ -18,6 +18,8 @@ use yarumi_ui::{ExportUi, MainWindow, OptionRow};
 const LOUDNESS_LUFS: [f64; 3] = [-14.0, -16.0, -23.0];
 
 const BITRATES_MBPS: [usize; 5] = [4, 8, 16, 32, 64];
+/// Offered after the bitrates, in the order of `Settings::quality`.
+const QUALITIES: [&str; 3] = ["Best quality", "Good quality", "Small file"];
 
 const TRANSPARENT: &str = "Transparent: ProRes 4444 .mov";
 
@@ -87,6 +89,7 @@ struct Choices {
     audio: Option<String>,
     half: bool,
     bitrate: Option<usize>,
+    quality: Option<usize>,
 }
 
 impl Choices {
@@ -100,6 +103,7 @@ impl Choices {
         s.video_bitrate = self
             .bitrate
             .unwrap_or_else(|| default_bitrate(s.width, s.height, seq.rate.to_f64()));
+        s.quality = self.quality;
         s
     }
 }
@@ -322,7 +326,13 @@ impl App {
             0 => default_bitrate(s.width, s.height, seq.rate.to_f64()),
             i => BITRATES_MBPS[(i as usize - 1).min(BITRATES_MBPS.len() - 1)] * 1_000_000,
         };
-        s.two_pass = !self.export.converter && g.get_two_pass() && yarumi_export::supports_two_pass(&s.video_encoder);
+        s.quality = (g.get_bitrate_index() as usize)
+            .checked_sub(1 + BITRATES_MBPS.len())
+            .filter(|_| yarumi_export::supports_quality(&s.video_encoder));
+        s.two_pass = s.quality.is_none()
+            && !self.export.converter
+            && g.get_two_pass()
+            && yarumi_export::supports_two_pass(&s.video_encoder);
         s.hdr = match g.get_hdr_index() {
             1 => Some(yarumi_export::Hdr::Pq),
             2 => Some(yarumi_export::Hdr::Hlg),
@@ -392,6 +402,14 @@ impl App {
         let auto = default_bitrate(seq.width, seq.height, fps) as f64 / 1e6;
         let mut rates = vec![format!("Auto ({auto:.1} Mb/s)")];
         rates.extend(BITRATES_MBPS.iter().map(|m| format!("{m} Mb/s")));
+        let encoder = usize::try_from(g.get_video_index())
+            .ok()
+            .and_then(|i| self.export.video.get(i));
+        if encoder.is_some_and(|e| yarumi_export::supports_quality(e.name)) {
+            rates.extend(QUALITIES.map(String::from));
+        } else if g.get_bitrate_index() as usize > BITRATES_MBPS.len() {
+            g.set_bitrate_index(0);
+        }
         g.set_bitrates(strings(rates));
         let has_io = matches!((seq.in_point, seq.out_point), (Some(i), Some(o)) if o > i);
         let whole = if self.export.converter {
@@ -483,22 +501,42 @@ impl App {
                 }
                 g.set_summary(
                     (format!(
-                        "{}×{} · {:.3} fps · {} frames ({}) · {}{} · about {:.0} MB at the target bitrate (lossless and intra codecs ignore it)",
+                        "{}×{} · {:.3} fps · {} frames ({}) · {}{} · {}",
                         s.width,
                         s.height,
                         fps,
                         frames,
                         format_timecode(frames, seq.rate),
                         enc.label,
-                        s.audio_encoder.as_deref().map(|a| format!(" + {a}")).unwrap_or_default()
-                            + &if s.subtitles.is_empty() { String::new() } else { format!(" + {} subtitle cue(s)", s.subtitles.len()) },
-                        mb
-                    ) + if s.two_pass { " · two-pass (renders the sequence twice)" } else { "" }
-                        + if s.alpha { " · transparent" } else { "" }
+                        s.audio_encoder
+                            .as_deref()
+                            .map(|a| format!(" + {a}"))
+                            .unwrap_or_default()
+                            + &if s.subtitles.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" + {} subtitle cue(s)", s.subtitles.len())
+                            },
+                        match s.quality {
+                            Some(q) => format!(
+                                "{} at a constant level; the size depends on the picture",
+                                QUALITIES[q.min(2)].to_lowercase()
+                            ),
+                            None =>
+                                format!("about {mb:.0} MB at the target bitrate (lossless and intra codecs ignore it)"),
+                        }
+                    ) + if s.two_pass {
+                        " · two-pass (renders the sequence twice)"
+                    } else {
+                        ""
+                    } + if s.alpha { " · transparent" } else { "" }
                         + &s.hdr.map_or(String::new(), |h| {
-                            format!(" · {}, 10-bit BT.2020 (the SDR picture at 203 nits reference white)", h.label())
+                            format!(
+                                " · {}, 10-bit BT.2020 (the SDR picture at 203 nits reference white)",
+                                h.label()
+                            )
                         }))
-                    .into(),
+                        .into(),
                 );
                 g.set_can_start(true);
             }
@@ -810,7 +848,8 @@ impl App {
                     .map(|e| e.name.to_string())
             }),
             half: first.width < seq.width & !1,
-            bitrate: (g.get_bitrate_index() > 0).then_some(first.video_bitrate),
+            bitrate: (g.get_bitrate_index() > 0 && first.quality.is_none()).then_some(first.video_bitrate),
+            quality: first.quality,
         };
         let dir = first.path.parent().map(PathBuf::from).unwrap_or_default();
         let ext = first

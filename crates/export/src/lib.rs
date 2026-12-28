@@ -10,7 +10,7 @@ mod subs;
 pub use alpha::supports as supports_alpha;
 pub use convert::{check as check_conversion, conversion_project};
 pub use hdr::{Hdr, format_for as hdr_format, supports as supports_hdr};
-pub use registry::{EncoderInfo, Kind, encoders, supports_two_pass};
+pub use registry::{EncoderInfo, Kind, encoders, supports_quality, supports_two_pass};
 pub use subs::codec_for as subtitle_codec;
 
 use ffmpeg_next::{Packet, encoder, format, frame, software::scaling};
@@ -34,6 +34,8 @@ pub struct Settings {
     pub width: u32,
     pub height: u32,
     pub video_bitrate: usize,
+    /// Constant quality instead of the bitrate: 0 best, 1 good, 2 small (only where `supports_quality`).
+    pub quality: Option<usize>,
     /// Use the GPU compositor when available (otherwise the CPU reference renderer).
     pub gpu: bool,
     /// `None` exports video only.
@@ -124,6 +126,7 @@ impl Settings {
             width,
             height,
             video_bitrate: default_bitrate(width, height, seq.rate.to_f64()),
+            quality: None,
             gpu: true,
             audio_encoder: Some("aac".into()),
             audio_bitrate: 192_000,
@@ -282,11 +285,12 @@ pub fn export(
     let settings = adjusted.as_ref().unwrap_or(settings);
     let pattern = is_sequence_pattern(&settings.path);
     let pattern_existed = pattern && settings.path.exists();
-    let result = if settings.two_pass && registry::supports_two_pass(&settings.video_encoder) {
-        two_pass(project, seq, settings, progress)
-    } else {
-        run(project, seq, settings, None, &mut progress)
-    };
+    let result =
+        if settings.two_pass && settings.quality.is_none() && registry::supports_two_pass(&settings.video_encoder) {
+            two_pass(project, seq, settings, progress)
+        } else {
+            run(project, seq, settings, None, &mut progress)
+        };
     // FFmpeg opens the output path even for the image2 muxer, leaving an empty file named after the pattern.
     if pattern && !pattern_existed {
         let _ = std::fs::remove_file(&settings.path);
@@ -432,6 +436,7 @@ fn run(
             h,
             vtb,
             s.video_bitrate,
+            s.quality,
             global,
             s.gop,
             pass,

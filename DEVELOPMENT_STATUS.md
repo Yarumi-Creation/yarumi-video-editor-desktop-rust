@@ -137,6 +137,10 @@ What was found and what is still open: [CORE_EDITING_AUDIT.md](CORE_EDITING_AUDI
 | Live sound changes, clip gain, master | ✅ / 🟡 | mixer tests: a change makes no step, nests sound like the sequence itself; export test: gain, fades, volume line, track and master are the same in the file as in playback within 0.1 dB, −6 dB is 0.501. Normalising GUI verified. **Not judged by ear** |
 | Source monitor | ✅ / 🟡 | GUI verified: opening, playing, In / Out, scrubbing, match frame (same frame as the program), dragging the marked sound. No JKL below normal speed |
 | Dropping files from the system | 🟡 | folder search unit-tested; **not yet tried with a real drag** on any system |
+| Moving, scaling and turning in the program monitor, safe areas | ✅ / 🟡 | the arithmetic is unit-tested; GUI verified on Windows: move, scale, turn. Not for 3D, pinned or parented layers |
+| Bin: search, sort, rename, remove, several at once, folder of the file | ✅ / 🟡 | sorting unit-tested; GUI verified: search, rename, menu. Not tried by hand: Ctrl+click, opening the folder |
+| Finding missing files in a folder | ✅ / 🟡 | choosing the right file is unit-tested; the button not tried by hand |
+| Constant-quality export | ✅ | test: smaller files at each level with x264, x265, SVT-AV1, libaom and VP9. No hardware encoders: none opens on the test machine |
 | Linking, grouping, duplicate, replace, labels, track menu, loop playback | ✅ / 🟡 | links, groups and track commands tested; menu GUI verified, its entries not all tried by hand |
 
 ## Phases 3–8

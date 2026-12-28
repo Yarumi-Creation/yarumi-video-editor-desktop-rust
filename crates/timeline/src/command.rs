@@ -1464,6 +1464,16 @@ impl Editor {
         Ok(())
     }
 
+    /// Whether a clip uses the asset, now or after undoing or redoing.
+    pub fn uses(&self, asset: yarumi_core::AssetId) -> bool {
+        let states = self.undo.iter().chain(&self.redo).map(|e| &e.state);
+        let mut clips = states
+            .chain([&self.sequence])
+            .flat_map(|s| &s.tracks)
+            .flat_map(|t| &t.clips);
+        clips.any(|c| c.asset == asset)
+    }
+
     /// What the sequence would be after `cmd`, which is not carried out.
     pub fn preview(&self, cmd: &EditCommand) -> Result<Sequence, EditError> {
         let mut work = self.sequence.clone();

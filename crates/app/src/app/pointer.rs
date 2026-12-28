@@ -451,7 +451,7 @@ impl App {
 
     /// Ends a drag without doing anything. Whether there was one.
     pub(super) fn cancel_drag(&mut self) -> bool {
-        let was = self.drag.take().is_some();
+        let was = self.drag.take().is_some() | self.transforming.take().is_some();
         if was {
             self.end_shown();
         }
@@ -506,10 +506,9 @@ impl App {
                         _ => None,
                     };
                     if self.exec(o.cmd) {
-                        self.status(
-                            format!("{} · {}", self.editor.undo_label().unwrap_or(""), o.hint),
-                            false,
-                        );
+                        let done = self.editor.undo_label().unwrap_or("");
+                        let hint = if o.hint.is_empty() { "" } else { " · " };
+                        self.status(format!("{done}{hint}{}", o.hint), false);
                         if let Some(ids) = placed {
                             self.selection = ids;
                         }

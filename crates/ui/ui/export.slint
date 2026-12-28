@@ -245,7 +245,7 @@ export component ExportWorkspace inherits HorizontalLayout {
                 }
                 Label { text: "SIZE"; }
                 Segmented { items: ExportUi.sizes; index <=> ExportUi.size-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
-                Label { text: "VIDEO BITRATE"; }
+                Label { text: "VIDEO BITRATE OR QUALITY"; }
                 Segmented { items: ExportUi.bitrates; index <=> ExportUi.bitrate-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
                 if !root.converter: HorizontalLayout {
                     alignment: start;

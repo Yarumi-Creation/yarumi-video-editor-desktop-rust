@@ -17,6 +17,11 @@
 - Link and unlink (Shift+L), group (Shift+G), duplicate (Shift+D), replace (Shift+R), mute a clip (Shift+S), loop
   playback (Shift+K), label colours.
 - Track headers: volume, height, rename, duplicate, reorder and delete.
+- Move, scale and turn clips directly in the program monitor; clicking the picture selects its clip. Safe areas to show.
+- Bin: find, sort, select several with Ctrl+click and drag them together, and a right-click menu to rename, show the
+  file's folder or remove. Items that clips use are not removed.
+- "Find missing…" in Media looks for all missing files in a folder by name.
+- Export at a constant quality instead of a bitrate, with x264, x265, SVT-AV1, libaom and VP9.
 - Nested sequences sound as they do on their own, with their tracks' EQ, compressors, buses and transitions.
 
 ## 0.6.0 — 2026-12-27

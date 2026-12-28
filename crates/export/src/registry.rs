@@ -103,7 +103,7 @@ fn probe(name: &'static str, label: &'static str, kind: Kind) -> EncoderInfo {
         return info;
     }
     let opened = match kind {
-        Kind::Video => open_video(codec, 256, 144, (1, 30), 1_000_000, false, None, None, None, None).map(|_| ()),
+        Kind::Video => open_video(codec, 256, 144, (1, 30), 1_000_000, None, false, None, None, None, None).map(|_| ()),
         Kind::Audio => open_audio(codec, 48_000, 128_000, false).map(|_| ()),
     };
     match opened {
@@ -175,6 +175,23 @@ pub fn supports_two_pass(encoder: &str) -> bool {
     encoder == "libx264"
 }
 
+/// The `crf` of `encoder` for the levels 0 (best), 1 (good) and 2 (small).
+// shortcut: no hardware encoders, whose options differ; add them once tried on such hardware.
+pub(crate) fn quality(encoder: &str, level: usize) -> Option<u32> {
+    let values = match encoder {
+        "libx264" => [18, 23, 28],
+        "libx265" => [20, 25, 30],
+        "libsvtav1" => [25, 32, 40],
+        "libaom-av1" | "libvpx-vp9" => [24, 31, 38],
+        _ => return None,
+    };
+    values.get(level).copied()
+}
+
+pub fn supports_quality(encoder: &str) -> bool {
+    quality(encoder, 0).is_some()
+}
+
 #[allow(clippy::too_many_arguments)] // plain encoder parameters, one call site each
 pub(crate) fn open_video(
     codec: ffmpeg_next::Codec,
@@ -182,6 +199,7 @@ pub(crate) fn open_video(
     h: u32,
     time_base: (i32, i32),
     bit_rate: usize,
+    level: Option<usize>,
     global_header: bool,
     gop: Option<u32>,
     pass: Option<(u8, &std::path::Path)>,
@@ -220,7 +238,9 @@ pub(crate) fn open_video(
     }
     enc.set_time_base(time_base);
     enc.set_frame_rate(Some((time_base.1, time_base.0)));
-    enc.set_bit_rate(bit_rate);
+    let quality = level.and_then(|l| quality(codec.name(), l));
+    // The bitrate would be a limit for some encoders and the goal for others.
+    enc.set_bit_rate(if quality.is_some() { 0 } else { bit_rate });
     // Default: a key frame every two seconds.
     enc.set_gop(gop.unwrap_or(time_base.1.unsigned_abs() / time_base.0.unsigned_abs().max(1) * 2));
     let mut flags = codec::Flags::empty();
@@ -239,6 +259,9 @@ pub(crate) fn open_video(
         opts.set("stats", &stats.to_string_lossy());
     }
     enc.set_flags(flags);
+    if let Some(crf) = quality {
+        opts.set("crf", &crf.to_string());
+    }
     if codec.name() == "dnxhd" {
         opts.set("profile", "dnxhr_hq");
     }
