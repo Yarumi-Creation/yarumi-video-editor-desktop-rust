@@ -8,7 +8,7 @@ use std::rc::Rc;
 use yarumi_ui::{MainWindow, ShortcutRow};
 
 /// (id, label, default key). Keys are one lowercase character, optionally prefixed with `shift+`.
-pub(super) const ACTIONS: [(&str, &str, &str); 38] = [
+pub(super) const ACTIONS: [(&str, &str, &str); 39] = [
     ("tool.select", "Selection tool", "v"),
     ("tool.track-forward", "Track select forward", "a"),
     ("tool.track-backward", "Track select backward", "shift+a"),
@@ -39,6 +39,7 @@ pub(super) const ACTIONS: [(&str, &str, &str); 38] = [
     ("clip.mute", "Mute / unmute clip", "shift+s"),
     ("clip.replace", "Replace with bin item", "shift+r"),
     ("play.loop", "Loop playback on / off", "shift+k"),
+    ("play.scrub", "Sound while scrubbing on / off", "shift+j"),
     ("view.match-frame", "Match frame (show the source)", "f"),
     ("bin.insert", "Insert bin item", ","),
     ("bin.overwrite", "Overwrite with bin item", "."),
@@ -201,6 +202,12 @@ impl App {
             "clip.group" => self.toggle_group(),
             "clip.mute" => self.toggle_clip_mute(),
             "clip.replace" => self.replace_selection(),
+            "play.scrub" => {
+                self.settings.silent_scrub ^= true;
+                self.save_settings();
+                let on = if self.settings.silent_scrub { "off" } else { "on" };
+                self.status(format!("Sound while scrubbing {on}"), false);
+            }
             "play.loop" => {
                 self.looping = !self.looping;
                 let on = "Loop on: playing repeats from In to Out, or the whole sequence";

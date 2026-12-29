@@ -121,6 +121,9 @@ pub struct Settings {
     /// Output device by name; `None` = the system's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_device: Option<String>,
+    /// No sound while the playhead is dragged or stepped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent_scrub: bool,
     /// Device to record from, likewise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_input: Option<String>,

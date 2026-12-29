@@ -18,6 +18,8 @@
   playback (Shift+K), label colours.
 - Track headers: volume, height, rename, duplicate, reorder and delete.
 - Move, scale and turn clips directly in the program monitor; clicking the picture selects its clip. Safe areas to show.
+- Dragging the playhead, or stepping it frame by frame, lets you hear the sound there, also in the source monitor
+  (Shift+J turns it on and off).
 - Sequence settings: the resolution and now also the frame rate of a sequence can be changed at any time; clips,
   keyframes, fades and markers stay where they are in time. Right-click items in the bin for a new sequence with their
   resolution and frame rate.

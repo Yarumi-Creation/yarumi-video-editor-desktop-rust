@@ -267,7 +267,7 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
         if let Some(c) = a.clip(id) {
             // The graph spans the clip.
             let frame = c.start + (x.clamp(0.0, 1.0) as f64 * (c.duration - 1) as f64).round() as i64;
-            a.seek(frame);
+            a.scrub_to(frame);
         }
     });
     let names = Interp::PRESETS.map(|(n, _)| slint::SharedString::from(n));

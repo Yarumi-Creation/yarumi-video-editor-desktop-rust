@@ -591,7 +591,7 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<std::cell::RefCell<App>>) {
     g.on_scrub(move |x| {
         let mut a = a.borrow_mut();
         if let Some(c) = a.seq().comp {
-            a.seek((x.clamp(0.0, 1.0) as f64 * c.duration as f64) as i64);
+            a.scrub_to((x.clamp(0.0, 1.0) as f64 * c.duration as f64) as i64);
         }
     });
 }

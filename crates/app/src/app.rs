@@ -1210,6 +1210,27 @@ impl App {
         }
     }
 
+    /// Lets the sound at `frame` be heard for a moment, while the playhead is dragged or stepped.
+    fn scrub_sound(&self, seq: &Sequence, frame: i64) {
+        if let Some(sr) = self.audio.sample_rate()
+            && !self.settings.silent_scrub
+            && !self.recording()
+        {
+            let plan = yarumi_audio::plan(&self.project, seq, sr);
+            self.audio.scrub(seq.rate.frame_to_sample(frame, sr), plan);
+        }
+    }
+
+    /// `seek`, heard.
+    fn scrub_to(&mut self, frame: i64) {
+        let was = self.playhead;
+        self.source_stop();
+        self.seek(frame);
+        if self.playhead != was {
+            self.scrub_sound(self.seq(), self.playhead);
+        }
+    }
+
     /// Stops the program, when the source monitor is going to play.
     fn stop_program(&mut self) {
         self.transport.stop();
@@ -1255,8 +1276,8 @@ impl App {
             }
             "start" => self.seek(0),
             "end" => self.seek(end),
-            "back" => self.seek(self.playhead - 1),
-            "fwd" => self.seek(self.playhead + 1),
+            "back" => self.scrub_to(self.playhead - 1),
+            "fwd" => self.scrub_to(self.playhead + 1),
             "back5" => self.seek(self.playhead - 5),
             "fwd5" => self.seek(self.playhead + 5),
             "prev-edit" => {
@@ -2480,7 +2501,11 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         let f = a.snap(f, &HashSet::new());
         a.transport.stop();
         a.sync_audio();
-        a.playhead = f;
+        a.source_stop();
+        if a.playhead != f {
+            a.playhead = f;
+            a.scrub_sound(a.seq(), f);
+        }
         if let Some(ui) = a.ui.upgrade() {
             a.refresh_time(&ui);
         }

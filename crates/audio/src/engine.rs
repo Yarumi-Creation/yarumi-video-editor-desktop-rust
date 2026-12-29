@@ -29,6 +29,11 @@ enum Cmd {
         plan: Plan,
         live: bool,
     },
+    /// A short piece from there, once the one before it has been heard.
+    Scrub {
+        start: i64,
+        plan: Plan,
+    },
     Stop,
 }
 
@@ -41,6 +46,8 @@ struct Shared {
     /// Timeline sample at which the current play started.
     start: AtomicI64,
     playing: AtomicBool,
+    /// Only short pieces are played, with nothing after them.
+    scrubbing: AtomicBool,
     /// Set by the feeder to ask the callback to discard buffered audio; cleared by the callback.
     flush: AtomicBool,
     underruns: AtomicU64,
@@ -64,6 +71,9 @@ const CHUNK: usize = 512;
 /// dragged, near enough to hear it at once.
 const AHEAD: Duration = Duration::from_millis(250);
 const LIVE_AHEAD: Duration = Duration::from_millis(60);
+/// Chunks of a piece heard while scrubbing (about 60 ms), and the samples over which it fades in and out.
+const PIECE: usize = 6;
+const PIECE_FADE: usize = 384;
 
 impl AudioEngine {
     /// Opens the output device called `wanted`, or the default one, on a dedicated thread (CPAL streams are not `Send`
@@ -73,6 +83,7 @@ impl AudioEngine {
             played: AtomicU64::new(0),
             start: AtomicI64::new(0),
             playing: AtomicBool::new(false),
+            scrubbing: AtomicBool::new(false),
             flush: AtomicBool::new(false),
             underruns: AtomicU64::new(0),
             peaks: [AtomicU32::new(0), AtomicU32::new(0)],
@@ -132,8 +143,22 @@ impl AudioEngine {
         if self.device.is_ok() {
             self.shared.start.store(start_sample, Ordering::SeqCst);
             self.shared.played.store(0, Ordering::SeqCst);
+            self.shared.scrubbing.store(false, Ordering::SeqCst);
             self.shared.playing.store(true, Ordering::SeqCst);
             let _ = self.tx.send(Cmd::Play {
+                start: start_sample,
+                plan,
+            });
+        }
+    }
+
+    /// Lets a short piece from `start_sample` be heard. Of several asked for while one is heard, only the last follows.
+    /// Not for use while playing; there is no clock.
+    pub fn scrub(&self, start_sample: i64, plan: Plan) {
+        if self.device.is_ok() {
+            self.shared.scrubbing.store(true, Ordering::SeqCst);
+            self.shared.playing.store(true, Ordering::SeqCst);
+            let _ = self.tx.send(Cmd::Scrub {
                 start: start_sample,
                 plan,
             });
@@ -157,9 +182,8 @@ impl AudioEngine {
 
     /// Master clock: timeline sample currently being handed to the device, while playing.
     pub fn position(&self) -> Option<i64> {
-        self.shared
-            .playing
-            .load(Ordering::SeqCst)
+        let on = |flag: &AtomicBool| flag.load(Ordering::SeqCst);
+        (on(&self.shared.playing) && !on(&self.shared.scrubbing))
             .then(|| self.shared.start.load(Ordering::SeqCst) + self.shared.played.load(Ordering::SeqCst) as i64)
     }
 
@@ -306,7 +330,7 @@ where
         for (a, p) in shared.peaks.iter().zip(peak) {
             a.fetch_max(p.to_bits(), Ordering::Relaxed);
         }
-        if starved {
+        if starved && !shared.scrubbing.load(Ordering::Relaxed) {
             shared.underruns.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -321,6 +345,7 @@ fn feeder(
 ) {
     let mut mixer = Mixer::new(rate);
     let mut cursor: Option<i64> = None;
+    let mut piece: Option<(i64, Plan)> = None;
     let mut buf = vec![0.0f32; CHUNK * 2];
     // Samples kept free in the ring.
     let mut spare = 0;
@@ -332,7 +357,8 @@ fn feeder(
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
             }
         } else {
-            match rx.recv_timeout(Duration::from_millis(100)) {
+            let wait = if piece.is_some() { 2 } else { 100 };
+            match rx.recv_timeout(Duration::from_millis(wait)) {
                 Ok(c) => Some(c),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -340,6 +366,7 @@ fn feeder(
         };
         match cmd {
             Some(Cmd::Play { start, plan }) => {
+                piece = None;
                 spare = 0;
                 mixer.set_plan(plan);
                 if let Ok(mut q) = shared.track_peaks.lock() {
@@ -358,11 +385,34 @@ fn feeder(
                 spare = if live { samples(AHEAD - LIVE_AHEAD, rate) } else { 0 };
                 mixer.set_plan(plan);
             }
-            Some(Cmd::Stop) => {
+            Some(Cmd::Scrub { start, plan }) => {
                 cursor = None;
+                // The next one is taken first, when there is one already.
+                piece = Some((start, plan));
+                continue;
+            }
+            Some(Cmd::Stop) => {
+                (cursor, piece) = (None, None);
                 shared.flush.store(true, Ordering::Release);
             }
             None => {}
+        }
+        let heard = producer.slots() == producer.buffer().capacity() && !shared.flush.load(Ordering::Acquire);
+        if let Some((start, plan)) = piece.take_if(|_| heard) {
+            mixer.set_plan(plan);
+            for n in 0..PIECE {
+                for e in mixer.render(start + (n * CHUNK) as i64, CHUNK, &mut buf) {
+                    let _ = errors.send(e);
+                }
+                for (i, s) in buf.iter_mut().enumerate() {
+                    let at = n * CHUNK + i / 2;
+                    let edge = at.min(PIECE * CHUNK - 1 - at);
+                    *s *= (edge as f32 / PIECE_FADE as f32).min(1.0);
+                }
+                if let Ok(chunk) = producer.write_chunk_uninit(CHUNK * 2) {
+                    chunk.fill_from_iter(buf.iter().copied());
+                }
+            }
         }
         let Some(pos) = cursor.as_mut() else { continue };
         let mut wrote = false;
@@ -404,6 +454,106 @@ fn drain_played(q: &mut PeakQueue, pos: i64) -> HashMap<TrackId, f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two seconds: silence, then a tone.
+    fn half_silent() -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("yarumi-scrub-{}.wav", std::process::id()));
+        let n = 96_000u32;
+        let mut f = b"RIFF".to_vec();
+        f.extend((36 + n * 2).to_le_bytes());
+        f.extend(b"WAVEfmt ");
+        f.extend(16u32.to_le_bytes());
+        f.extend([1, 0, 1, 0]);
+        f.extend(48_000u32.to_le_bytes());
+        f.extend(96_000u32.to_le_bytes());
+        f.extend([2, 0, 16, 0]);
+        f.extend(b"data");
+        f.extend((n * 2).to_le_bytes());
+        for i in 0..n {
+            let v = (i as f32 * 0.06).sin() * if i < n / 2 { 0.0 } else { 16_000.0 };
+            f.extend((v as i16).to_le_bytes());
+        }
+        std::fs::write(&path, f).unwrap();
+        path
+    }
+
+    #[test]
+    fn scrubbing_plays_short_faded_pieces_and_skips_to_the_last() {
+        let path = half_silent();
+        let plan = Plan::from(vec![crate::Segment {
+            sound: path.clone().into(),
+            start: 0,
+            end: 96_000,
+            source_offset: 0,
+            speed: 1.0,
+            keep_pitch: false,
+            gain: 1.0,
+            envelope: None,
+            balance: [1.0, 1.0],
+            track: TrackId::new(),
+            eq: [0.0; 3],
+            comp: crate::CompSettings {
+                threshold_db: 0.0,
+                ratio: 1.0,
+                attack_ms: 10.0,
+                release_ms: 100.0,
+                makeup_db: 0.0,
+            },
+            fx: Default::default(),
+            bus: None,
+            send: None,
+        }]);
+        let shared = Arc::new(Shared {
+            played: AtomicU64::new(0),
+            start: AtomicI64::new(0),
+            playing: AtomicBool::new(true),
+            scrubbing: AtomicBool::new(true),
+            flush: AtomicBool::new(false),
+            underruns: AtomicU64::new(0),
+            peaks: [AtomicU32::new(0), AtomicU32::new(0)],
+            track_peaks: Mutex::new(VecDeque::new()),
+        });
+        let (tx, rx) = channel();
+        let (producer, mut out) = rtrb::RingBuffer::<f32>::new(samples(AHEAD, 48_000));
+        let (errors, failed) = channel();
+        let feed = std::thread::spawn(move || feeder(rx, producer, shared, 48_000, errors));
+        let scrub = |start| {
+            let plan = plan.clone();
+            tx.send(Cmd::Scrub { start, plan }).unwrap();
+        };
+        let whole = PIECE * CHUNK * 2;
+        let wait = |out: &rtrb::Consumer<f32>| {
+            let t = Instant::now();
+            while out.slots() < whole && t.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(out.slots(), whole);
+        };
+        let hear = |out: &mut rtrb::Consumer<f32>| -> Vec<f32> { std::iter::from_fn(|| out.pop().ok()).collect() };
+        scrub(60_000);
+        wait(&out);
+        // Asked for while that one is still to be heard.
+        for at in [70_000, 80_000, 1_000] {
+            scrub(at);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(out.slots(), whole, "it is not cut short, nor do they pile up");
+        let first = hear(&mut out);
+        let loud = |s: &[f32]| s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(loud(&first) > 0.3 && loud(&first[..20]) < 0.02 && loud(&first[whole - 20..]) < 0.02);
+        wait(&out);
+        assert_eq!(
+            loud(&hear(&mut out)),
+            0.0,
+            "the last one asked for is in the silent half"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(out.slots(), 0, "and nothing follows");
+        assert_eq!(failed.try_iter().count(), 0);
+        drop(tx);
+        feed.join().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn track_peaks_wait_for_the_device_position() {

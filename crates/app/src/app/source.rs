@@ -170,7 +170,11 @@ impl App {
                     "next-edit" => stops.iter().copied().filter(|f| *f > at).min().unwrap_or(end),
                     _ => return,
                 };
-                self.source_seek(to);
+                if matches!(action, "back" | "fwd") {
+                    self.source_scrub(to);
+                } else {
+                    self.source_seek(to);
+                }
             }
         }
         self.show_source_time();
@@ -179,6 +183,16 @@ impl App {
     fn source_seek(&mut self, to: i64) {
         self.source_stop();
         self.source.playhead = to.clamp(0, (self.source_len() - 1).max(0));
+    }
+
+    /// `source_seek`, heard.
+    fn source_scrub(&mut self, to: i64) {
+        let was = self.source.playhead;
+        self.stop_program();
+        self.source_seek(to);
+        if let Some(seq) = self.source.seq.as_ref().filter(|_| self.source.playhead != was) {
+            self.scrub_sound(seq, self.source.playhead);
+        }
     }
 
     pub(super) fn source_tick(&mut self) {
@@ -381,7 +395,7 @@ pub(super) fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
         let mut a = a.borrow_mut();
         a.source.focused = true;
         let to = (share as f64 * a.source_len() as f64) as i64;
-        a.source_seek(to);
+        a.source_scrub(to);
         a.show_source_time();
         if let Some(ui) = a.ui.upgrade() {
             ui.global::<SourceUi>().set_focused(true);

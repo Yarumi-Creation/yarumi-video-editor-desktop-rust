@@ -138,6 +138,7 @@ What was found and what is still open: [CORE_EDITING_AUDIT.md](CORE_EDITING_AUDI
 | Source monitor | ✅ / 🟡 | GUI verified: opening, playing, In / Out, scrubbing, match frame (same frame as the program), dragging the marked sound. No JKL below normal speed |
 | Dropping files from the system | 🟡 | folder search unit-tested; **not yet tried with a real drag** on any system |
 | Moving, scaling and turning in the program monitor, safe areas | ✅ / 🟡 | the arithmetic is unit-tested; GUI verified on Windows: move, scale, turn. Not for 3D, pinned or parented layers |
+| Sound while scrubbing | 🟡 | pieces of about 60 ms with soft ends, in both monitors; of several asked for while one is heard only the last follows. Tested without a sound card: soft ends, order, silence afterwards. Not judged by ear |
 | Crop, with handles, and the anchor handle | ✅ / 🟡 | tests: what is cut, both compositors alike (turned, scaled, after eight masks), the anchor moves without moving the picture, also with position keys. GUI verified on Windows: cropping two edges, moving the anchor, turning around it. With keys on scale or rotation the picture stays only at the playhead. The edges are not tried by hand on a turned picture |
 | Bin: search, sort, rename, remove, several at once, folder of the file | ✅ / 🟡 | sorting unit-tested; GUI verified: search, rename, menu. Not tried by hand: Ctrl+click, opening the folder |
 | Finding missing files in a folder | ✅ / 🟡 | choosing the right file is unit-tested; the button not tried by hand |
