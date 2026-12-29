@@ -172,7 +172,7 @@ impl App {
         };
         let pins = bend.as_ref().map_or(&[][..], |b| &b.pins);
         let near = (0..pins.len()).min_by(|a, b| away(pins[*a].1).total_cmp(&away(pins[*b].1)));
-        if let Some(i) = near.filter(|i| away(pins[*i].1) < GRAB) {
+        if let Some(i) = near.filter(|i| away(pins[*i].1) < GRAB / self.look.zoom) {
             let hung = c.puppet.as_ref().is_some_and(|p| p.pins[i].on.is_some());
             self.puppet.live = c.puppet.clone().filter(|_| !hung);
             self.puppet.picked = i;

@@ -311,7 +311,7 @@ impl App {
         let aspect = p.w as f32 / p.h as f32;
         let near_to = |uv: (f32, f32)| {
             let (cx, cy) = p.to_canvas(uv);
-            ((cx - fx) * aspect).hypot(cy - fy) < GRAB
+            ((cx - fx) * aspect).hypot(cy - fy) < GRAB / self.look.zoom
         };
         let pts = p.mask.map(|m| outline(&m)).unwrap_or_default();
         let corner = pts.iter().position(|uv| near_to(*uv));
@@ -374,7 +374,7 @@ impl App {
             let aspect = p.w as f32 / p.h as f32;
             let close = |a: (f32, f32), b: (f32, f32)| {
                 let (a, b) = (p.to_canvas(a), p.to_canvas(b));
-                ((a.0 - b.0) * aspect).hypot(a.1 - b.1) < GRAB
+                ((a.0 - b.0) * aspect).hypot(a.1 - b.1) < GRAB / self.look.zoom
             };
             if n > 3 && (close(pts[i], pts[(i + 1) % n]) || close(pts[i], pts[(i + n - 1) % n])) {
                 pts.remove(i);

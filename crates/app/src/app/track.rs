@@ -524,7 +524,7 @@ impl App {
             ((x - fx) * aspect).hypot(y - fy)
         };
         let near = (0..s.points.len()).min_by(|a, b| away(&s.points[*a]).total_cmp(&away(&s.points[*b])));
-        let near = near.filter(|i| away(&s.points[*i]) < GRAB);
+        let near = near.filter(|i| away(&s.points[*i]) < GRAB / self.look.zoom);
         let at = [at.0, at.1];
         if near.is_some() || (t.region && yarumi_track::within(at, &s.points)) {
             let live = t.clone();

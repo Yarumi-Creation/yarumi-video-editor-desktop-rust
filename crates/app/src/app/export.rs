@@ -616,7 +616,7 @@ impl App {
     }
 
     /// Never write over source media (of the timeline, of the file being converted, or of `project`).
-    fn check_target(&self, out: &std::path::Path, project: &Project) -> Result<(), String> {
+    pub(super) fn check_target(&self, out: &std::path::Path, project: &Project) -> Result<(), String> {
         let target = out.canonicalize().ok();
         // A numbered image sequence writes `head0001tail`, `head0002tail`, ...: any such file clashes.
         let numbered = yarumi_export::is_sequence_pattern(out).then(|| {

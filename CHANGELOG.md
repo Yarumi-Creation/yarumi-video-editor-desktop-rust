@@ -18,6 +18,9 @@
   playback (Shift+K), label colours.
 - Track headers: volume, height, rename, duplicate, reorder and delete.
 - Move, scale and turn clips directly in the program monitor; clicking the picture selects its clip. Safe areas to show.
+- Program monitor: the wheel zooms into the picture (up to 16 times), the middle button moves it, and handles can be
+  held as finely as one sees them. The picture fills the screen with Shift+F, and Shift+P saves the frame as a PNG,
+  JPEG, TIFF, WebP or BMP in the sequence's own size.
 - Noise reduction for audio tracks (Audio page, under the track effects): takes steady noise such as hum, hiss or a fan
   out of recordings. It learns the noise from the quiet moments by itself.
 - Dragging the playhead, or stepping it frame by frame, lets you hear the sound there, also in the source monitor

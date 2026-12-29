@@ -8,7 +8,7 @@ use std::rc::Rc;
 use yarumi_ui::{MainWindow, ShortcutRow};
 
 /// (id, label, default key). Keys are one lowercase character, optionally prefixed with `shift+`.
-pub(super) const ACTIONS: [(&str, &str, &str); 39] = [
+pub(super) const ACTIONS: [(&str, &str, &str); 41] = [
     ("tool.select", "Selection tool", "v"),
     ("tool.track-forward", "Track select forward", "a"),
     ("tool.track-backward", "Track select backward", "shift+a"),
@@ -41,6 +41,8 @@ pub(super) const ACTIONS: [(&str, &str, &str); 39] = [
     ("play.loop", "Loop playback on / off", "shift+k"),
     ("play.scrub", "Sound while scrubbing on / off", "shift+j"),
     ("view.match-frame", "Match frame (show the source)", "f"),
+    ("view.full", "Picture on the whole screen", "shift+f"),
+    ("view.still", "Save the frame as a picture", "shift+p"),
     ("bin.insert", "Insert bin item", ","),
     ("bin.overwrite", "Overwrite with bin item", "."),
     ("edit.lift", "Lift In/Out range", ";"),
@@ -187,6 +189,8 @@ impl App {
                 });
             }
             "view.match-frame" => self.match_frame(),
+            "view.full" => self.toggle_full(),
+            "view.still" => self.ask_still(),
             "mark.in" => self.set_in_out(Some(Some(self.playhead)), None),
             "mark.out" => self.set_in_out(None, Some(Some(self.playhead))),
             "mark.clear" => self.set_in_out(Some(None), Some(None)),

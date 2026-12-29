@@ -33,6 +33,7 @@ mod mask_tool;
 mod media;
 mod menu;
 mod mixer;
+mod monitor;
 mod motion;
 mod multicam;
 mod nodes;
@@ -197,6 +198,7 @@ pub struct App {
     audio_clock: bool,
     dropped_frames: u64,
     auto_level: quality::AutoLevel,
+    look: monitor::Look,
     thumbs: HashMap<AssetId, slint::Image>,
     /// Counts opened projects, so work started for an earlier one is not applied to this one.
     loaded: u64,
@@ -458,6 +460,7 @@ impl App {
             audio_clock: false,
             dropped_frames: 0,
             auto_level: quality::AutoLevel::default(),
+            look: monitor::Look::default(),
             thumbs: HashMap::new(),
             loaded: 0,
             collecting: None,
@@ -2045,7 +2048,7 @@ impl App {
             self.transport("start");
         } else if k(Key::End) {
             self.transport("end");
-        } else if k(Key::Escape) && self.cancel_drag() {
+        } else if k(Key::Escape) && (self.leave_full() || self.cancel_drag()) {
         } else if k(Key::Escape) {
             self.selection.clear();
             self.refresh();
@@ -2430,6 +2433,7 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     subtitles::wire(ui, app);
     params::wire(ui, app);
     quality::wire(ui, app);
+    monitor::wire(ui, app);
     graph::wire(ui, app);
     formula::wire(ui, app);
     shader::wire(ui, app);
@@ -2491,7 +2495,9 @@ pub fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     ui.on_transport(move |t| {
         let mut a = a.borrow_mut();
         a.focus_program();
-        a.transport(&t);
+        if !a.run_action(&t) {
+            a.transport(&t);
+        }
     });
     let a = app.clone();
     ui.on_scrub(move |x| {

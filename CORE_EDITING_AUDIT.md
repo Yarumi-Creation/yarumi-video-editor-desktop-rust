@@ -50,6 +50,7 @@ buses, sends, limiter), export, project files, autosave. Sources: `crates/timeli
 | M6 | Linking, unlinking and grouping | Commands with undo, in the menu and on keys | done, tested |
 | M7 | Clip gain, normalising, master fader | Separate stages, the same in preview and export | done, tested against an export |
 | M8 | Moving, scaling and rotating in the program monitor | Handles that edit the clip's transform | done for flat layers; crop and anchor included; not for 3D, pinned and parented ones |
+| M8b | Looking closer in the program monitor, whole screen, saving a frame | Zoom at the pointer, moving, full screen, a picture in the sequence's size | done; open: a checkerboard for transparency, before / after, an external display |
 | M9 | Recording, device choice, scrubbing sound, pitch-keeping speed, filters, gate, de-esser, reverb, delay, noise reduction | Each heard in preview and export alike | partly: cuts, gate, de-esser, echo, reverb, output device, pitch-keeping speed (not on ramps) and recording done, recording not yet tried with a real microphone; scrubbing sound done, not yet judged by ear; noise reduction done for steady noise, likewise |
 | M10 | Tests of whole workflows through the app's own state (all tests stop at the crates below it) | Workflows A–D run in `cargo test` | partly: sound from edit to exported file; not through the window |
 

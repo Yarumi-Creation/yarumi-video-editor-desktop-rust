@@ -877,6 +877,55 @@ export global TransformOverlay {
 export global PreviewUi {
     in property <string> quality;
     callback next-quality();
+    // How the picture lies in the monitor (crates/app/src/app/monitor.rs): 1 fits; the way of its middle from the
+    // monitor's is in widths of the picture that fits.
+    in property <float> zoom: 1;
+    in property <float> pan-x;
+    in property <float> pan-y;
+    // The wheel, and the point it turned at.
+    callback turn(float, float, float);
+    callback pan(float, float);
+    callback fit();
+    // The middle button went down last.
+    in-out property <bool> panning;
+    // The picture fills the screen.
+    in property <bool> full;
+    callback leave();
+}
+
+// The program's picture on the whole screen; says how to leave while the pointer moves.
+component FullPicture inherits Rectangle {
+    in property <image> frame;
+    in property <string> timecode;
+    property <bool> awake: true;
+    background: #000;
+    Image {
+        source: root.frame;
+        accessible-role: image;
+        accessible-label: "Program picture on the whole screen";
+        image-fit: contain;
+        preferred-width: 0px;
+        preferred-height: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+    TouchArea {
+        mouse-cursor: root.awake ? default : none;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.move { root.awake = true; rest.restart(); }
+        }
+        double-clicked => { PreviewUi.leave(); }
+        scroll-event(e) => { accept }
+    }
+    rest := Timer { interval: 2s; running: root.awake; triggered => { root.awake = false; } }
+    if root.awake: Rectangle {
+        y: parent.height - self.height - 24px;
+        width: hint.preferred-width + 32px;
+        height: 34px;
+        border-radius: 6px;
+        background: #000000c0;
+        hint := Text { text: root.timecode + "    Space plays, Esc or a double click leaves"; color: Theme.text; font-size: 13px; }
+    }
 }
 
 component Monitor inherits Panel {
@@ -912,6 +961,16 @@ component Monitor inherits Panel {
                 on: TransformOverlay.safe-areas;
                 clicked => { TransformOverlay.safe-areas = !TransformOverlay.safe-areas; }
             }
+            Chip {
+                x: quality.x - self.width - (MulticamUi.available ? 116px : 54px);
+                y: (parent.height - self.height) / 2;
+                height: 18px;
+                width: 48px;
+                text: PreviewUi.zoom == 1 ? "Fit" : "× " + round(PreviewUi.zoom * 100) / 100;
+                accessible-label: "Zoom of the picture: " + self.text + ". The wheel zooms, the middle button moves; activate to fit";
+                on: PreviewUi.zoom != 1;
+                clicked => { PreviewUi.fit(); }
+            }
             quality := Chip {
                 x: parent.width - self.width - note.width - 16px;
                 y: (parent.height - self.height) / 2;
@@ -934,9 +993,19 @@ component Monitor inherits Panel {
             background: #000;
             clip: true;
             property <length> fit-w: min(self.width - 16px, (self.height - 16px) * root.aspect);
+            property <length> shown-w: self.fit-w * PreviewUi.zoom;
+            // Everything over the picture lets the wheel through to here.
+            TouchArea {
+                scroll-event(e) => {
+                    PreviewUi.turn(e.delta-y / 1px, (self.mouse-x - self.width / 2) / parent.fit-w, (self.mouse-y - self.height / 2) / parent.fit-w);
+                    accept
+                }
+            }
             Rectangle {
-                width: parent.fit-w;
-                height: parent.fit-w / root.aspect;
+                width: parent.shown-w;
+                height: parent.shown-w / root.aspect;
+                x: (parent.width - self.width) / 2 + PreviewUi.pan-x * parent.fit-w;
+                y: (parent.height - self.height) / 2 + PreviewUi.pan-y * parent.fit-w;
                 background: #000;
                 border-width: 1px;
                 border-color: Theme.border;
@@ -1119,6 +1188,26 @@ component Monitor inherits Panel {
                     }
                 }
             }
+            // Over all else, but only there for the middle button.
+            TouchArea {
+                enabled: PreviewUi.panning;
+                mouse-cursor: self.pressed ? grabbing : default;
+                property <length> from-x;
+                property <length> from-y;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.from-x = self.mouse-x;
+                        self.from-y = self.mouse-y;
+                    } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        PreviewUi.panning = false;
+                    }
+                }
+                moved => {
+                    PreviewUi.pan((self.mouse-x - self.from-x) / parent.fit-w, (self.mouse-y - self.from-y) / parent.fit-w);
+                    self.from-x = self.mouse-x;
+                    self.from-y = self.mouse-y;
+                }
+            }
         }
         Rectangle {
             height: 34px;
@@ -1127,7 +1216,8 @@ component Monitor inherits Panel {
                 padding-left: 8px;
                 padding-right: 8px;
                 spacing: 2px;
-                Text { text: root.timecode; color: Theme.accent; font-size: 13px; font-weight: 600; vertical-alignment: center; width: 110px; }
+                Text { text: root.timecode; color: Theme.accent; font-size: 13px; font-weight: 600; vertical-alignment: center; width: 90px; }
+                IconButton { y: 4px; icon: Icons.camera; tip: "Save this frame as a picture (Shift+P)"; clicked => { root.transport("view.still"); } }
                 Rectangle { }
                 HorizontalLayout {
                     alignment: center;
@@ -1139,7 +1229,8 @@ component Monitor inherits Panel {
                     IconButton { y: 4px; icon: Icons.to-end; filled: true; tip: "Go to end (End)"; clicked => { root.transport("end"); } }
                 }
                 Rectangle { }
-                Text { text: root.duration; color: Theme.text-dim; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; width: 110px; }
+                IconButton { y: 4px; icon: Icons.full; tip: "Show the picture on the whole screen (Shift+F)"; clicked => { root.transport("view.full"); } }
+                Text { text: root.duration; color: Theme.text-dim; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; width: 90px; }
             }
         }
     }
@@ -2028,6 +2119,7 @@ export component MainWindow inherits Window {
         }
     }
 
+    if PreviewUi.full: FullPicture { frame: root.frame; timecode: root.timecode; }
     if NewUi.open: NewProject { done => { keys.focus(); } }
     if DropUi.note != "": Rectangle {
         background: Theme.bg.with-alpha(0.55);

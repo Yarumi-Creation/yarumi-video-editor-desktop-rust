@@ -64,7 +64,7 @@ fn clip_entries(video: bool, c: &Clip) -> Vec<Entry> {
     v
 }
 
-const EMPTY: [Entry; 11] = [
+const EMPTY: [Entry; 12] = [
     ("paste", "Paste at the playhead", "Ctrl+V"),
     ("all", "Select all", "Ctrl+A"),
     ("", "", ""),
@@ -76,6 +76,7 @@ const EMPTY: [Entry; 11] = [
     ("snapping", "Snapping on / off", "@snap.toggle"),
     ("@play.scrub", "Sound while scrubbing on / off", "@play.scrub"),
     ("fit", "Zoom to fit", "@view.fit"),
+    ("@view.still", "Save the frame as a picture", "@view.still"),
 ];
 
 const RECORD: Entry = ("record", "Record here from the playhead", "");

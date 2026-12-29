@@ -105,11 +105,11 @@ once in the Subtitles workspace. Building it needs CMake and a C++ compiler (see
 | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo | Ctrl+N/O/S, Ctrl+Shift+S | Project files |
 | Ctrl+I | Import media | Ctrl+D | Cross dissolve into the selected clip(s) (toggle) |
 | Ctrl+C / Ctrl+X | Copy / cut selected clips | Ctrl+V | Paste at the playhead (same tracks, overwrites) |
-| Ctrl+Alt+V | Paste attributes onto the selected clips | | |
+| Ctrl+Alt+V | Paste attributes onto the selected clips | Shift+F / Shift+P | Picture on the whole screen / save the frame |
 | 1–9 | Cut to multicam angle | Shift+M | Mask tool |
 | Tab / Shift+Tab | Move between buttons | Space / Enter | Press the focused button |
 
-Mouse: wheel scrolls horizontally, Shift+wheel vertically, Ctrl+wheel zooms at the cursor. Hold the middle button and drag to move the timeline. Right-click a clip or empty space for a menu. Drag in empty lane space to box-select clips (Shift adds to the selection).
+Mouse: wheel scrolls horizontally, Shift+wheel vertically, Ctrl+wheel zooms at the cursor. Hold the middle button and drag to move the timeline. Right-click a clip or empty space for a menu. Drag in empty lane space to box-select clips (Shift adds to the selection). On the program monitor the wheel zooms and the middle button moves the picture.
 
 ## Documentation
 

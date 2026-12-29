@@ -4,14 +4,17 @@
 use super::drag::{Hover, Piece};
 use super::{App, MEDIA_EXTENSIONS, post};
 use slint::ComponentHandle;
-use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+use slint::winit_030::{
+    EventResult, WinitWindowAccessor,
+    winit::event::{ElementState, MouseButton, WindowEvent},
+};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use yarumi_core::AssetId;
 use yarumi_project::{Asset, AssetSource, EXTENSION};
-use yarumi_ui::{DropUi, MainWindow};
+use yarumi_ui::{DropUi, MainWindow, PreviewUi};
 
 #[derive(Default)]
 pub struct State {
@@ -358,7 +361,18 @@ mod native {
 
 pub(super) fn wire(ui: &MainWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
+    let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |_, event| {
+        // Told before Slint sees the press: the monitor's picture is covered by areas that would take it.
+        if let WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } = event
+            && let Some(ui) = weak.upgrade()
+        {
+            ui.global::<PreviewUi>().set_panning(*button == MouseButton::Middle);
+        }
         if matches!(
             event,
             WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled | WindowEvent::DroppedFile(_)
