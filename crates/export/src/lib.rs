@@ -403,6 +403,7 @@ fn run(
     progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<Report, ExportError> {
     yarumi_media::init();
+    let _alone = registry::alone(&s.video_encoder);
     let (start, end) = s.range;
     if end <= start {
         return Err(ExportError::EmptyRange);

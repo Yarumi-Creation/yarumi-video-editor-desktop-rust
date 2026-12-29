@@ -200,7 +200,18 @@ fn usable_hardware_encoders_produce_valid_files() {
         let out = dir().join(format!("hw_{}.mp4", e.name));
         let mut s = Settings::for_sequence(&seq, out.clone());
         s.video_encoder = e.name.into();
-        let report = export(&p, &seq, &s, |_| true).unwrap_or_else(|err| panic!("{}: {err}", e.name));
+        // It opened a moment ago; now other tests may hold all it can do at once.
+        let mut tries = 0;
+        let report = loop {
+            match export(&p, &seq, &s, |_| true) {
+                Ok(r) => break r,
+                Err(err) if tries < 20 && err.to_string().contains("open video encoder") => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                Err(err) => panic!("{}: {err}", e.name),
+            }
+        };
         assert!(report.hardware);
         let frames = ffprobe(&out, "stream=nb_frames");
         assert!(frames.contains("nb_frames=50"), "{}: {frames}", e.name);

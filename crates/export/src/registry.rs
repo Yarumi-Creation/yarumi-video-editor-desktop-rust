@@ -154,6 +154,13 @@ fn others() -> Vec<EncoderInfo> {
     found.collect()
 }
 
+/// Holds others of a kind back while an encoder is in use that does not bear company: SVT-AV1 2.3 (Ubuntu's) crashes or
+/// never finishes when two of it run at once in one process. Guarding only its opening is not enough.
+pub(crate) fn alone(encoder: &str) -> Option<std::sync::MutexGuard<'static, ()>> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    (encoder == "libsvtav1").then(|| ONE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 fn probe(name: &'static str, label: &str, kind: Kind) -> EncoderInfo {
     let hardware = is_hardware(name);
     let mut info = EncoderInfo {
@@ -174,6 +181,7 @@ fn probe(name: &'static str, label: &str, kind: Kind) -> EncoderInfo {
         info.note = "libva is not installed".into();
         return info;
     }
+    let _alone = alone(name);
     let opened = match kind {
         Kind::Video => open_video(
             codec,
