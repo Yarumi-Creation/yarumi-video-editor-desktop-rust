@@ -1432,6 +1432,8 @@ pub struct TrackFx {
     /// Percent.
     pub echo: f64,
     pub reverb: f64,
+    /// dB by which steady noise in the recordings is turned down.
+    pub denoise_db: f64,
 }
 
 impl TrackFx {
@@ -1452,6 +1454,7 @@ impl TrackFx {
             echo_ms: f(self.echo_ms, 1.0, 2000.0),
             echo: f(self.echo, 0.0, 100.0),
             reverb: f(self.reverb, 0.0, 100.0),
+            denoise_db: f(self.denoise_db, 0.0, 40.0),
         }
     }
 

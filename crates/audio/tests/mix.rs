@@ -775,3 +775,46 @@ fn sound_at_another_speed_can_keep_its_pitch() {
     assert!(near(pitch(0.8, true, 0), 250));
     assert!(near(pitch(-0.8, true, 47_000), 250), "backwards too");
 }
+
+/// A tone that never stops is noise to it, so its level tells how much is taken out, at any speed and in a nest.
+#[test]
+fn steady_noise_is_turned_down_in_every_kind_of_clip() {
+    let Some(p) = tone("denoise") else { return };
+    let track = yarumi_core::TrackId::new();
+    let level = |seg: Segment, db: f64| {
+        let mut seg = seg;
+        seg.fx.denoise_db = db;
+        let mut m = Mixer::new(48_000);
+        m.set_plan(vec![seg]);
+        let mut heard = Vec::new();
+        for block in 0..80 {
+            let mut o = vec![0.0; 512 * 2];
+            assert!(m.render(block * 512, 512, &mut o).is_empty());
+            heard.extend(o);
+        }
+        rms(&heard[8000 * 2..38_000 * 2])
+    };
+    let plain = tone_plan(&p, track);
+    let with = |change: &dyn Fn(&mut Segment)| {
+        let mut s = plain.clone();
+        change(&mut s);
+        s
+    };
+    let kinds = [
+        ("plain", plain.clone()),
+        ("faster", with(&|s| s.speed = 1.5)),
+        ("at its pitch", with(&|s| (s.speed, s.keep_pitch) = (1.5, true))),
+        ("backwards", with(&|s| (s.speed, s.source_offset) = (-1.0, 90_000))),
+        (
+            "nested",
+            with(&|s| s.sound = yarumi_audio::Sound::Nest(std::sync::Arc::new(vec![plain.clone()].into()))),
+        ),
+    ];
+    for (what, seg) in kinds {
+        let (off, on) = (level(seg.clone(), 0.0), level(seg, 12.0));
+        let by = 20.0 * (on / off).log10();
+        eprintln!("{what}: {by:.1} dB");
+        assert!((by + 12.0).abs() < 1.0, "{what}: {by} dB");
+    }
+    let _ = std::fs::remove_file(p);
+}

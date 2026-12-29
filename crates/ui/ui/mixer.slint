@@ -17,7 +17,7 @@ export struct MixRow {
     eq-high: float,
     // Compressor: threshold dB, ratio (1 = off), attack ms, release ms, makeup dB.
     comp: [float],
-    // Tracks: low cut Hz, high cut Hz, gate dB, de-esser dB, echo ms, echo %, reverb %; 0 = off.
+    // Tracks: low cut Hz, high cut Hz, gate dB, de-esser dB, echo ms, echo %, reverb %, noise dB; 0 = off.
     fx: [float],
     // Tracks: where the track goes ("Master" or a bus name). Buses: "".
     route: string,
@@ -261,6 +261,7 @@ export component MixerWorkspace inherits Panel {
                         { name: "Echo time", unit: " ms", tip: "time between echoes (1 to 2000 ms)" },
                         { name: "Echo level", unit: " %", tip: "how loud the echoes are" },
                         { name: "Reverb", unit: " %", tip: "how loud the room is" },
+                        { name: "Noise", unit: " dB", tip: "turns steady noise in recordings down by this much, such as hum, hiss or a fan (1 to 40 dB; 12 is a good start)" },
                     ]: HorizontalLayout {
                         spacing: 4px;
                         Text { text: f.name; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
@@ -326,7 +327,7 @@ export component MixerWorkspace inherits Panel {
             }
             HorizontalLayout { spacing: 8px; Text { text: "L"; width: 12px; color: Theme.text-dim; font-size: Theme.fs; } Meter { db: MixerUi.peak-l; } Text { text: MixerUi.peak-l <= -60 ? "−∞" : MixerUi.peak-l.to-fixed(1); width: 40px; color: Theme.text-dim; font-size: Theme.fs; } }
             HorizontalLayout { spacing: 8px; Text { text: "R"; width: 12px; color: Theme.text-dim; font-size: Theme.fs; } Meter { db: MixerUi.peak-r; } Text { text: MixerUi.peak-r <= -60 ? "−∞" : MixerUi.peak-r.to-fixed(1); width: 40px; color: Theme.text-dim; font-size: Theme.fs; } }
-            Text { text: "Track levels are post-fader, post-pan, post-EQ and post-compressor; a bus sums its tracks, then applies its compressor and fader, and its level is measured after that. The master is hard-clipped at ±1 unless the limiter is on (instant attack, 50 ms release, ceiling −1 dBFS). Compressor: hard knee, peak detection linked across channels; a ratio of 1 is off. EQ: low shelf 200 Hz, mid 1 kHz (Q 0.7), high shelf 5 kHz, ±18 dB. Volume below −60 dB on the fader is silence. Order of a track: cuts, gate, EQ, compressor, de-esser, echo, reverb. Changes apply to playback and export and can be undone."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
+            Text { text: "Track levels are post-fader, post-pan, post-EQ and post-compressor; a bus sums its tracks, then applies its compressor and fader, and its level is measured after that. The master is hard-clipped at ±1 unless the limiter is on (instant attack, 50 ms release, ceiling −1 dBFS). Compressor: hard knee, peak detection linked across channels; a ratio of 1 is off. EQ: low shelf 200 Hz, mid 1 kHz (Q 0.7), high shelf 5 kHz, ±18 dB. Volume below −60 dB on the fader is silence. Order of a track: noise reduction, clip volume, cuts, gate, EQ, compressor, de-esser, echo, reverb. Changes apply to playback and export and can be undone."; color: Theme.text-faint; font-size: Theme.fs-small; wrap: word-wrap; }
         }
     }
 }

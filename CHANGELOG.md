@@ -18,6 +18,8 @@
   playback (Shift+K), label colours.
 - Track headers: volume, height, rename, duplicate, reorder and delete.
 - Move, scale and turn clips directly in the program monitor; clicking the picture selects its clip. Safe areas to show.
+- Noise reduction for audio tracks (Audio page, under the track effects): takes steady noise such as hum, hiss or a fan
+  out of recordings. It learns the noise from the quiet moments by itself.
 - Dragging the playhead, or stepping it frame by frame, lets you hear the sound there, also in the source monitor
   (Shift+J turns it on and off).
 - Sequence settings: the resolution and now also the frame rate of a sequence can be changed at any time; clips,

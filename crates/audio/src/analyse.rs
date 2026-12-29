@@ -15,8 +15,8 @@ const HIGH: f32 = 14_000.0;
 /// Seconds until a hit has faded.
 const FADE_S: f32 = 0.25;
 
-/// Fourier transform in place (radix 2); `re` and `im` are `WINDOW` long.
-fn fft(re: &mut [f32], im: &mut [f32]) {
+/// Fourier transform in place (radix 2); the length is a power of two.
+pub(crate) fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
     let bits = n.trailing_zeros();
     for i in 0..n {

@@ -1,6 +1,7 @@
 //! Audio: timeline mixing plan, mixer, and a CPAL output engine that is the master playback clock.
 
 mod analyse;
+mod denoise;
 mod dynamics;
 mod engine;
 mod eq;

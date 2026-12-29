@@ -1086,6 +1086,7 @@ fn exported_sound_is_the_sound_that_plays() {
     let fx = yarumi_timeline::TrackFx {
         low_cut: 300.0,
         gate_db: -70.0,
+        denoise_db: 6.0,
         echo_ms: 120.0,
         echo: 10.0,
         reverb: 5.0,

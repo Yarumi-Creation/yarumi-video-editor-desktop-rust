@@ -335,7 +335,7 @@ fn fader(v: f32) -> f64 {
 }
 
 /// In the order of `MixRow.fx`.
-fn fx_fields(fx: &mut TrackFx) -> [&mut f64; 7] {
+fn fx_fields(fx: &mut TrackFx) -> [&mut f64; 8] {
     [
         &mut fx.low_cut,
         &mut fx.high_cut,
@@ -344,6 +344,7 @@ fn fx_fields(fx: &mut TrackFx) -> [&mut f64; 7] {
         &mut fx.echo_ms,
         &mut fx.echo,
         &mut fx.reverb,
+        &mut fx.denoise_db,
     ]
 }
 
