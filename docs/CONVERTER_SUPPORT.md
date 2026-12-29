@@ -1,6 +1,7 @@
 # File Converter
 
-The **File Converter** workspace re-encodes video files without building a sequence.
+The **File Converter** workspace turns files into other kinds without building a sequence, either by encoding them
+again or by copying their streams as they are.
 
 ## How it works
 
@@ -23,9 +24,19 @@ Input files are only read.
   folder, numbered (`-converted-2`, …) instead of overwriting. Each file gets a status line.
 - **Cancel:** stops the current file, removes its partial output and skips the rest.
 
+## Copying without encoding
+
+With **Streams: copied as they are**, picture, sound and subtitles move into the new file untouched
+(`crates/export/src/copy.rs`): quick and without loss, for example MKV to MP4, or the sound of a video to `.m4a`.
+
+- The new kind of file must be able to hold the codecs; otherwise it is refused and names the one that does not fit.
+- All video and sound tracks are kept, with language, title and chapters. An audio extension takes the main sound
+  track alone.
+- Subtitles the new file cannot hold, cover pictures, attachments and data tracks are left out; the result says which.
+- Size, quality, loudness and the encoder lists do not apply.
+
 ## Not supported
 
 - Image sequences, archives and GIF.
-- Stream copy (remux without re-encoding). Every frame is decoded and encoded again.
 - Parallel conversions.
 - Two-pass encoding and HDR output (sequence export only).

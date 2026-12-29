@@ -3,12 +3,14 @@
 
 mod alpha;
 mod convert;
+mod copy;
 mod hdr;
 mod registry;
 mod subs;
 
 pub use alpha::supports as supports_alpha;
 pub use convert::{check as check_conversion, conversion_project};
+pub use copy::{Copied, copy};
 pub use hdr::{Hdr, format_for as hdr_format, supports as supports_hdr};
 pub use registry::{
     EncoderInfo, Kind, containers, encoders, fits, supports_effort, supports_quality, supports_two_pass,
@@ -188,6 +190,8 @@ pub enum ExportError {
     Subtitles(String),
     #[error("{0}")]
     Loudness(String),
+    #[error("{0}")]
+    Copy(String),
     #[error("export cancelled")]
     Cancelled,
     #[error("encoder '{0}' has no 10-bit 4:2:0 input, so it cannot write HDR")]

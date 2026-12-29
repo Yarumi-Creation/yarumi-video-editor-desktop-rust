@@ -21,6 +21,8 @@
 - Program monitor: the wheel zooms into the picture (up to 16 times), the middle button moves it, and handles can be
   held as finely as one sees them. The picture fills the screen with Shift+F, and Shift+P saves the frame as a PNG,
   JPEG, TIFF, WebP or BMP in the sequence's own size.
+- File Converter: "Streams: copied as they are" changes only the kind of file, for example MKV to MP4 or the sound of a
+  video to M4A, without encoding: quick and without loss.
 - Noise reduction for audio tracks (Audio page, under the track effects): takes steady noise such as hum, hiss or a fan
   out of recordings. It learns the noise from the quiet moments by itself.
 - Dragging the playhead, or stepping it frame by frame, lets you hear the sound there, also in the source monitor

@@ -86,6 +86,15 @@ fn batch_output(
         .expect("an unused name exists")
 }
 
+/// "; left out: …" when a copy could not take everything.
+fn left_out(c: &yarumi_export::Copied) -> String {
+    if c.left_out.is_empty() {
+        String::new()
+    } else {
+        format!("; left out: {}", c.left_out.join(", "))
+    }
+}
+
 /// Choices of the converter, applied to each file of a batch.
 struct Choices {
     /// As made for the first file.
@@ -474,6 +483,27 @@ impl App {
                 .zip(path.or(self.export.ext.map(|e| format!("a.{e}").into())))
                 .is_some_and(|(v, p)| yarumi_export::supports_alpha(v.name, &p)),
         );
+        if self.export.converter && g.get_copy() {
+            use yarumi_export::Output;
+            let kind = self.export.convert_path.as_ref().map(|p| yarumi_export::output_kind(p));
+            let (what, ok) = match kind {
+                Some(Output::Av) => (
+                    "Picture, sound and fitting subtitles move into the new file as they are: no loss, and quick",
+                    true,
+                ),
+                Some(Output::Audio(_)) => (
+                    "The sound moves into the new file as it is: no loss, and quick. Its format must fit the file type",
+                    true,
+                ),
+                _ => (
+                    "Only video and audio files can be copied as they are; choose another file type",
+                    false,
+                ),
+            };
+            g.set_summary(what.into());
+            g.set_can_start(ok);
+            return;
+        }
         match self.export_settings(&g) {
             Ok(s) => {
                 let frames = s.range.1 - s.range.0;
@@ -828,6 +858,9 @@ impl App {
         if self.export.cancel.is_some() {
             return;
         }
+        if self.export.converter && g.get_copy() {
+            return self.start_copy(&g);
+        }
         let settings = match self.export_settings(&g) {
             Ok(s) => s,
             Err(e) => {
@@ -890,9 +923,33 @@ impl App {
             auto_bitrate: g.get_bitrate_index() == 0,
             keys: g.get_keys_index(),
         };
-        let dir = first.path.parent().map(PathBuf::from).unwrap_or_default();
-        let ext = first
-            .path
+        self.run_batch(g, &first.path, move |src, out, progress| {
+            let info = yarumi_media::probe(src).map_err(|e| e.to_string())?;
+            let (project, seq) = yarumi_export::conversion_project(src, &info)?;
+            yarumi_export::check_conversion(&info, yarumi_export::output_kind(out))?;
+            let s = choices.settings(&seq, out.to_path_buf(), info.audio.is_some());
+            yarumi_export::export(&project, &seq, &s, progress)
+                .map(|r| format!("{:.1} s", r.elapsed_s))
+                .map_err(|e| e.to_string())
+        });
+    }
+
+    /// Runs `convert` (source, new file, progress; gives a remark) for every batch input in turn on one background
+    /// thread. `path` is the output of the first file: its folder and extension serve them all.
+    fn run_batch(
+        &mut self,
+        g: &ExportUi,
+        path: &std::path::Path,
+        convert: impl Fn(
+            &std::path::Path,
+            &std::path::Path,
+            &mut dyn FnMut(yarumi_export::Progress) -> bool,
+        ) -> Result<String, String>
+        + Send
+        + 'static,
+    ) {
+        let dir = path.parent().map(PathBuf::from).unwrap_or_default();
+        let ext = path
             .extension()
             .map_or("mp4".into(), |e| e.to_string_lossy().into_owned());
         let inputs: Vec<PathBuf> = self.export.batch.iter().map(|(p, _)| p.clone()).collect();
@@ -929,34 +986,25 @@ impl App {
                         continue;
                     }
                     set(i, "converting…".into());
-                    let job = yarumi_media::probe(src).map_err(|e| e.to_string()).and_then(|info| {
-                        let (project, seq) = yarumi_export::conversion_project(src, &info)?;
-                        let out = batch_output(&dir, src, &ext, |p| p.exists());
-                        yarumi_export::check_conversion(&info, yarumi_export::output_kind(&out))?;
-                        Ok((project, seq, out, info.audio.is_some()))
-                    });
-                    let result = job.and_then(|(project, seq, out, has_audio)| {
-                        let s = choices.settings(&seq, out.clone(), has_audio);
-                        let mut last = Instant::now();
-                        yarumi_export::export(&project, &seq, &s, |p| {
-                            if last.elapsed().as_millis() >= 150 {
-                                last = Instant::now();
-                                let frac = (i as f32 + p.done as f32 / p.total.max(1) as f32) / total as f32;
-                                post(move |a| {
-                                    if let Some(ui) = a.ui.upgrade() {
-                                        let g = ui.global::<ExportUi>();
-                                        g.set_progress(frac);
-                                        g.set_progress_text(
-                                            format!("File {} / {total} · frame {} / {}", i + 1, p.done, p.total).into(),
-                                        );
-                                    }
-                                });
-                            }
-                            !cancel.load(Ordering::Relaxed)
-                        })
-                        .map(|r| format!("done → {} ({:.1} s)", out.display(), r.elapsed_s))
-                        .map_err(|e| e.to_string())
-                    });
+                    let out = batch_output(&dir, src, &ext, |p| p.exists());
+                    let mut last = Instant::now();
+                    let result = convert(src, &out, &mut |p| {
+                        if last.elapsed().as_millis() >= 150 {
+                            last = Instant::now();
+                            let part = p.done as f32 / p.total.max(1) as f32;
+                            post(move |a| {
+                                if let Some(ui) = a.ui.upgrade() {
+                                    let g = ui.global::<ExportUi>();
+                                    g.set_progress((i as f32 + part) / total as f32);
+                                    g.set_progress_text(
+                                        format!("File {} / {total} · {:.0} %", i + 1, part * 100.0).into(),
+                                    );
+                                }
+                            });
+                        }
+                        !cancel.load(Ordering::Relaxed)
+                    })
+                    .map(|remark| format!("done → {} ({remark})", out.display()));
                     match result {
                         Ok(st) => {
                             ok += 1;
@@ -994,6 +1042,84 @@ impl App {
                 });
             })
             .expect("spawn batch thread");
+    }
+
+    /// The converter's "Copy as is": new container, same streams.
+    fn start_copy(&mut self, g: &ExportUi) {
+        let (Some(input), Some(path)) = (&self.export.input, self.export.convert_path.clone()) else {
+            return;
+        };
+        if let Err(e) = self.check_target(&path, &input.project) {
+            g.set_result(e.into());
+            g.set_result_error(true);
+            return;
+        }
+        let src = input.path.clone();
+        if self.export.batch.len() > 1 {
+            return self.run_batch(g, &path, |src, out, progress| {
+                yarumi_export::copy(src, out, progress)
+                    .map(|c| format!("{:.1} s{}", c.elapsed_s, left_out(&c)))
+                    .map_err(|e| e.to_string())
+            });
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.export.cancel = Some(cancel.clone());
+        g.set_running(true);
+        g.set_progress(0.0);
+        g.set_progress_text("Starting…".into());
+        g.set_result("".into());
+        g.set_result_error(false);
+        self.status(format!("Copying into {}", path.display()), false);
+        std::thread::Builder::new()
+            .name("copy".into())
+            .spawn(move || {
+                let mut last = Instant::now();
+                let result = yarumi_export::copy(&src, &path, |p| {
+                    if last.elapsed().as_millis() >= 100 {
+                        last = Instant::now();
+                        let part = p.done as f32 / p.total.max(1) as f32;
+                        post(move |a| {
+                            if let Some(ui) = a.ui.upgrade() {
+                                let g = ui.global::<ExportUi>();
+                                g.set_progress(part);
+                                g.set_progress_text(format!("{:.0} % copied", part * 100.0).into());
+                            }
+                        });
+                    }
+                    !cancel.load(Ordering::Relaxed)
+                });
+                post(move |a| a.on_copied(result));
+            })
+            .expect("spawn copy thread");
+    }
+
+    fn on_copied(&mut self, result: Result<yarumi_export::Copied, yarumi_export::ExportError>) {
+        self.export.cancel = None;
+        let Some(ui) = self.ui.upgrade() else { return };
+        let g = ui.global::<ExportUi>();
+        g.set_running(false);
+        g.set_progress_text("".into());
+        let (msg, error) = match result {
+            Ok(c) => {
+                g.set_progress(1.0);
+                let what = c.streams.join(", ");
+                let to = c.path.display();
+                (
+                    format!("Copied {what} to {to} in {:.1} s{}.", c.elapsed_s, left_out(&c)),
+                    false,
+                )
+            }
+            Err(e) => {
+                g.set_progress(0.0);
+                match e {
+                    yarumi_export::ExportError::Cancelled => ("Cancelled; the partial file was removed.".into(), false),
+                    e => (format!("Could not copy: {e}."), true),
+                }
+            }
+        };
+        g.set_result_error(error);
+        g.set_result(msg.as_str().into());
+        self.status(msg, error);
     }
 
     /// Enabled title clips on visible video tracks, in time order, with their look.

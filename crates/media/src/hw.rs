@@ -8,8 +8,8 @@
 #![allow(unsafe_code)]
 
 use ffmpeg_next::ffi::{
-    AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX, AVBufferRef, AVCodec, AVCodecContext, AVHWDeviceType, AVPixelFormat,
-    FF_COMPLIANCE_NORMAL, av_buffer_ref, av_codec_is_encoder, av_codec_iterate, av_guess_format,
+    AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX, AVBufferRef, AVCodec, AVCodecContext, AVCodecID, AVHWDeviceType,
+    AVPixelFormat, FF_COMPLIANCE_NORMAL, av_buffer_ref, av_codec_is_encoder, av_codec_iterate, av_guess_format,
     av_hwdevice_ctx_create, avcodec_get_hw_config, avformat_query_codec,
 };
 use std::sync::{Mutex, OnceLock};
@@ -64,16 +64,40 @@ pub fn encoder_names() -> Vec<&'static str> {
 
 /// Whether a file with the extension `ext` can hold what `encoder` writes, as far as FFmpeg knows.
 pub fn fits(encoder: &str, ext: &str) -> bool {
-    let (Some(codec), Ok(name)) = (
-        ffmpeg_next::encoder::find_by_name(encoder),
-        std::ffi::CString::new(format!("a.{ext}")),
-    ) else {
+    ffmpeg_next::encoder::find_by_name(encoder).is_some_and(|codec| holds(codec.id(), ext))
+}
+
+/// Whether a file with the extension `ext` can hold a stream of this codec, as far as FFmpeg knows.
+pub fn holds(codec: ffmpeg_next::codec::Id, ext: &str) -> bool {
+    let Ok(name) = std::ffi::CString::new(format!("a.{ext}")) else {
         return false;
     };
     // SAFETY: valid C strings, and a format that was found is static.
     unsafe {
         let format = av_guess_format(std::ptr::null(), name.as_ptr(), std::ptr::null());
-        !format.is_null() && avformat_query_codec(format, codec.id().into(), FF_COMPLIANCE_NORMAL) != 0
+        !format.is_null() && avformat_query_codec(format, codec.into(), FF_COMPLIANCE_NORMAL) != 0
+    }
+}
+
+/// Makes `to` a stream like `from` in another kind of file, for copying packets over. `mp4`: the new file is an MP4
+/// or MOV, whose HEVC Apple's players only take under the name `hvc1`. Returns by how many frames the decoding order
+/// runs ahead of the picture (B-frames).
+pub fn copy_stream(from: &ffmpeg_next::Stream, to: &mut ffmpeg_next::StreamMut, mp4: bool) -> i32 {
+    to.set_parameters(from.parameters());
+    // SAFETY: both streams are borrowed for the call; plain fields are written, before the header is.
+    unsafe {
+        let (from, to) = (&*from.as_ptr(), &mut *to.as_mut_ptr());
+        let hevc = from
+            .codecpar
+            .as_ref()
+            .is_some_and(|p| p.codec_id == AVCodecID::AV_CODEC_ID_HEVC);
+        // The old container's name for the codec means nothing in the new one; 0 lets FFmpeg choose.
+        (*to.codecpar).codec_tag = if mp4 && hevc { u32::from_le_bytes(*b"hvc1") } else { 0 };
+        to.disposition = from.disposition;
+        to.sample_aspect_ratio = from.sample_aspect_ratio;
+        to.avg_frame_rate = from.avg_frame_rate;
+        to.time_base = from.time_base;
+        (*to.codecpar).video_delay
     }
 }
 

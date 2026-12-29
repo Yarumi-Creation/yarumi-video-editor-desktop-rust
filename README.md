@@ -61,7 +61,7 @@ updates it too. To remove Yarumi: Settings → Apps on Windows,
 - Resizable editing panels with remembered sizes and named saved layouts
 - Titles (text generator) with the same transform, opacity, colour and keyframes as video
 - SRT / WebVTT subtitle import as burned-in titles
-- File Converter: re-encode one video file, or a batch of them, with the probed encoders; audio files to MP3 / AAC / FLAC / WAV / Opus and images to PNG / JPEG / WebP
+- File Converter: re-encode one video file, or a batch of them, with the probed encoders, or copy the streams into another container without loss; audio files to MP3 / AAC / FLAC / WAV / Opus and images to PNG / JPEG / WebP
 - Timeline export and import: OpenTimelineIO and CMX 3600 EDL; keyframe graph with linear / ease / hold easing
 - Effects on the GPU: blur, sharpen, 3D LUTs, chroma key, colour wheels and curves (WGSL; CPU fallback)
 - Masks: rectangle, ellipse, freeform and curved, with keyframed box and animated shape

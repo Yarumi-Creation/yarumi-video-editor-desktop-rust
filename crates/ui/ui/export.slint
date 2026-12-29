@@ -57,6 +57,8 @@ export global ExportUi {
     in-out property <bool> alpha;
     // The encoder and file type can keep transparency.
     in property <bool> alpha-ok;
+    // Converter: move the streams into the new file without decoding them.
+    in-out property <bool> copy;
     callback apply-preset(int);
     callback enqueue();
     callback run-queue();
@@ -157,6 +159,7 @@ component Label inherits Text {
 
 export component ExportWorkspace inherits HorizontalLayout {
     in property <bool> converter;
+    property <bool> copying: root.converter && ExportUi.copy;
     init => { ExportUi.set-mode(root.converter); }
     padding: 3px;
     spacing: 3px;
@@ -166,7 +169,8 @@ export component ExportWorkspace inherits HorizontalLayout {
             title: ExportUi.probing ? "VIDEO ENCODER — probing…" : "VIDEO ENCODER";
             rows: ExportUi.video;
             index <=> ExportUi.video-index;
-            locked: ExportUi.running;
+            locked: ExportUi.running || (root.converter && ExportUi.copy);
+            opacity: root.converter && ExportUi.copy ? 0.4 : 1;
             changed => { ExportUi.changed(); }
         }
     }
@@ -176,7 +180,8 @@ export component ExportWorkspace inherits HorizontalLayout {
             title: "AUDIO";
             rows: ExportUi.audio;
             index <=> ExportUi.audio-index;
-            locked: ExportUi.running;
+            locked: ExportUi.running || (root.converter && ExportUi.copy);
+            opacity: root.converter && ExportUi.copy ? 0.4 : 1;
             changed => { ExportUi.changed(); }
         }
     }
@@ -250,11 +255,21 @@ export component ExportWorkspace inherits HorizontalLayout {
                         clicked => { ExportUi.choose-path(); }
                     }
                 }
-                Label { text: "SIZE"; }
-                Segmented { items: ExportUi.sizes; index <=> ExportUi.size-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
-                Label { text: "VIDEO BITRATE OR QUALITY"; }
-                Segmented { items: ExportUi.bitrates; index <=> ExportUi.bitrate-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
-                HorizontalLayout {
+                if root.converter: HorizontalLayout {
+                    alignment: start;
+                    TextButton {
+                        text: ExportUi.copy ? "Streams: copied as they are" : "Streams: encoded again";
+                        primary: ExportUi.copy;
+                        enabled: !ExportUi.running;
+                        tip: "Copying only changes the kind of file (MKV to MP4, or the sound of a video): seconds instead of minutes and no loss, but no choice of size or quality";
+                        clicked => { ExportUi.copy = !ExportUi.copy; ExportUi.changed(); }
+                    }
+                }
+                if !root.copying: Label { text: "SIZE"; }
+                if !root.copying: Segmented { items: ExportUi.sizes; index <=> ExportUi.size-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                if !root.copying: Label { text: "VIDEO BITRATE OR QUALITY"; }
+                if !root.copying: Segmented { items: ExportUi.bitrates; index <=> ExportUi.bitrate-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                if !root.copying: HorizontalLayout {
                     alignment: start;
                     TextButton {
                         text: !ExportUi.effort-ok || ExportUi.effort-index == 0 ? "Encoding: normal" : ExportUi.effort-index == 1 ? "Encoding: faster" : "Encoding: slower";
@@ -317,8 +332,8 @@ export component ExportWorkspace inherits HorizontalLayout {
                 }
                 if !root.converter: Label { text: "RANGE"; }
                 if !root.converter: Segmented { items: ExportUi.ranges; index <=> ExportUi.range-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
-                if ExportUi.audio-index != 0: Label { text: "LOUDNESS — one gain for the whole export; peaks stay under -1 dBTP"; wrap: word-wrap; }
-                if ExportUi.audio-index != 0: Segmented { items: ["As mixed", "-14 LUFS (streaming)", "-16 LUFS (podcast)", "-23 LUFS (EBU R128)"]; index <=> ExportUi.loudness-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
+                if ExportUi.audio-index != 0 && !root.copying: Label { text: "LOUDNESS — one gain for the whole export; peaks stay under -1 dBTP"; wrap: word-wrap; }
+                if ExportUi.audio-index != 0 && !root.copying: Segmented { items: ["As mixed", "-14 LUFS (streaming)", "-16 LUFS (podcast)", "-23 LUFS (EBU R128)"]; index <=> ExportUi.loudness-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
                 if !root.converter: Label { text: "SUBTITLE TRACK"; }
                 if !root.converter: Segmented { items: ["None", "Title clips as soft subtitles"]; index <=> ExportUi.subs-index; locked: ExportUi.running; changed => { ExportUi.changed(); } }
                 if !root.converter && ExportUi.subs-index == 1: Text {
@@ -336,7 +351,7 @@ export component ExportWorkspace inherits HorizontalLayout {
                         text: root.converter ? "Convert" : "Export";
                         primary: true;
                         enabled: ExportUi.can-start && !ExportUi.running;
-                        tip: !ExportUi.can-start ? "Choose the input, an output file and a usable encoder first" : (root.converter ? "Decode, re-encode and write the output file" : "Render and encode the sequence");
+                        tip: !ExportUi.can-start ? "Choose the input, an output file and a usable encoder first" : (root.copying ? "Copy the streams into the output file" : root.converter ? "Decode, re-encode and write the output file" : "Render and encode the sequence");
                         clicked => { ExportUi.start(); }
                     }
                     TextButton {
