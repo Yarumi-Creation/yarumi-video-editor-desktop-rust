@@ -52,6 +52,19 @@ fn frames(path: &Path, stream: &str) -> Vec<String> {
         .collect()
 }
 
+/// When a stream starts, in seconds.
+fn start(path: &Path, stream: &str) -> f64 {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", &stream[2..]])
+        .args(["-show_entries", "stream=start_time", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.lines().next().unwrap_or_default().trim_end_matches(',');
+    first.parse().unwrap_or_else(|_| panic!("{stream}: {text}"))
+}
+
 fn probe(path: &Path, entries: &str) -> String {
     let out = Command::new("ffprobe")
         .args(["-v", "error", "-show_entries", entries, "-of", "default=nw=1"])
@@ -74,7 +87,18 @@ fn every_stream_arrives_unchanged() {
         for s in ["0:v:0", "0:a:0", "0:a:1"] {
             let was = frames(&src, s);
             assert!(was.len() >= 50, "{from} {s}: {}", was.len());
-            assert_eq!(was, frames(&out, s), "{from} → {to}, {s}");
+            let now = frames(&out, s);
+            // FFmpeg 8 does not mark AAC's warm-up block as such in Matroska: it is heard as 21 ms of near silence.
+            let extra = now.len().saturating_sub(was.len());
+            assert!(
+                extra <= usize::from(s != "0:v:0" && to == "b.mkv"),
+                "{from} → {to}, {s}: {extra}"
+            );
+            assert!(now.ends_with(&was), "{from} → {to}, {s}: {now:?} instead of {was:?}");
+            // Sound stays where it was against the picture, that block or not.
+            let lag = |f: &Path| start(f, s) - start(f, "0:v:0");
+            let moved = lag(&out) + extra as f64 * 1024.0 / 48000.0 - lag(&src);
+            assert!(moved.abs() < 0.003, "{from} → {to}, {s}: {moved} s out of sync");
         }
         let info = probe(
             &out,
