@@ -56,5 +56,4 @@ buses, sends, limiter), export, project files, autosave. Sources: `crates/timeli
 
 ## Known bugs from outside
 
-`cargo audit` fails on RUSTSEC-2026-0724 in zbus 5 (Linux only). It is fixed in zbus 6.9, which Slint 1.19.1, the newest,
-does not accept.
+None known to `cargo audit` since zbus 5.19.2 (Linux only) fixed RUSTSEC-2026-0724; the published 0.6.0 still has it.

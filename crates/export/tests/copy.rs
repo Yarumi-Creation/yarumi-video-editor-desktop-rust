@@ -88,13 +88,17 @@ fn every_stream_arrives_unchanged() {
             let was = frames(&src, s);
             assert!(was.len() >= 50, "{from} {s}: {}", was.len());
             let now = frames(&out, s);
-            // FFmpeg 8 does not mark AAC's warm-up block as such in Matroska: it is heard as 21 ms of near silence.
-            let extra = now.len().saturating_sub(was.len());
+            // FFmpeg 8 does not mark AAC's warm-up block as such in Matroska: it is heard as 21 ms of near silence,
+            // so there may be one block more in an .mkv, and one less in a copy of it.
+            let extra = now.len() as i64 - was.len() as i64;
             assert!(
-                extra <= usize::from(s != "0:v:0" && to == "b.mkv"),
-                "{from} → {to}, {s}: {extra}"
+                extra == 0 || (s != "0:v:0" && extra == if to == "b.mkv" { 1 } else { -1 } && from != "a.ts"),
+                "{from} → {to}, {s}: {extra} blocks more"
             );
-            assert!(now.ends_with(&was), "{from} → {to}, {s}: {now:?} instead of {was:?}");
+            assert!(
+                now.ends_with(&was) || was.ends_with(&now),
+                "{from} → {to}, {s}: {now:?} instead of {was:?}"
+            );
             // Sound stays where it was against the picture, that block or not.
             let lag = |f: &Path| start(f, s) - start(f, "0:v:0");
             let moved = lag(&out) + extra as f64 * 1024.0 / 48000.0 - lag(&src);
